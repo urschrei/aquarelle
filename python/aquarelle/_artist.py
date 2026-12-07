@@ -12,6 +12,7 @@ import numpy as np
 import shapely
 from matplotlib.artist import Artist, allow_rasterization
 from matplotlib.colors import to_hex
+from matplotlib.container import Container
 from matplotlib.image import BboxImage
 from matplotlib.transforms import Bbox
 
@@ -121,6 +122,9 @@ class _PageArtist(Artist):
         self._max_cells = float(max_cells)
         self._seed = _seed(seed)
         self._cache: tuple[object, list] = (None, [])
+        # A legend key's box, (x0, y0, width, height) in its transform's
+        # units; its shapes are then in mm from the box's corner.
+        self._box: tuple[float, float, float, float] | None = None
         self._internal_update(kwargs)
 
     @property
@@ -138,18 +142,33 @@ class _PageArtist(Artist):
     def _colour(self, colour: str) -> str:
         return to_grey([colour])[0] if self._monochrome else colour
 
+    def _bbox(self) -> Bbox:
+        """Return the box painted in, in display units: the axes', or a key's."""
+        if self._box is None:
+            return self.axes.bbox
+        x0, y0, w, h = self._box
+        return Bbox(self.get_transform().transform([[x0, y0], [x0 + w, y0 + h]]))
+
     def _page(self, renderer) -> tuple[tuple[float, float], Bbox, float]:
-        """Return the axes' size in mm, its box in display units, and units per mm."""
-        bbox = self.axes.bbox
+        """Return the box's size in mm, the box in display units, and units per mm."""
+        bbox = self._bbox()
         per_mm = renderer.points_to_pixels(72.0) / MM_PER_INCH
         return (bbox.width / per_mm, bbox.height / per_mm), bbox, per_mm
 
     def _to_mm(self, shapes: np.ndarray, panel_mm: tuple[float, float]) -> np.ndarray:
         """Move shapes from data coordinates to mm from the axes' bottom left."""
+        if self._box is not None:
+            return shapes
         ax = self.axes
         to_axes = ax.transData + ax.transAxes.inverted()
         scale = np.array(panel_mm)
         return shapely.transform(shapes, lambda xy: to_axes.transform(xy) * scale)
+
+    def in_box(self, box: tuple[float, float, float, float]) -> _PageArtist:
+        """Paint in ``box``, (x0, y0, width, height) in the transform's units,
+        with shapes in mm from its corner, as a legend key does."""
+        self._box = tuple(float(v) for v in box)
+        return self
 
     def _images(
         self, panel_mm: tuple[float, float], shapes: np.ndarray, mask: np.ndarray | None
@@ -158,6 +177,8 @@ class _PageArtist(Artist):
         raise NotImplementedError
 
     def _cache_key(self, renderer) -> tuple:
+        if self._box is not None:
+            return (renderer.points_to_pixels(72.0), tuple(self._bbox().bounds))
         ax = self.axes
         return (
             renderer.points_to_pixels(72.0),
@@ -170,9 +191,15 @@ class _PageArtist(Artist):
     @allow_rasterization
     def draw(self, renderer) -> None:
         """Compute the paint for the axes' current size, then draw it."""
-        if not self.get_visible() or self.axes is None or len(self._shapes) == 0:
+        if not self.get_visible() or len(self._shapes) == 0:
+            return
+        if self._box is None and self.axes is None:
             return
         panel_mm, bbox, per_mm = self._page(renderer)
+        # Axes with no area have no room for paint.
+        if not (bbox.width > 0 and bbox.height > 0):
+            self.stale = False
+            return
         key = self._cache_key(renderer)
         if self._cache[0] != key:
             shapes = self._to_mm(self._shapes, panel_mm)
@@ -253,35 +280,19 @@ class Paint(_PageArtist):
         seed: int | None = None,
         **kwargs,
     ) -> None:
-        if by not in ("feature", "fill"):
-            msg = f"by must be 'feature' or 'fill', not {by!r}"
-            raise ValueError(msg)
-        if blend not in ("over", "multiply"):
-            msg = f"blend must be 'over' or 'multiply', not {blend!r}"
-            raise ValueError(msg)
-        lengths = {
-            "pooling_size": pooling_size,
-            "rim_width": rim_width,
-            "wobble_size": wobble_size,
-            "grain_size": grain_size,
-        }
-        for name, value in lengths.items():
-            check_number(name, value, open_low=True)
-        for name, value in {
-            "pooling": pooling,
-            "rim": rim,
-            "wobble": wobble,
-            "granulation": granulation,
-        }.items():
-            check_number(name, value)
         self._by, self._blend = by, blend
-        self._settings = {
-            "pooling": pooling,
-            "rim": rim,
-            "granulation": granulation,
-            "wobble": wobble,
-            **lengths,
-        }
+        self._settings = paint_settings(
+            by=by,
+            blend=blend,
+            pooling=pooling,
+            pooling_size=pooling_size,
+            rim=rim,
+            rim_width=rim_width,
+            wobble=wobble,
+            wobble_size=wobble_size,
+            granulation=granulation,
+            grain_size=grain_size,
+        )
         super().__init__(
             shapes,
             color,
@@ -293,39 +304,118 @@ class Paint(_PageArtist):
             **kwargs,
         )
 
-    def _images(self, panel_mm, shapes, mask):
-        s = self._settings
-        pad = s["wobble"] + 1
-        frame = wash_frame(panel_mm, pad=pad, dpi=self._dpi, max_cells=self._max_cells)
-        cell = frame.cell
-        layers = []
-        units = paint_units(self._colours, self._alphas, self._by)
-        for i, members in enumerate(units, start=1):
-            window = window_frame(frame, shapely.total_bounds(shapes[members]), pad=pad)
-            if window is None:
-                continue
-            first = members[0]
-            alpha = paint_alpha(
-                rasterise(shapes[members], window),
-                alpha=self._alphas[first],
-                pooling=s["pooling"],
-                pooling_size=s["pooling_size"] / cell,
-                rim=s["rim"],
-                rim_width=s["rim_width"] / cell,
-                wobble=s["wobble"] / cell,
-                wobble_size=s["wobble_size"] / cell,
-                granulation=s["granulation"],
-                grain_size=s["grain_size"] / cell,
-                seed=unit_seed(self._seed, i),
-            )
-            layers.append(Layer(alpha, self._colour(self._colours[first]), window))
+    def _legend_key(self, width: float, height: float) -> Paint:
+        """Return a key for a legend box ``width`` by ``height`` mm: a square
+        of the first colour, inset a little, as ggwatercolor's key."""
+        inset = 0.08
+        square = shapely.box(
+            inset * width, inset * height, (1 - inset) * width, (1 - inset) * height
+        )
+        return Paint(
+            square,
+            self._colours[0],
+            self._alphas[0],
+            by="feature",
+            blend="over",
+            monochrome=self._monochrome,
+            dpi=self._dpi,
+            max_cells=self._max_cells,
+            seed=self._seed,
+            **self._settings,
+        )
 
-        if self._blend == "multiply" and len(layers) > 1:
-            blend = multiply_layers(layers)
-            return [(r_bytes(blend.rgba), sub_frame(frame, blend.rows, blend.cols))]
-        return [
-            (colour_raster(layer.alpha, layer.colour), layer.window) for layer in layers
-        ]
+    def _images(self, panel_mm, shapes, mask):
+        return paint_images(
+            panel_mm,
+            shapes,
+            [self._colour(c) for c in self._colours],
+            self._alphas,
+            self._settings,
+            by=self._by,
+            blend=self._blend,
+            seed=self._seed,
+            dpi=self._dpi,
+            max_cells=self._max_cells,
+        )
+
+
+def paint_settings(
+    *,
+    by,
+    blend,
+    pooling,
+    pooling_size,
+    rim,
+    rim_width,
+    wobble,
+    wobble_size,
+    granulation,
+    grain_size,
+) -> dict:
+    """Check the settings of paint, and return those of the noise as a dict."""
+    if by not in ("feature", "fill"):
+        msg = f"by must be 'feature' or 'fill', not {by!r}"
+        raise ValueError(msg)
+    if blend not in ("over", "multiply"):
+        msg = f"blend must be 'over' or 'multiply', not {blend!r}"
+        raise ValueError(msg)
+    lengths = {
+        "pooling_size": pooling_size,
+        "rim_width": rim_width,
+        "wobble_size": wobble_size,
+        "grain_size": grain_size,
+    }
+    for name, value in lengths.items():
+        check_number(name, value, open_low=True)
+    strengths = {
+        "pooling": pooling,
+        "rim": rim,
+        "wobble": wobble,
+        "granulation": granulation,
+    }
+    for name, value in strengths.items():
+        check_number(name, value)
+    return {**strengths, **lengths}
+
+
+def paint_images(
+    panel_mm, shapes, colours, alphas, settings, *, by, blend, seed, dpi, max_cells
+) -> list[tuple[np.ndarray, Frame]]:
+    """Paint shapes in mm on a grid covering the panel: one image per unit of
+    paint, or one blended image with ``blend="multiply"``."""
+    s = settings
+    pad = s["wobble"] + 1
+    frame = wash_frame(panel_mm, pad=pad, dpi=dpi, max_cells=max_cells)
+    cell = frame.cell
+    layers = []
+    for i, members in enumerate(paint_units(colours, alphas, by), start=1):
+        if shapely.is_empty(shapes[members]).all():
+            continue
+        window = window_frame(frame, shapely.total_bounds(shapes[members]), pad=pad)
+        if window is None:
+            continue
+        first = members[0]
+        alpha = paint_alpha(
+            rasterise(shapes[members], window),
+            alpha=alphas[first],
+            pooling=s["pooling"],
+            pooling_size=s["pooling_size"] / cell,
+            rim=s["rim"],
+            rim_width=s["rim_width"] / cell,
+            wobble=s["wobble"] / cell,
+            wobble_size=s["wobble_size"] / cell,
+            granulation=s["granulation"],
+            grain_size=s["grain_size"] / cell,
+            seed=unit_seed(seed, i),
+        )
+        layers.append(Layer(alpha, colours[first], window))
+
+    if blend == "multiply" and len(layers) > 1:
+        blended = multiply_layers(layers)
+        return [(r_bytes(blended.rgba), sub_frame(frame, blended.rows, blended.cols))]
+    return [
+        (colour_raster(layer.alpha, layer.colour), layer.window) for layer in layers
+    ]
 
 
 class Wash(_PageArtist):
@@ -618,6 +708,22 @@ class Brush(_PageArtist):
             **kwargs,
         )
 
+    def _legend_key(self, width: float, height: float) -> Brush:
+        """Return a key for a legend box ``width`` by ``height`` mm: a short
+        stroke across it, with a taper short enough for the key."""
+        settings = {**self._settings, "taper": min(self._settings["taper"], 1)}
+        return Brush(
+            np.array([[0.1 * width, height / 2], [0.9 * width, height / 2]]),
+            self._colours[0],
+            self._alphas[0],
+            width=self._widths[0],
+            monochrome=self._monochrome,
+            dpi=self._dpi,
+            max_cells=self._max_cells,
+            seed=self._seed,
+            **settings,
+        )
+
     def _images(self, panel_mm, shapes, mask):
         s = self._settings
         cell = MM_PER_INCH / capped_dpi(panel_mm, self._dpi, self._max_cells)
@@ -663,8 +769,36 @@ class Brush(_PageArtist):
         return images
 
 
+class Painted(Container):
+    """A painted artist, as Matplotlib's legends look for it.
+
+    Legends only find lines, patches and collections among the axes'
+    children, and the axes' containers; this puts a painted artist among
+    the containers. Its label is the artist's, so that ``label=`` and
+    ``set_label()`` on the artist name its key.
+    """
+
+    def __new__(cls, artist: _PageArtist) -> Painted:
+        return super().__new__(cls, [artist])
+
+    def __init__(self, artist: _PageArtist) -> None:
+        super().__init__([artist])
+
+    @property
+    def artist(self) -> _PageArtist:
+        """The artist the key is drawn for."""
+        return self[0]
+
+    def get_label(self) -> str:
+        """Return the artist's label, or a hidden one once it is removed."""
+        if self.artist.axes is None:
+            return "_removed"
+        return self.artist.get_label()
+
+
 def _add(ax, artist: _PageArtist) -> _PageArtist:
     ax.add_artist(artist)
+    ax.containers.append(Painted(artist))
     limits = artist.get_datalim()
     if np.isfinite(limits.bounds).all():
         ax.update_datalim(limits.get_points())
