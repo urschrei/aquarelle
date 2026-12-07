@@ -253,6 +253,8 @@ def test_every_setter_is_tested():
 
 @pytest.mark.parametrize(("kind", "name", "value"), ALL_CASES)
 def test_a_setting_reads_back_as_set(kind, name, value):
+    if name == "crs":
+        pytest.importorskip("pyproj")
     artist = MAKERS[kind]()
     artist.set(**{name: value})
     assert same(getattr(artist, f"get_{name}")(), value)
