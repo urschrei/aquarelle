@@ -339,32 +339,40 @@ class Hachure(Artist):
             ).transform_bounds(*bounds)
         return Bbox.from_extents(*bounds)
 
-    def _cache_key(self, renderer) -> tuple:
+    def _grid(self, renderer) -> tuple[int, int, np.ndarray]:
+        """Return the cells' rows and columns, and their centres in data
+        coordinates, one row of the grid after another from the top."""
+        ax = self.axes
+        per_mm = renderer.points_to_pixels(72.0) / MM_PER_INCH
+        # Two cells for each gap between lines.
+        cell = self._settings["separation"] / 2
+        # Matplotlib's sizes carry rounding error: 60 mm can come back as
+        # 60.000000001, which would add a row.
+        rows = max(2, int(np.ceil(np.round(ax.bbox.height / per_mm / cell, 9))))
+        cols = max(2, int(np.ceil(np.round(ax.bbox.width / per_mm / cell, 9))))
+        u, v = np.meshgrid(
+            (np.arange(cols) + 0.5) / cols, 1 - (np.arange(rows) + 0.5) / rows
+        )
+        to_data = ax.transAxes + ax.transData.inverted()
+        return rows, cols, to_data.transform(np.column_stack([u.ravel(), v.ravel()]))
+
+    def _cache_key(self, renderer, xy: np.ndarray) -> tuple:
+        # The cells' places in data coordinates follow every change of
+        # limits, scale and transform, a swapped FuncScale's included.
         ax = self.axes
         return (
             renderer.points_to_pixels(72.0),
             tuple(ax.bbox.bounds),
-            tuple(ax.viewLim.bounds),
-            ax.get_xscale(),
-            ax.get_yscale(),
+            hash(np.ascontiguousarray(xy).tobytes()),
         )
 
-    def _strokes(self, renderer) -> Strokes:
+    def _strokes(self, renderer, rows: int, cols: int, xy: np.ndarray) -> Strokes:
         ax = self.axes
         s = self._settings
         per_mm = renderer.points_to_pixels(72.0) / MM_PER_INCH
         panel_mm = (ax.bbox.width / per_mm, ax.bbox.height / per_mm)
-        # Two cells for each gap between lines.
         cell = s["separation"] / 2
-        # Matplotlib's sizes carry rounding error: 60 mm can come back as
-        # 60.000000001, which would add a row.
-        rows = max(2, int(np.ceil(np.round(panel_mm[1] / cell, 9))))
-        cols = max(2, int(np.ceil(np.round(panel_mm[0] / cell, 9))))
         to_data = ax.transAxes + ax.transData.inverted()
-        u, v = np.meshgrid(
-            (np.arange(cols) + 0.5) / cols, 1 - (np.arange(rows) + 0.5) / rows
-        )
-        xy = to_data.transform(np.column_stack([u.ravel(), v.ravel()]))
         ex, ey = self._to_elevation()(xy[:, 0], xy[:, 1])
         heights = sample_heights(
             self._elevation,
@@ -396,9 +404,10 @@ class Hachure(Artist):
         if not (self.axes.bbox.width > 0 and self.axes.bbox.height > 0):
             self.stale = False
             return
-        key = self._cache_key(renderer)
+        rows, cols, xy = self._grid(renderer)
+        key = self._cache_key(renderer, xy)
         if self._cache[0] != key:
-            self._cache = (key, self._strokes(renderer))
+            self._cache = (key, self._strokes(renderer, rows, cols, xy))
         strokes = self._cache[1]
         if len(strokes.segments):
             lines = LineCollection(
