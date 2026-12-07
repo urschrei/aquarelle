@@ -52,6 +52,7 @@ dev = [
     "pandas>=2.2",
     "polars>=1.20",
     "scikit-misc>=0.5",
+    "cartopy>=0.26",
 ]
 doc = [
     "sphinx>=9.0",
@@ -59,6 +60,7 @@ doc = [
     "geopandas>=1.1",
     "pandas>=2.2",
     "scikit-misc>=0.5",
+    "cartopy>=0.26",
 ]
 
 [build-system]

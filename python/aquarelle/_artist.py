@@ -4,6 +4,9 @@ Paint is computed at draw time, once the size of the axes on the page is
 known, so that lengths such as ``wobble`` and ``width`` are millimetres on
 the page, as in ggwatercolor. Results are cached until the axes' size,
 limits or scales change.
+
+Shapes are placed by the artist's transform, the axes' data transform by
+default, as Matplotlib places its own artists.
 """
 
 from __future__ import annotations
@@ -14,7 +17,8 @@ from matplotlib.artist import Artist, allow_rasterization
 from matplotlib.colors import to_hex
 from matplotlib.container import Container
 from matplotlib.image import BboxImage
-from matplotlib.transforms import Bbox
+from matplotlib.path import Path
+from matplotlib.transforms import Bbox, IdentityTransform, Transform
 
 from aquarelle._brush import brush_alpha
 from aquarelle._colour import colour_bytes, r_bytes, to_grey
@@ -163,8 +167,148 @@ def with_coordinates(shapes: np.ndarray, xy: np.ndarray) -> np.ndarray:
     return shapes
 
 
+def _as_path(geoms: np.ndarray, *, rings: bool) -> Path:
+    """Return lines, or rings, as one Matplotlib path: each starts with a
+    MOVETO, and a ring ends with a CLOSEPOLY, as Matplotlib and Cartopy mark
+    the edges of areas."""
+    xy, owner = shapely.get_coordinates(geoms, return_index=True)
+    if len(xy) == 0:
+        return Path(np.empty((0, 2)))
+    codes = np.full(len(xy), Path.LINETO, dtype=Path.code_type)
+    starts = np.r_[0, np.flatnonzero(np.diff(owner)) + 1]
+    codes[starts] = Path.MOVETO
+    if rings:
+        codes[np.r_[starts[1:], len(xy)] - 1] = Path.CLOSEPOLY
+    return Path(xy, codes)
+
+
+def _runs(path: Path) -> list[np.ndarray]:
+    """Return the runs of a path, each begun by a MOVETO, as ``(n, 2)``
+    arrays without CLOSEPOLY vertices and those that are not finite."""
+    codes = path.codes
+    if codes is not None and np.isin(codes, (Path.CURVE3, Path.CURVE4)).any():
+        path = path.cleaned(curves=False)
+        codes = path.codes
+    xy = path.vertices
+    if codes is None:
+        codes = np.full(len(xy), Path.LINETO)
+        codes[:1] = Path.MOVETO
+    keep = np.isin(codes, (Path.MOVETO, Path.LINETO)) & np.isfinite(xy).all(axis=1)
+    runs = np.split(np.arange(len(xy)), np.flatnonzero(codes == Path.MOVETO))
+    return [xy[run[keep[run]]] for run in runs if keep[run].any()]
+
+
+def _even_odd(rings: list[np.ndarray]) -> list:
+    """Return the polygons that rings which do not cross bound, by the
+    even-odd rule: a ring inside an odd number of others is a hole in the
+    innermost of them."""
+    rings = [r for r in rings if len(np.unique(r, axis=0)) >= 3]
+    areas = [shapely.Polygon(r) for r in rings]
+    if len(areas) < 2:
+        return areas
+    outer, inner = shapely.STRtree(areas).query(areas, predicate="contains")
+    outer, inner = outer[outer != inner], inner[outer != inner]
+    depth = np.bincount(inner, minlength=len(areas))
+    holes = {i: [] for i in range(len(areas)) if depth[i] % 2 == 0}
+    for o, i in zip(outer, inner, strict=True):
+        if depth[i] % 2 == 1 and depth[o] == depth[i] - 1:
+            holes[o].append(rings[i])
+    return [shapely.Polygon(rings[i], holes[i]) for i in holes]
+
+
+def _moved_shape(shape, transform: Transform):
+    """Return a shape moved by ``transform``, its lines and polygons as
+    Matplotlib paths; see :func:`moved`."""
+    parts = shapely.get_parts(shapely.get_parts(shape))
+    kinds = shapely.get_type_id(parts)
+    out = []
+    points = parts[kinds == 0]
+    if len(points):
+        xy = transform.transform(shapely.get_coordinates(points))
+        out += list(shapely.points(xy[np.isfinite(xy).all(axis=1)]))
+    lines = parts[(kinds == 1) | (kinds == 2)]
+    if len(lines):
+        runs = _runs(transform.transform_path(_as_path(lines, rings=False)))
+        out += [shapely.LineString(run) for run in runs if len(run) >= 2]
+    polygons = parts[kinds == 3]
+    if len(polygons):
+        rings = shapely.get_rings(polygons)
+        out += _even_odd(_runs(transform.transform_path(_as_path(rings, rings=True))))
+    kind = shapely.get_type_id(shape)
+    if not out:
+        return {0: shapely.Point(), 1: shapely.LineString()}.get(
+            kind, shapely.Polygon()
+        )
+    found = set(shapely.get_type_id(out).tolist())
+    if len(out) == 1 and kind in (0, 1, 2, 3):
+        return out[0]
+    if found == {0}:
+        return shapely.multipoints(out)
+    if found == {1}:
+        return shapely.multilinestrings(out)
+    if found == {3}:
+        return shapely.multipolygons(out)
+    return shapely.GeometryCollection(out)
+
+
+def moved(shapes: np.ndarray, transform: Transform) -> np.ndarray:
+    """Return shapes moved by ``transform``.
+
+    An affine transform moves vertices. Any other moves lines and polygons
+    as Matplotlib paths, which it may cut or bend, as Cartopy's cut them at
+    the edge of a map; polygons are rebuilt from their rings by the
+    even-odd rule. Either way, vertices sent off the plane are dropped, and
+    parts left with too few are emptied.
+    """
+    if isinstance(transform, IdentityTransform):
+        return shapes
+    if transform.is_affine:
+        xy = transform.transform(shapely.get_coordinates(shapes))
+        return with_coordinates(shapes, xy)
+    out = np.empty(len(shapes), dtype=object)
+    out[:] = [_moved_shape(shape, transform) for shape in shapes]
+    return out
+
+
+def placed(
+    shapes: np.ndarray, transform: Transform, ax
+) -> tuple[np.ndarray, np.ndarray]:
+    """Return shapes placed by ``transform``, and their coordinates as
+    fractions of ``ax``, in the order :func:`shapely.get_coordinates` gives
+    them.
+
+    The part of ``transform`` that leads to the axes' data coordinates
+    moves the shapes as :func:`moved` does, if it is not affine. Vertices
+    then move on their own through the axes' data transform, whose scales,
+    such as log, can send some off the plane (see :func:`with_coordinates`).
+    """
+    if transform.contains_branch(ax.transData):
+        before, data = transform - ax.transData, ax.transData
+    else:
+        before, data = transform, IdentityTransform()
+    to_axes = data + ax.transAxes.inverted()
+    if not before.is_affine:
+        shapes, before = moved(shapes, before), IdentityTransform()
+    return shapes, (before + to_axes).transform(shapely.get_coordinates(shapes))
+
+
+def data_bounds(shapes: np.ndarray, transform: Transform, data: Transform) -> Bbox:
+    """Return the bounds of shapes placed by ``transform``, in the
+    coordinates the axes' data transform ``data`` takes; a null box if
+    ``transform`` doesn't lead there, as for Matplotlib's collections."""
+    # Matplotlib's alias: contains_branch_separately is new in 3.11.
+    if not any(transform.contains_branch_seperately(data)):
+        return Bbox.null()
+    shapes = moved(shapes, transform - data)
+    shapes = shapes[~shapely.is_empty(shapes)]
+    if len(shapes) == 0:
+        return Bbox.null()
+    return Bbox.from_extents(*shapely.total_bounds(shapes))
+
+
 class _PageArtist(Artist):
-    """Shapes in data coordinates, painted on a grid of page millimetres."""
+    """Shapes placed by the artist's transform, painted on a grid of page
+    millimetres."""
 
     zorder = 1
 
@@ -200,11 +344,19 @@ class _PageArtist(Artist):
         return self._seed
 
     def get_datalim(self, transData=None) -> Bbox:  # noqa: N803 (Matplotlib's name)
-        """Return the shapes' bounds in data coordinates."""
+        """Return the shapes' bounds in data coordinates, or a null box if
+        the artist's transform doesn't lead there, as for Matplotlib's
+        collections. Off the axes, with no transform, the shapes are taken
+        to be in data coordinates."""
         if len(self._shapes) == 0:
             return Bbox.null()
-        x0, y0, x1, y1 = shapely.total_bounds(self._shapes)
-        return Bbox.from_extents(x0, y0, x1, y1)
+        data = transData
+        if data is None and self.axes is not None:
+            data = self.axes.transData
+        if data is None or not self.is_transform_set():
+            x0, y0, x1, y1 = shapely.total_bounds(self._shapes)
+            return Bbox.from_extents(x0, y0, x1, y1)
+        return data_bounds(self._shapes, self.get_transform(), data)
 
     def _colour(self, colour: str) -> str:
         return to_grey([colour])[0] if self._monochrome else colour
@@ -222,21 +374,22 @@ class _PageArtist(Artist):
         per_mm = renderer.points_to_pixels(72.0) / MM_PER_INCH
         return (bbox.width / per_mm, bbox.height / per_mm), bbox, per_mm
 
-    def _to_axes(self, shapes: np.ndarray) -> np.ndarray:
-        """Return the shapes' coordinates as fractions of the axes."""
-        ax = self.axes
-        to_axes = ax.transData + ax.transAxes.inverted()
-        return to_axes.transform(shapely.get_coordinates(shapes))
+    def _placed(self, shapes: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+        """Return the shapes placed by the artist's transform, and their
+        coordinates as fractions of the axes; see :func:`placed`."""
+        return placed(shapes, self.get_transform(), self.axes)
 
     def _to_mm(self, shapes: np.ndarray, panel_mm: tuple[float, float]) -> np.ndarray:
-        """Move shapes from data coordinates to mm from the axes' bottom left.
+        """Move shapes from the transform's coordinates to mm from the
+        axes' bottom left.
 
         Scales such as log can send points off the plane: those vertices
         are dropped, and parts left with too few are emptied.
         """
         if self._box is not None:
             return shapes
-        return with_coordinates(shapes, self._to_axes(shapes) * np.array(panel_mm))
+        shapes, xy = self._placed(shapes)
+        return with_coordinates(shapes, xy * np.array(panel_mm))
 
     def in_box(self, box: tuple[float, float, float, float]) -> _PageArtist:
         """Paint in ``box``, (x0, y0, width, height) in the transform's units,
@@ -253,12 +406,13 @@ class _PageArtist(Artist):
     def _cache_key(self, renderer) -> tuple:
         if self._box is not None:
             return (renderer.points_to_pixels(72.0), tuple(self._bbox().bounds))
-        # Where the shapes land, which any change of limits, scale or
-        # projection moves, polar axes' offsets and FuncScales included.
-        landed = [self._to_axes(self._shapes)]
+        # Where the shapes land, which any change of limits, scale,
+        # projection or transform moves, polar axes' offsets and FuncScales
+        # included.
+        landed = [self._placed(self._shapes)[1]]
         mask = getattr(self, "_mask", None)
         if mask is not None:
-            landed.append(self._to_axes(mask))
+            landed.append(self._placed(mask)[1])
         return (
             renderer.points_to_pixels(72.0),
             tuple(self.axes.bbox.bounds),
@@ -310,8 +464,8 @@ class Paint(_PageArtist):
     Lengths are millimetres on the page. Each shape, or each group of shapes
     with ``by="fill"``, is painted with its own noise.
 
-    :param shapes: polygons in data coordinates: shapely geometries, a
-        GeoSeries or a GeoDataFrame
+    :param shapes: polygons in data coordinates, or in those of
+        ``transform``: shapely geometries, a GeoSeries or a GeoDataFrame
     :param color: one colour, or one per shape
     :param alpha: typical opacity, one value or one per shape
     :param by: ``"feature"`` paints each shape on its own; ``"fill"`` paints
@@ -332,7 +486,11 @@ class Paint(_PageArtist):
         warning, to stay within it
     :param seed: an R integer seed, or ``None`` for a random one
     :param kwargs: :class:`~matplotlib.artist.Artist` properties, such as
-        ``zorder`` or ``label``
+        ``zorder``, ``label`` or ``transform``. The transform places the
+        shapes, as Matplotlib's artists are placed: the axes' data
+        transform by default, ``ax.transAxes`` for fractions of the axes,
+        or, on a Cartopy map, the shapes' coordinate reference system.
+        Paint is only computed within the axes.
     """
 
     def __init__(
@@ -505,15 +663,15 @@ class Wash(_PageArtist):
     Lengths are millimetres on the page. Shapes of the same colour and
     opacity share a wash, and no wash is painted over any shape.
 
-    :param shapes: polygons in data coordinates: shapely geometries, a
-        GeoSeries or a GeoDataFrame
+    :param shapes: polygons in data coordinates, or in those of
+        ``transform``: shapely geometries, a GeoSeries or a GeoDataFrame
     :param color: one colour, or one per shape
     :param alpha: peak opacity, one value or one per shape
     :param width: nominal reach of the wash
     :param direction: ``"out"`` (around the shapes), ``"in"`` (inside them,
         along their edges) or ``"both"``
-    :param mask: land, as polygons in data coordinates, that no wash is
-        painted on, and along whose edges no inward wash runs
+    :param mask: land, as polygons in the coordinates of ``shapes``, that
+        no wash is painted on, and along whose edges no inward wash runs
     :param mask_tolerance: distance the mask is grown by, to close narrow
         gaps between it and the shapes
     :param monochrome: paint in greys of the same lightness
@@ -526,7 +684,12 @@ class Wash(_PageArtist):
     :param max_cells: the most cells in the grid; ``dpi`` is lowered, with a
         warning, to stay within it
     :param seed: an R integer seed, or ``None`` for a random one
-    :param kwargs: :class:`~matplotlib.artist.Artist` properties
+    :param kwargs: :class:`~matplotlib.artist.Artist` properties, such as
+        ``zorder``, ``label`` or ``transform``. The transform places the
+        shapes, as Matplotlib's artists are placed: the axes' data
+        transform by default, ``ax.transAxes`` for fractions of the axes,
+        or, on a Cartopy map, the shapes' coordinate reference system.
+        Paint is only computed within the axes.
     """
 
     def __init__(
@@ -704,9 +867,12 @@ class Brush(_PageArtist):
     the ends. Lengths, ``width`` included, are millimetres on the page, as
     in ggwatercolor's ``geom_path_watercolor()``.
 
-    :param lines: lines in data coordinates: LineStrings or MultiLineStrings
-        (one stroke per part), ``(n, 2)`` arrays, a sequence of them, a
-        GeoSeries or a GeoDataFrame. Rows with NaN are dropped.
+    :param lines: lines in data coordinates, or in those of ``transform``:
+        LineStrings or MultiLineStrings (one stroke per part), ``(n, 2)``
+        arrays, a sequence of them, a GeoSeries or a GeoDataFrame. Rows
+        with NaN are dropped. A line the transform cuts, as Cartopy's cut
+        lines at the edge of a map, is one stroke per piece, with the
+        line's seed.
     :param color: one colour, or one per line
     :param alpha: typical opacity, one value or one per line
     :param width: typical width of the stroke, one value or one per line
@@ -731,7 +897,12 @@ class Brush(_PageArtist):
     :param max_cells: the most cells in a grid the size of the axes; ``dpi``
         is lowered, with a warning, to stay within it
     :param seed: an R integer seed, or ``None`` for a random one
-    :param kwargs: :class:`~matplotlib.artist.Artist` properties
+    :param kwargs: :class:`~matplotlib.artist.Artist` properties, such as
+        ``zorder``, ``label`` or ``transform``. The transform places the
+        lines, as Matplotlib's artists are placed: the axes' data
+        transform by default, ``ax.transAxes`` for fractions of the axes,
+        or, on a Cartopy map, the lines' coordinate reference system.
+        Paint is only computed within the axes.
     """
 
     zorder = 2
@@ -820,10 +991,15 @@ class Brush(_PageArtist):
     def _images(self, panel_mm, shapes, mask):
         s = self._settings
         cell = MM_PER_INCH / capped_dpi(panel_mm, self._dpi, self._max_cells)
-        # Scales such as log can send points out of the plane: drop them.
-        paths = [shapely.get_coordinates(line) for line in shapes]
-        paths = [p[np.isfinite(p).all(axis=1)] for p in paths]
-        keep = [i for i, p in enumerate(paths) if len(p) >= 2]
+        # Scales such as log can send points out of the plane: drop them. A
+        # transform can cut a line in parts, as Cartopy's at a map's edge.
+        paths = [
+            [shapely.get_coordinates(part) for part in shapely.get_parts(line)]
+            for line in shapes
+        ]
+        paths = [[p[np.isfinite(p).all(axis=1)] for p in parts] for parts in paths]
+        paths = [[p for p in parts if len(p) >= 2] for parts in paths]
+        keep = [i for i, parts in enumerate(paths) if parts]
         # Strokes are computed on grids around them: cut away what lies so far
         # off the panel that none of it shows, which zooming in can make huge.
         reach = (
@@ -836,7 +1012,8 @@ class Brush(_PageArtist):
         room = (-reach, -reach, panel_mm[0] + reach, panel_mm[1] + reach)
         pieces = []
         for i, k in enumerate(keep, start=1):
-            pieces += [(i, k, piece) for piece in _within(paths[k], room)]
+            for path in paths[k]:
+                pieces += [(i, k, piece) for piece in _within(path, room)]
         images = []
         for i, k, path in pieces:
             stroke = brush_alpha(
@@ -915,6 +1092,25 @@ class Painted(Container):
         return super().get_label() if self._own_label else self.artist.get_label()
 
 
+def fit_limits(ax, artist: Artist) -> None:
+    """Fit the limits of ``ax`` to ``artist``, which is on it, as Matplotlib
+    fits them to a patch: only along the axes its transform leads to data
+    coordinates on."""
+    transform = artist.get_transform()
+    # Matplotlib's alias: contains_branch_separately is new in 3.11.
+    update_x, update_y = transform.contains_branch_seperately(ax.transData)
+    if ax.name != "rectilinear":
+        # As Matplotlib's axvspan and axhspan on polar axes.
+        update_x = update_x and transform != ax.get_yaxis_transform()
+        update_y = update_y and transform != ax.get_xaxis_transform()
+    if not (update_x or update_y):
+        return
+    limits = artist.get_datalim(ax.transData)
+    if np.isfinite(limits.bounds).all():
+        ax.update_datalim(limits.get_points(), updatex=update_x, updatey=update_y)
+        ax.autoscale_view()
+
+
 def _add(ax, artist: _PageArtist, keys: list[Painted] | None = None) -> _PageArtist:
     """Add ``artist`` to ``ax``, with a legend entry, or the entries ``keys``."""
     ax.add_artist(artist)
@@ -924,10 +1120,7 @@ def _add(ax, artist: _PageArtist, keys: list[Painted] | None = None) -> _PageArt
         for key in keys:
             key._axes = ax
     ax.containers.extend(keys)
-    limits = artist.get_datalim()
-    if np.isfinite(limits.bounds).all():
-        ax.update_datalim(limits.get_points())
-        ax.autoscale_view()
+    fit_limits(ax, artist)
     return artist
 
 

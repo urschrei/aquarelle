@@ -16,7 +16,14 @@ from matplotlib.collections import LineCollection
 from matplotlib.colors import to_hex, to_rgba
 from matplotlib.transforms import Bbox
 
-from aquarelle._artist import _seed, as_shapes
+from aquarelle._artist import (
+    _seed,
+    as_shapes,
+    data_bounds,
+    fit_limits,
+    placed,
+    with_coordinates,
+)
 from aquarelle._colour import to_grey
 from aquarelle._core import bilinear_resample
 from aquarelle._hachure import (
@@ -46,7 +53,8 @@ class Elevation:
     :param bounds: ``(xmin, ymin, xmax, ymax)``, the outer edges of the grid
     :param crs: the coordinate reference system of ``bounds``, as anything
         :meth:`pyproj.CRS.from_user_input` takes, or ``None`` if ``bounds``
-        are in the axes' coordinates and those are metres
+        are in the coordinates the hachures' transform takes, the axes'
+        data by default, and those are metres
     """
 
     heights: np.ndarray
@@ -123,6 +131,15 @@ def _pyproj():
         msg = "elevation in a coordinate reference system needs pyproj: install aquarelle[geo]"
         raise ImportError(msg) from e
     return pyproj
+
+
+def _is_crs(value) -> bool:
+    """Whether ``value`` is a :class:`pyproj.CRS`, as Cartopy's are."""
+    try:
+        import pyproj  # noqa: PLC0415 (an optional dependency)
+    except ImportError:
+        return False
+    return isinstance(value, pyproj.CRS)
 
 
 def ground_scale(crs, x: tuple[float, float], y: float, span_mm: float) -> float:
@@ -214,8 +231,12 @@ class Hachure(Artist):
     :param elevation: heights in metres, as an :class:`Elevation`
     :param color: colour of the lines
     :param alpha: opacity of the lines
-    :param crs: the coordinate reference system of the axes' data, or
-        ``None`` if it is the elevation's
+    :param crs: the coordinate reference system of the coordinates
+        ``transform`` takes, which are the axes' data coordinates by
+        default. If ``None``: a coordinate reference system given as
+        ``transform``, as Cartopy's are; or else, with the default
+        transform on a Cartopy map, the map's projection; or else the
+        elevation's
     :param linewidth: the widths of the lightest and heaviest lines, in
         ggplot2's units (about 0.75 mm each)
     :param separation: distance between neighbouring lines
@@ -228,13 +249,16 @@ class Hachure(Artist):
         clockwise from the top of the axes, or ``None`` for light from above
     :param light_strength: how much the light changes the weight of the
         lines, from 0 to 1
-    :param mask: polygons, in the axes' data coordinates, that get no lines
+    :param mask: polygons, in the coordinates ``transform`` takes, that get
+        no lines
     :param clip: polygons outside which there are no lines
     :param smoothing: how much to smooth the ground before tracing
     :param min_length: the shortest line to keep
     :param monochrome: draw in the grey of the same lightness
     :param seed: an R integer seed, or ``None`` for a random one
-    :param kwargs: :class:`~matplotlib.artist.Artist` properties
+    :param kwargs: :class:`~matplotlib.artist.Artist` properties, such as
+        ``transform``, which places the grid of heights as Matplotlib's
+        artists are placed: the axes' data transform by default
     """
 
     zorder = 1.5
@@ -289,6 +313,7 @@ class Hachure(Artist):
             _pyproj()
         self._elevation = elevation
         self._crs = crs
+        self._transform_crs = None
         colour = to_hex(color)
         if monochrome:
             colour = to_grey([colour])[0]
@@ -317,9 +342,33 @@ class Hachure(Artist):
         """The seed that fixes where the lines start."""
         return self._settings["seed"]
 
+    def set_transform(self, t) -> None:
+        """Set the transform; a coordinate reference system given as one,
+        as Cartopy's are, is also the default ``crs``."""
+        given = hasattr(t, "_as_mpl_transform") and _is_crs(t)
+        self._transform_crs = t if given else None
+        super().set_transform(t)
+
+    def _data_crs(self):
+        """Return the coordinate reference system of the coordinates the
+        transform takes: ``crs``; or else one given as the transform; or
+        else, with the axes' data transform, the projection of a Cartopy
+        map; or ``None``."""
+        if self._crs is not None:
+            return self._crs
+        if self._transform_crs is not None:
+            return self._transform_crs
+        ax = self.axes
+        if ax is not None and self.get_transform() is ax.transData:
+            projection = getattr(ax, "projection", None)
+            if projection is not None and _is_crs(projection):
+                return projection
+        return None
+
     def _to_elevation(self):
-        """Return a function from the axes' coordinates to the elevation's."""
-        source, target = self._crs, self._elevation.crs
+        """Return a function from the transform's coordinates to the
+        elevation's."""
+        source, target = self._data_crs(), self._elevation.crs
         if source is None or target is None:
             return lambda x, y: (x, y)
         pyproj = _pyproj()
@@ -330,9 +379,11 @@ class Hachure(Artist):
         return pyproj.Transformer.from_crs(source, target, always_xy=True).transform
 
     def get_datalim(self, transData=None) -> Bbox:  # noqa: N803 (Matplotlib's name)
-        """Return the elevation's bounds in the axes' coordinates."""
+        """Return the elevation's bounds in data coordinates, or a null box
+        if the transform doesn't lead there, as for Matplotlib's
+        collections."""
         bounds = self._elevation.bounds
-        source, target = self._crs, self._elevation.crs
+        source, target = self._data_crs(), self._elevation.crs
         if source is not None and target is not None:
             pyproj = _pyproj()
             bounds = pyproj.Transformer.from_crs(
@@ -340,11 +391,23 @@ class Hachure(Artist):
                 pyproj.CRS.from_user_input(source),
                 always_xy=True,
             ).transform_bounds(*bounds)
-        return Bbox.from_extents(*bounds)
+        data = transData
+        if data is None and self.axes is not None:
+            data = self.axes.transData
+        if data is None or not self.is_transform_set():
+            return Bbox.from_extents(*bounds)
+        box = np.array([shapely.box(*bounds)])
+        return data_bounds(box, self.get_transform(), data)
+
+    def _from_axes(self):
+        """Return the transform from fractions of the axes to the
+        coordinates the artist's transform takes."""
+        return self.axes.transAxes + self.get_transform().inverted()
 
     def _grid(self, renderer) -> tuple[int, int, np.ndarray]:
-        """Return the cells' rows and columns, and their centres in data
-        coordinates, one row of the grid after another from the top."""
+        """Return the cells' rows and columns, and their centres in the
+        transform's coordinates, one row of the grid after another from the
+        top."""
         ax = self.axes
         per_mm = renderer.points_to_pixels(72.0) / MM_PER_INCH
         # Two cells for each gap between lines.
@@ -356,12 +419,16 @@ class Hachure(Artist):
         u, v = np.meshgrid(
             (np.arange(cols) + 0.5) / cols, 1 - (np.arange(rows) + 0.5) / rows
         )
-        to_data = ax.transAxes + ax.transData.inverted()
-        return rows, cols, to_data.transform(np.column_stack([u.ravel(), v.ravel()]))
+        return (
+            rows,
+            cols,
+            self._from_axes().transform(np.column_stack([u.ravel(), v.ravel()])),
+        )
 
     def _cache_key(self, renderer, xy: np.ndarray) -> tuple:
-        # The cells' places in data coordinates follow every change of
-        # limits, scale and transform, a swapped FuncScale's included.
+        # The cells' places in the transform's coordinates follow every
+        # change of limits, scale and transform, a swapped FuncScale's
+        # included.
         ax = self.axes
         return (
             renderer.points_to_pixels(72.0),
@@ -375,24 +442,25 @@ class Hachure(Artist):
         per_mm = renderer.points_to_pixels(72.0) / MM_PER_INCH
         panel_mm = (ax.bbox.width / per_mm, ax.bbox.height / per_mm)
         cell = s["separation"] / 2
-        to_data = ax.transAxes + ax.transData.inverted()
         ex, ey = self._to_elevation()(xy[:, 0], xy[:, 1])
         heights = sample_heights(
             self._elevation,
             np.reshape(ex, (rows, cols)),
             np.reshape(ey, (rows, cols)),
         )
-        to_unit = ax.transData + ax.transAxes.inverted()
+        transform = self.get_transform()
         if self._mask is not None:
-            mask = shapely.transform(self._mask, to_unit.transform)
+            mask = with_coordinates(*placed(self._mask, transform, ax))
             heights[covered_cells(heights.shape, mask)] = np.nan
         if self._clip is not None:
-            clip = shapely.transform(self._clip, to_unit.transform)
+            clip = with_coordinates(*placed(self._clip, transform, ax))
             heights[~covered_cells(heights.shape, clip)] = np.nan
         heights = smooth_heights(heights, s["smoothing"] / cell)
         # The ground under one mm, measured across the middle of the axes.
-        ends = to_data.transform([[0.495, 0.5], [0.505, 0.5]])
-        crs = self._crs if self._crs is not None else self._elevation.crs
+        ends = self._from_axes().transform([[0.495, 0.5], [0.505, 0.5]])
+        crs = self._data_crs()
+        if crs is None:
+            crs = self._elevation.crs
         scale = ground_scale(
             crs, (ends[0, 0], ends[1, 0]), ends[0, 1], panel_mm[0] / 100
         )
@@ -445,8 +513,5 @@ def hachure(
     """
     artist = Hachure(elevation, color, alpha, **kwargs)
     ax.add_artist(artist)
-    limits = artist.get_datalim()
-    if np.isfinite(limits.bounds).all():
-        ax.update_datalim(limits.get_points())
-        ax.autoscale_view()
+    fit_limits(ax, artist)
     return artist

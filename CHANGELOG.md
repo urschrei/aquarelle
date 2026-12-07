@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+- Every layer is placed by its `transform`, as Matplotlib's artists are; it was ignored before. The axes' data transform is still the default
+- On a Cartopy map, `transform=ccrs.PlateCarree()` and other coordinate reference systems reproject paint as Cartopy reprojects its own paths, cut at the edge of the map
+- The axes' limits follow Matplotlib's rules: paint in axes coordinates, such as `transform=ax.transAxes`, leaves them alone
+- A wash's `mask`, and hachures' `mask` and `clip`, are in the coordinates the transform takes
+- Hachures on a Cartopy map take its projection as `crs` by default, or a coordinate reference system given as `transform`, so heights are reprojected and the ground is measured on the ellipsoid
+- New how-to guide: paint in other coordinates
+
 ## 0.1.0
 
 The first release: a Python port of Kieran Healy's R package [ggwatercolor](https://github.com/kjhealy/ggwatercolor) for Matplotlib.

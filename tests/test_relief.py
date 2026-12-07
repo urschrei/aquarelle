@@ -7,6 +7,7 @@ import matplotlib as mpl
 import numpy as np
 import pytest
 import shapely
+from matplotlib.transforms import Affine2D
 
 import aquarelle
 import aquarelle.datasets
@@ -261,3 +262,78 @@ def test_aran_elevation_lies_on_its_land():
     shapely.prepare(land)
     touched = shapely.intersects(land, shapely.box(xx, yy - dy, xx + dx, yy))
     np.testing.assert_array_equal(~np.isnan(elevation.heights), touched)
+
+
+def test_hachures_are_placed_by_their_transform():
+    # The axes in km; the hills, and the mask, in metres, which the
+    # transform takes: the same lines as on axes in metres.
+    def lines(kilometres):
+        fig = plt.figure(figsize=(60 / 25.4, 60 / 25.4))
+        ax = fig.add_axes((0, 0, 1, 1))
+        kwargs = {"mask": shapely.box(-1, -1, 3000, 2000), "seed": 4}
+        if kilometres:
+            kwargs["transform"] = Affine2D().scale(1 / 1000) + ax.transData
+        artist = aquarelle.hachure(ax, hills(), **kwargs)
+        limits = (ax.get_xlim(), ax.get_ylim())
+        fig.canvas.draw()
+        plt.close(fig)
+        return limits, artist._cache[1]
+
+    metres, kilometres = lines(False), lines(True)
+    np.testing.assert_allclose(np.array(metres[0]) / 1000, kilometres[0])
+    assert len(metres[1].segments) > 100
+    np.testing.assert_allclose(metres[1].segments, kilometres[1].segments)
+    np.testing.assert_allclose(metres[1].widths, kilometres[1].widths)
+
+
+def test_hachures_in_axes_coordinates_leave_the_limits():
+    fig, ax = plt.subplots()
+    z = hills().heights
+    artist = aquarelle.hachure(
+        ax, Elevation(z, (0, 0, 1, 1)), seed=1, transform=ax.transAxes
+    )
+    assert ax.get_xlim() == (0, 1) and ax.get_ylim() == (0, 1)
+    assert not np.isfinite(artist.get_datalim(ax.transData).bounds).all()
+    fig.canvas.draw()
+    assert len(artist._cache[1].segments) > 100
+    plt.close(fig)
+
+
+def hill_near_inis_mor():
+    x = np.linspace(480000, 490000, 80)
+    y = np.linspace(708000, 700000, 64)
+    xx, yy = np.meshgrid(x, y)
+    z = 200 * np.exp(-((xx - 485000) ** 2 + (yy - 704000) ** 2) / 4e6)
+    return Elevation(z, (480000, 700000, 490000, 708000), "EPSG:2157")
+
+
+def test_hachures_on_a_cartopy_map_take_its_projection():
+    ccrs = pytest.importorskip("cartopy.crs")
+    elevation = hill_near_inis_mor()
+    found = []
+    for projection, crs in [(ccrs.PlateCarree(), {}), (None, {"crs": "EPSG:4326"})]:
+        fig = plt.figure(figsize=(60 / 25.4, 40 / 25.4))
+        ax = fig.add_axes((0, 0, 1, 1), projection=projection)
+        artist = aquarelle.hachure(ax, elevation, seed=5, **crs)
+        ax.set_aspect("auto")
+        ax.set(xlim=(-9.85, -9.65), ylim=(53.0, 53.15))
+        fig.canvas.draw()
+        plt.close(fig)
+        found.append(artist._cache[1])
+    assert len(found[0].segments) > 50
+    np.testing.assert_allclose(found[0].segments, found[1].segments, atol=1e-9)
+
+
+def test_hachures_on_a_cartopy_map_take_a_crs_as_transform():
+    ccrs = pytest.importorskip("cartopy.crs")
+    fig = plt.figure(figsize=(60 / 25.4, 40 / 25.4))
+    ax = fig.add_axes((0, 0, 1, 1), projection=ccrs.Orthographic(-9.7, 53.1))
+    artist = aquarelle.hachure(
+        ax, hill_near_inis_mor(), seed=5, transform=ccrs.PlateCarree()
+    )
+    # Limits in the map's projection: metres from its centre.
+    assert -60_000 < ax.get_xlim()[0] < ax.get_xlim()[1] < 60_000
+    assert artist._data_crs() == ccrs.PlateCarree()
+    fig.canvas.draw()
+    assert len(artist._cache[1].segments) > 50
+    plt.close(fig)
