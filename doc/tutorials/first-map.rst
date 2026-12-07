@@ -1,12 +1,12 @@
 Paint your first map
 ====================
 
-In this tutorial you'll paint the Aran Islands, wash the sea around them, before drawing the result on "paper". You'll need aquarelle and geopandas installed.
+In this tutorial you'll paint the Aran Islands, wash the sea around them, outline their coasts, and put the map on paper with its relief. You'll need aquarelle and geopandas installed.
 
 Load the islands
 ----------------
 
-aquarelle comes with a small map of the Aran Islands (Oileáin Árann), at the mouth of Galway Bay, and the coast of County Clare beside them. Read it with geopandas, then project it to Irish Transverse Mercator so that distances are metres:
+aquarelle comes with a small map of the Aran Islands (Oileáin Árann), at the mouth of Galway Bay, and the coast of County Clare beside them. Read it with geopandas, then project it to Irish Transverse Mercator so that distances are metres. Set Matplotlib's style to :func:`aquarelle.paper_style`, which gives figures a paper colour and quiet axes:
 
 .. plot::
    :context: reset
@@ -19,6 +19,7 @@ aquarelle comes with a small map of the Aran Islands (Oileáin Árann), at the m
    import aquarelle
    from aquarelle.datasets import aran_islands
 
+   plt.style.use(aquarelle.paper_style("warm"))
    aran = gpd.read_file(aran_islands()).to_crs("EPSG:2157")
    islands = aran[aran["kind"] == "island"]
    clare = aran[aran["kind"] == "mainland"]
@@ -35,6 +36,7 @@ Paint them
    fig, ax = plt.subplots(figsize=(7, 3.5))
    aquarelle.fill(ax, islands, color="#B9794F", seed=1929)
    ax.set_aspect("equal")
+   ax.set_axis_off()
 
 The paint pools, strays a little from each coast, and gathers in a rim. Each island is painted with its own noise. Using ``seed`` fixes that noise, allowing it to be reproduced exactly.
 
@@ -51,13 +53,14 @@ Wash the sea
    aquarelle.wash(ax, islands, width=3, seed=1929)
    aquarelle.fill(ax, islands, color="#B9794F", seed=1929)
    ax.set_aspect("equal")
+   ax.set_axis_off()
 
 ``width`` is in millimetres on the page, not metres on the ground: see :doc:`../explanation/page`.
 
 Outline the coasts
 ------------------
 
-:func:`aquarelle.brush` paints lines as brush strokes. Each line is a single stroke which swells and narrows along its length and tapers at its ends. Note that Polygons ar not lines, so pass the islands' outlines, their ``boundary``:
+:func:`aquarelle.brush` paints lines as brush strokes. Each line is a single stroke which swells and narrows along its length and tapers at its ends. Polygons are not lines, so pass the islands' outlines, their ``boundary``:
 
 .. plot::
    :context: close-figs
@@ -67,13 +70,14 @@ Outline the coasts
    aquarelle.fill(ax, islands, color="#B9794F", seed=1929)
    aquarelle.brush(ax, islands.boundary, color="#6B4A33", width=0.5, seed=1929)
    ax.set_aspect("equal")
+   ax.set_axis_off()
 
 ``width`` is in millimetres too. Strokes sit **above** fills, as Matplotlib's lines do.
 
 Put it on paper
 ---------------
 
-:func:`aquarelle.paper_style` gives the figure a paper colour and quiet axes, and :func:`aquarelle.add_paper` adds texture. Here the Clare coast joins the map, and the axes fill the figure:
+:func:`aquarelle.add_paper` lays textured paper behind the figure; a light texture keeps the map easy to read. Here the Clare coast joins the map, and the axes fill the figure:
 
 .. plot::
    :context: close-figs
@@ -81,16 +85,15 @@ Put it on paper
 
    x0, x1, y0, y1 = 473_500, 517_000, 691_500, 716_200
 
-   with plt.style.context(aquarelle.paper_style("warm")):
-       fig = plt.figure(figsize=(7, 7 * (y1 - y0) / (x1 - x0)))
-       ax = fig.add_axes((0, 0, 1, 1))
-       aquarelle.add_paper(fig, "warm", texture=0.3)
-       aquarelle.wash(ax, islands, width=3, mask=clare, seed=1929)
-       aquarelle.fill(ax, islands, color="#B9794F", seed=1929)
-       aquarelle.fill(ax, clare, color="#D9B25A", seed=1929)
-       aquarelle.brush(ax, islands.boundary, color="#6B4A33", width=0.5, seed=1929)
-       ax.set(xlim=(x0, x1), ylim=(y0, y1), aspect="equal")
-       ax.set_axis_off()
+   fig = plt.figure(figsize=(7, 7 * (y1 - y0) / (x1 - x0)))
+   ax = fig.add_axes((0, 0, 1, 1))
+   aquarelle.add_paper(fig, "warm", texture=0.05)
+   aquarelle.wash(ax, islands, width=3, mask=clare, seed=1929)
+   aquarelle.fill(ax, islands, color="#B9794F", seed=1929)
+   aquarelle.fill(ax, clare, color="#D9B25A", seed=1929)
+   aquarelle.brush(ax, islands.boundary, color="#6B4A33", width=0.5, seed=1929)
+   ax.set(xlim=(x0, x1), ylim=(y0, y1), aspect="equal")
+   ax.set_axis_off()
 
 Show the relief
 ---------------
@@ -103,17 +106,16 @@ Show the relief
 
    from aquarelle.datasets import aran_elevation
 
-   with plt.style.context(aquarelle.paper_style("warm")):
-       fig = plt.figure(figsize=(7, 7 * (y1 - y0) / (x1 - x0)))
-       ax = fig.add_axes((0, 0, 1, 1))
-       aquarelle.add_paper(fig, "warm", texture=0.3)
-       aquarelle.wash(ax, islands, width=3, mask=clare, seed=1929)
-       aquarelle.fill(ax, islands, color="#B9794F", seed=1929)
-       aquarelle.fill(ax, clare, color="#D9B25A", seed=1929)
-       aquarelle.hachure(ax, aran_elevation(), crs="EPSG:2157", light=315, seed=1929)
-       aquarelle.brush(ax, islands.boundary, color="#6B4A33", width=0.5, seed=1929)
-       ax.set(xlim=(x0, x1), ylim=(y0, y1), aspect="equal")
-       ax.set_axis_off()
+   fig = plt.figure(figsize=(7, 7 * (y1 - y0) / (x1 - x0)))
+   ax = fig.add_axes((0, 0, 1, 1))
+   aquarelle.add_paper(fig, "warm", texture=0.05)
+   aquarelle.wash(ax, islands, width=3, mask=clare, seed=1929)
+   aquarelle.fill(ax, islands, color="#B9794F", seed=1929)
+   aquarelle.fill(ax, clare, color="#D9B25A", seed=1929)
+   aquarelle.hachure(ax, aran_elevation(), crs="EPSG:2157", light=315, seed=1929)
+   aquarelle.brush(ax, islands.boundary, color="#6B4A33", width=0.5, seed=1929)
+   ax.set(xlim=(x0, x1), ylim=(y0, y1), aspect="equal")
+   ax.set_axis_off()
 
 Hachures sit between fills and brush strokes. The cliffs on the west of Inis Mór and the terraces of the Burren get the heaviest lines.
 
@@ -128,4 +130,5 @@ Next steps
 * :doc:`../how-to/colour-shapes` colours shapes from data and blends overlapping paint
 * :doc:`../how-to/brush-lines` paints lines from data, and dry-brush strokes
 * :doc:`../how-to/hachure-relief` shows the relief of the land with hachures
+* :doc:`../how-to/paint-settings` makes the paint flatter or stronger
 * :doc:`../explanation/page` explains why lengths are millimetres on the page

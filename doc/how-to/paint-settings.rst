@@ -1,0 +1,73 @@
+Tune the paint
+==============
+
+Four settings of :class:`aquarelle.Paint` set the look of a fill, on charts and maps alike:
+
+* ``pooling``: how much the opacity varies across the fill, as paint pools; 0 is flat
+* ``rim``: the extra paint that gathers at the edge, as a drying wash leaves it
+* ``wobble``: how far the paint's edge strays from the shape's
+* ``granulation``: the grain of the pigment settling into the paper
+
+``pooling_size``, ``rim_width``, ``wobble_size`` and ``grain_size`` set the size of each, in mm on the page.
+
+Make the paint flatter or stronger
+----------------------------------
+
+On a chart, where the shapes carry the data, flatter paint reads more easily. Turn the settings down to 0 for flat colour, or up for a stronger effect:
+
+.. plot::
+   :include-source:
+
+   import matplotlib.pyplot as plt
+   import pandas as pd
+
+   import aquarelle
+   from aquarelle.datasets import mpg
+
+   plt.style.use(aquarelle.paper_style(base_size=9))
+   cars = pd.read_csv(mpg())
+   counts = cars["drv"].value_counts().sort_index()
+
+   looks = {
+       "Flat": {"pooling": 0, "rim": 0, "wobble": 0, "granulation": 0},
+       "Default": {},
+       "Strong": {"pooling": 0.6, "rim": 0.5, "wobble": 0.8},
+   }
+   fig, axs = plt.subplots(1, 3, figsize=(7, 3), sharey=True, layout="constrained")
+   for ax, (title, look) in zip(axs, looks.items()):
+       aquarelle.bar(ax, ["4", "f", "r"], counts.to_numpy(), color="#B9794F", seed=1, **look)
+       ax.set(title=title, xlabel="Drive")
+   axs[0].set(ylabel="Cars")
+
+The same settings work on a map:
+
+.. plot::
+   :include-source:
+
+   import geopandas as gpd
+   import matplotlib.pyplot as plt
+
+   import aquarelle
+   from aquarelle.datasets import ireland
+
+   plt.style.use(aquarelle.paper_style(base_size=9))
+   counties = gpd.read_file(ireland()).to_crs("EPSG:2157")
+   colours = counties["province"].map(
+       {"Connacht": "#B9794F", "Leinster": "#4E9DB5", "Munster": "#D9B25A", "Ulster": "#7259A8"}
+   )
+
+   looks = {
+       "Flat": {"pooling": 0, "rim": 0, "wobble": 0, "granulation": 0},
+       "Default": {},
+       "Strong": {"pooling": 0.6, "rim": 0.5, "wobble": 0.8},
+   }
+   fig, axs = plt.subplots(1, 3, figsize=(7, 3.6), layout="constrained")
+   for ax, (title, look) in zip(axs, looks.items()):
+       aquarelle.fill(ax, counties, color=colours, by="fill", seed=1, **look)
+       ax.set(title=title, aspect="equal")
+       ax.set_axis_off()
+
+Paint shapes of a colour together
+---------------------------------
+
+By default, each shape is painted on its own, with noise of its own, and the paint gathers at every edge. ``by="fill"`` paints the shapes of each colour and opacity as one area, so that, above, each province is one wash of colour across its counties. Use it, too, for thousands of points: one painted area is faster than thousands.

@@ -25,11 +25,12 @@ Hachures have no key.
 
    import aquarelle
 
+   plt.style.use(aquarelle.paper_style())
    rng = np.random.default_rng(6)
    x = rng.uniform(0, 4, 40)
    y = x + rng.normal(0, 0.5, 40)
 
-   fig, ax = plt.subplots(figsize=(6, 3.5), layout="constrained")
+   fig, ax = plt.subplots(figsize=(7, 4.5), layout="constrained")
    aquarelle.wash(ax, [shapely.box(3, 0, 4, 1)], label="wash", seed=1)
    aquarelle.fill(ax, [shapely.box(3, 0, 4, 1)], color="#D9B25A", label="fill", seed=1)
    aquarelle.scatter(ax, x, y, label="points", seed=1)
