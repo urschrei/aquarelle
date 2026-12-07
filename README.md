@@ -10,4 +10,4 @@ aquarelle is a port of Kieran Healy's R package [ggwatercolor](https://github.co
 
 ## Licence
 
-[Blue Oak Model License 1.0.0](LICENSE.md). See [NOTICE.md](NOTICE.md) for the works aquarelle adapts and their licences.
+The code is under the [Blue Oak Model License 1.0.0](LICENSE.md). The example map and heights are under their own licences: see [NOTICE.md](NOTICE.md), which also lists the works aquarelle adapts.

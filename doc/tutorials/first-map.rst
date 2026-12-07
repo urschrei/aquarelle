@@ -92,6 +92,35 @@ Put it on paper
        ax.set(xlim=(x0, x1), ylim=(y0, y1), aspect="equal")
        ax.set_axis_off()
 
+Show the relief
+---------------
+
+:func:`aquarelle.datasets.aran_elevation` holds heights of the same land, from the Copernicus DEM. :func:`aquarelle.hachure` draws lines down each slope, heavier where the ground is steeper. The heights are in longitude and latitude, so ``crs`` gives the map's system, and they are resampled onto it. ``light=315`` lights the land from the north-west:
+
+.. plot::
+   :context: close-figs
+   :include-source:
+
+   from aquarelle.datasets import aran_elevation
+
+   with plt.style.context(aquarelle.paper_style("warm")):
+       fig = plt.figure(figsize=(7, 7 * (y1 - y0) / (x1 - x0)))
+       ax = fig.add_axes((0, 0, 1, 1))
+       aquarelle.add_paper(fig, "warm", texture=0.3)
+       aquarelle.wash(ax, islands, width=3, mask=clare, seed=1929)
+       aquarelle.fill(ax, islands, color="#B9794F", seed=1929)
+       aquarelle.fill(ax, clare, color="#D9B25A", seed=1929)
+       aquarelle.hachure(ax, aran_elevation(), crs="EPSG:2157", light=315, seed=1929)
+       aquarelle.brush(ax, islands.boundary, color="#6B4A33", width=0.5, seed=1929)
+       ax.set(xlim=(x0, x1), ylim=(y0, y1), aspect="equal")
+       ax.set_axis_off()
+
+Hachures sit between fills and brush strokes. The cliffs on the west of Inis Mór and the terraces of the Burren get the heaviest lines.
+
+.. note::
+
+   Heights produced using Copernicus WorldDEM™-90 © DLR e.V. 2010-2014 and © Airbus Defence and Space GmbH 2014-2018 provided under COPERNICUS by the European Union and ESA; all rights reserved. Coastlines © Tailte Éireann, CC BY 4.0.
+
 Next steps
 ----------
 
