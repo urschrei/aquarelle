@@ -12,16 +12,30 @@ from scipy import stats
 _TOLERANCE = np.sqrt(np.finfo(np.float64).eps)
 
 
+def _zero_range(lo: float, hi: float) -> bool:
+    """Whether ``lo`` and ``hi`` are equal but for rounding, as scales'
+    ``zero_range()``."""
+    lo, hi = float(lo), float(hi)
+    if lo == hi:
+        return True
+    m = min(abs(lo), abs(hi))
+    return m != 0 and abs(lo - hi) < 1000 * np.finfo(np.float64).eps * m
+
+
 def resolution(x: np.ndarray) -> float:
     """Return the smallest gap between distinct values, as ggplot2's
-    ``resolution(x, zero = FALSE)``: 1 for integers or a single value."""
+    ``resolution(x, zero = FALSE)``: gaps under ``sqrt(eps)`` are ignored,
+    and integers, a single value or no gap give 1."""
     x = np.asarray(x)
     if np.issubdtype(x.dtype, np.integer):
         return 1.0
     x = np.unique(x[np.isfinite(x)].astype(np.float64))
-    if len(x) < 2 or x[-1] - x[0] < _TOLERANCE * max(1.0, abs(x[-1])):
+    if len(x) == 0 or _zero_range(x[0], x[-1]):
         return 1.0
-    return float(np.min(np.diff(x)))
+    gaps = np.diff(x)
+    gaps = gaps[gaps > _TOLERANCE]
+    # R's min() of no gaps is Inf, with a warning.
+    return float(gaps.min()) if len(gaps) else 1.0
 
 
 def counts(x: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
@@ -103,6 +117,10 @@ def kde(
         weights = np.asarray(weights, dtype=np.float64)
         weights = weights / weights.sum()
     sd = bandwidth(x, bw) * adjust
+    # Under the smallest normal double, the density's peak overflows.
+    if not sd >= np.finfo(np.float64).tiny:
+        msg = f"the bandwidth, {sd}, is too small for a density"
+        raise ValueError(msg)
     lo = float(np.min(x)) if lo is None else lo
     hi = float(np.max(x)) if hi is None else hi
     grid = np.linspace(lo, hi, n)
@@ -110,8 +128,10 @@ def kde(
     # A block of the data at a time, to bound memory.
     step = max(1, 2**22 // n)
     for start in range(0, len(x), step):
-        z = (grid[:, None] - x[None, start : start + step]) / sd
-        density += np.exp(-0.5 * z * z) @ weights[start : start + step]
+        # Far from a narrow kernel, z * z overflows to inf, and exp() to 0.
+        with np.errstate(over="ignore"):
+            z = (grid[:, None] - x[None, start : start + step]) / sd
+            density += np.exp(-0.5 * z * z) @ weights[start : start + step]
     return grid, density / (sd * np.sqrt(2 * np.pi))
 
 
