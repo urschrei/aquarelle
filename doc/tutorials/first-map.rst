@@ -1,32 +1,27 @@
 Paint your first map
 ====================
 
-In this tutorial you'll paint some islands, wash the sea around them, and put the result on paper. You'll need aquarelle installed; everything else comes with it.
+In this tutorial you'll paint the Aran Islands, wash the sea around them, and put the result on paper. You'll need aquarelle and geopandas installed.
 
-Make some shapes
+Load the islands
 ----------------
 
-aquarelle paints polygons: shapely geometries, a GeoSeries, or a GeoDataFrame. Make three islands:
+aquarelle comes with a small map of the Aran Islands (Oileáin Árann), at the mouth of Galway Bay, and the coast of County Clare beside them. Read it with geopandas, and project it to Irish Transverse Mercator so that distances are metres:
 
 .. plot::
    :context: reset
    :include-source:
    :nofigs:
 
+   import geopandas as gpd
    import matplotlib.pyplot as plt
-   import numpy as np
-   import shapely
 
    import aquarelle
+   from aquarelle.datasets import aran_islands
 
-
-   def island(x, y, r, phase):
-       t = np.linspace(0, 2 * np.pi, 60, endpoint=False)
-       rr = r * (1 + 0.25 * np.sin(3 * t + phase) + 0.1 * np.sin(7 * t + 2 * phase))
-       return shapely.Polygon(np.column_stack([x + rr * np.cos(t), y + rr * np.sin(t)]))
-
-
-   islands = [island(14, 15, 9, 0.3), island(31, 11, 5, 2.1), island(30, 24, 4, 0.7)]
+   aran = gpd.read_file(aran_islands()).to_crs("EPSG:2157")
+   islands = aran[aran["kind"] == "island"]
+   clare = aran[aran["kind"] == "mainland"]
 
 Paint them
 ----------
@@ -37,11 +32,11 @@ Paint them
    :context: close-figs
    :include-source:
 
-   fig, ax = plt.subplots(figsize=(6, 4))
-   aquarelle.fill(ax, islands, color=["#B9794F", "#D9B25A", "#B9794F"], seed=1929)
+   fig, ax = plt.subplots(figsize=(7, 3.5))
+   aquarelle.fill(ax, islands, color="#B9794F", seed=1929)
    ax.set_aspect("equal")
 
-The paint pools, strays a little from each edge, and gathers in a rim. The ``seed`` fixes the noise: run this again and you'll get the same picture.
+The paint pools, strays a little from each coast, and gathers in a rim. Each island is painted with its own noise, and the ``seed`` fixes it: run this again and you'll get the same picture.
 
 Wash the sea
 ------------
@@ -52,26 +47,33 @@ Wash the sea
    :context: close-figs
    :include-source:
 
-   fig, ax = plt.subplots(figsize=(6, 4))
-   aquarelle.wash(ax, islands, width=4, seed=1929)
-   aquarelle.fill(ax, islands, color=["#B9794F", "#D9B25A", "#B9794F"], seed=1929)
+   fig, ax = plt.subplots(figsize=(7, 3.5))
+   aquarelle.wash(ax, islands, width=3, seed=1929)
+   aquarelle.fill(ax, islands, color="#B9794F", seed=1929)
    ax.set_aspect("equal")
+
+``width`` is in millimetres on the page, not metres on the ground: see :doc:`../explanation/page`.
 
 Put it on paper
 ---------------
 
-:func:`aquarelle.paper_style` gives the figure a paper colour and quiet axes; :func:`aquarelle.add_paper` adds texture:
+:func:`aquarelle.paper_style` gives the figure a paper colour and quiet axes, and :func:`aquarelle.add_paper` adds texture. Here the Clare coast joins the map, and the axes fill the figure:
 
 .. plot::
    :context: close-figs
    :include-source:
 
+   x0, x1, y0, y1 = 473_500, 517_000, 691_500, 716_200
+
    with plt.style.context(aquarelle.paper_style("warm")):
-       fig, ax = plt.subplots(figsize=(6, 4))
+       fig = plt.figure(figsize=(7, 7 * (y1 - y0) / (x1 - x0)))
+       ax = fig.add_axes((0, 0, 1, 1))
        aquarelle.add_paper(fig, "warm", texture=0.3)
-       aquarelle.wash(ax, islands, width=4, seed=1929)
-       aquarelle.fill(ax, islands, color=["#B9794F", "#D9B25A", "#B9794F"], seed=1929)
-       ax.set_aspect("equal")
+       aquarelle.wash(ax, islands, width=3, mask=clare, seed=1929)
+       aquarelle.fill(ax, islands, color="#B9794F", seed=1929)
+       aquarelle.fill(ax, clare, color="#D9B25A", seed=1929)
+       ax.set(xlim=(x0, x1), ylim=(y0, y1), aspect="equal")
+       ax.set_axis_off()
 
 Next steps
 ----------

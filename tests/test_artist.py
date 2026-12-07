@@ -9,6 +9,7 @@ import pytest
 import shapely
 
 import aquarelle
+import aquarelle.datasets
 from aquarelle import Paint, Wash, add_paper, fill, paper_style, wash
 
 mpl.use("agg")
@@ -192,3 +193,11 @@ def test_paper_style_is_valid():
         fig, ax = plt.subplots()
         assert ax.get_facecolor()[3] == 0
         assert mpl.colors.to_hex(fig.get_facecolor()) == "#f4f3ed"
+
+
+def test_aran_islands_load():
+    gpd = pytest.importorskip("geopandas")
+    aran = gpd.read_file(aquarelle.datasets.aran_islands())
+    assert set(aran["kind"]) == {"island", "mainland"}
+    assert {"Inis Mór", "Inis Meáin", "Inis Oírr"} <= set(aran["name_ga"])
+    assert aran.is_valid.all()
