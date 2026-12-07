@@ -62,7 +62,7 @@ Light the land from one side
 Keep lines off some of the land
 -------------------------------
 
-``mask`` takes polygons that get no lines; ``clip`` takes the only polygons that get them. Both are in the axes' coordinates. Use ``clip`` when the sea in your heights has values, not NaN: smoothing spreads the heights of the coast into the sea, and a clip keeps the lines on the land.
+``mask`` takes polygons that get no lines; ``clip`` takes the only polygons that get them. Both are in the axes' data coordinates, or in those of the layer's ``transform``. Use ``clip`` when the sea in your heights has values, not NaN: smoothing spreads the heights of the coast into the sea, and a clip keeps the lines on the land.
 
 Draw on a map in another coordinate system
 ------------------------------------------
@@ -73,6 +73,8 @@ Give the elevation's coordinate reference system as ``crs`` of the :class:`~aqua
 
    elevation = aquarelle.Elevation(heights, bounds, crs="EPSG:2157")
    aquarelle.hachure(ax, elevation, crs="EPSG:4326")
+
+On a Cartopy map, ``crs`` is the map's projection by default. See :doc:`other-coordinates`.
 
 Map a large area
 ----------------

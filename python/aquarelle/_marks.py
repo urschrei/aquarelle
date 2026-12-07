@@ -58,7 +58,8 @@ class Dots(Paint):
     Each disc is ``size`` mm across on the page, wherever the axes' limits
     are, as ggwatercolor's ``geom_point_watercolor()``.
 
-    :param x, y: positions in data coordinates; points with NaN are dropped
+    :param x, y: positions in data coordinates, or in those of
+        ``transform``; points with NaN are dropped
     :param color: one colour, or one per point
     :param alpha: typical opacity, one value or one per point
     :param size: diameter in mm, one value or one per point
@@ -138,8 +139,9 @@ class Smooth(_PageArtist):
     as a stroke ``width`` mm wide, with the noise of paint at that scale, as
     ggwatercolor's ``geom_smooth_watercolor()``.
 
-    :param line: the line, an ``(n, 2)`` array in data coordinates
-    :param band: a polygon in data coordinates, or ``None`` for no band
+    :param line: the line, an ``(n, 2)`` array in data coordinates, or in
+        those of ``transform``
+    :param band: a polygon in the same coordinates, or ``None`` for no band
     :param color: colour of the line, and of the band unless ``fill`` is given
     :param alpha: typical opacity of the band
     :param stroke_alpha: typical opacity of the line

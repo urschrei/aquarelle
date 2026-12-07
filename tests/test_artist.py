@@ -7,6 +7,7 @@ import matplotlib.pyplot as plt
 import numpy as np
 import pytest
 import shapely
+from matplotlib.transforms import Affine2D
 
 import aquarelle
 import aquarelle.datasets
@@ -285,3 +286,129 @@ def _page_args(artist, fig):
     renderer = fig.canvas.get_renderer()
     panel_mm, _, _ = artist._page(renderer)
     return panel_mm, artist._to_mm(artist._shapes, panel_mm), None
+
+
+def tripled(shapes):
+    """Return shapes or lines with their coordinates three times larger."""
+    return [
+        shapely.transform(s, lambda xy: 3 * xy)
+        if isinstance(s, shapely.Geometry)
+        else 3 * np.asarray(s)
+        for s in shapes
+    ]
+
+
+@pytest.mark.parametrize(("helper", "shapes"), HELPERS)
+def test_paint_is_placed_by_its_transform(helper, shapes):
+    fig, ax = figure()
+    helper(ax, shapes, seed=1, dpi=50, transform=Affine2D().scale(3) + ax.transData)
+    other, other_ax = figure()
+    helper(other_ax, tripled(shapes), seed=1, dpi=50)
+    assert ax.get_xlim() == other_ax.get_xlim()
+    assert ax.get_ylim() == other_ax.get_ylim()
+    np.testing.assert_array_equal(render(fig), render(other))
+
+
+def test_wash_mask_is_placed_by_the_transform():
+    fig, ax = figure()
+    scale = Affine2D().scale(3) + ax.transData
+    wash(ax, SHAPES[:1], mask=SHAPES[1], seed=1, dpi=50, transform=scale)
+    other, other_ax = figure()
+    wash(other_ax, tripled(SHAPES[:1]), mask=tripled(SHAPES[1:]), seed=1, dpi=50)
+    np.testing.assert_array_equal(render(fig), render(other))
+
+
+def test_paint_in_axes_coordinates_leaves_the_limits():
+    fig, ax = figure()
+    fill(ax, shapely.box(0.25, 0.25, 0.75, 0.75), seed=1, dpi=50)
+    ax.set(xlim=(0, 1), ylim=(0, 1))
+    want = render(fig)
+    fig, ax = figure()
+    ax.set(xlim=(10, 20), ylim=(-5, 5))
+    painted = fill(
+        ax, shapely.box(0.25, 0.25, 0.75, 0.75), seed=1, dpi=50, transform=ax.transAxes
+    )
+    assert painted.get_datalim(ax.transData).width < 0
+    assert ax.get_xlim() == (10, 20) and ax.get_ylim() == (-5, 5)
+    ax.set(xlim=(0, 1), ylim=(0, 1))
+    np.testing.assert_array_equal(render(fig), want)
+
+
+def test_limits_follow_a_blended_transform_on_its_data_axis():
+    _, ax = figure()
+    fill(ax, shapely.box(5, 0.2, 7, 0.8), seed=1, transform=ax.get_xaxis_transform())
+    assert ax.dataLim.intervalx == pytest.approx((5, 7))
+    assert not np.isfinite(ax.dataLim.intervaly).any()
+
+
+def test_paint_follows_a_change_of_its_transform(monkeypatch):
+    fig, ax = figure()
+    ax.set(xlim=(0, 4), ylim=(0, 4))
+    shift = Affine2D()
+    painted = fill(ax, SQUARE, seed=1, dpi=50, transform=shift + ax.transData)
+    calls = []
+    original = Paint._images
+
+    def counting(self, *args):
+        calls.append(args)
+        return original(self, *args)
+
+    monkeypatch.setattr(Paint, "_images", counting)
+    before = render(fig)
+    render(fig)
+    key = painted._cache[0]
+    shift.translate(2, 1)
+    after = render(fig)
+    assert painted._cache[0] != key
+    assert len(calls) == 2
+    assert not np.array_equal(before, after)
+
+
+def test_legend_keys_of_paint_with_a_transform():
+    fig, ax = figure()
+    fill(ax, SQUARE, label="square", seed=1, dpi=50, transform=ax.transAxes)
+    brush(ax, LINES, label="lines", seed=1, dpi=50, transform=ax.transAxes)
+    keys = ax.legend().legend_handles
+    assert [type(k).__name__ for k in keys] == ["Paint", "Brush"]
+    render(fig)
+    assert all(k._cache[1] for k in keys)
+
+
+def test_paint_on_a_cartopy_map_is_reprojected():
+    ccrs = pytest.importorskip("cartopy.crs")
+    gpd = pytest.importorskip("geopandas")
+    counties = gpd.read_file(aquarelle.datasets.ireland()).to_crs("EPSG:4326")
+    projection = ccrs.Orthographic(-8, 53)
+    images, limits = [], []
+    for shapes, transform in [
+        (counties, {"transform": ccrs.PlateCarree()}),
+        (counties.to_crs(projection), {}),
+    ]:
+        fig = plt.figure(figsize=(3, 3), dpi=60)
+        ax = fig.add_subplot(projection=projection)
+        fill(ax, shapes, seed=1, dpi=50, **transform)
+        limits.append((ax.get_xlim(), ax.get_ylim()))
+        images.append(render(fig))
+    np.testing.assert_allclose(*limits)
+    np.testing.assert_array_equal(*images)
+
+
+def test_paint_is_cut_at_the_edge_of_a_cartopy_map():
+    ccrs = pytest.importorskip("cartopy.crs")
+    fig = plt.figure(figsize=(4, 2), dpi=60)
+    ax = fig.add_subplot(projection=ccrs.PlateCarree())
+    ax.set_global()
+    # Across the antimeridian: a polygon with a hole, and a line.
+    ring = shapely.box(160, -20, 200, 20).difference(shapely.box(175, -5, 185, 5))
+    painted = fill(ax, ring, seed=1, dpi=50, transform=ccrs.PlateCarree())
+    stroke = brush(ax, [[170, 0], [190, 5]], seed=1, dpi=50, transform=ccrs.Geodetic())
+    (shape,), _ = painted._placed(painted._shapes)
+    assert len(shapely.get_parts(shape)) == 2
+    assert shapely.get_coordinates(shape)[:, 0].max() <= 180
+    assert shape.area == pytest.approx(ring.area)
+    (line,), _ = stroke._placed(stroke._shapes)
+    assert len(shapely.get_parts(line)) == 2
+    # Two strokes, one each side of the map, not one across it.
+    assert len(stroke._images(*_page_args(stroke, fig))) == 2
+    assert painted.get_datalim(ax.transData).intervalx == pytest.approx((-180, 180))
+    render(fig)

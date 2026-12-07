@@ -10,6 +10,7 @@ import numpy as np
 import pytest
 import shapely
 from matplotlib.patches import Rectangle
+from matplotlib.transforms import Affine2D
 
 import aquarelle as aq
 
@@ -512,3 +513,25 @@ def test_strokes_far_off_the_panel_are_cut_away(ax):
     ((_, frame),) = stroke._cache[1]
     assert frame.xmax - frame.xmin < 200
     assert image[..., :3].min() < 0.9
+
+
+def test_charts_are_placed_by_their_transform(ax):
+    double = Affine2D().scale(2) + ax.transData
+    dots = aq.scatter(ax, X, Y, seed=1, transform=double)
+    aq.smooth(ax, X, Y, method="lm", seed=1, transform=double)
+    assert ax.dataLim.x0 == pytest.approx(2 * X.min())
+    assert ax.dataLim.y1 >= 2 * Y.max()
+    assert dots.get_datalim(ax.transData).bounds == pytest.approx(
+        (2 * X.min(), 2 * Y.min(), 2 * np.ptp(X), 2 * np.ptp(Y))
+    )
+    render(ax.figure)
+
+
+def test_charts_in_axes_coordinates_leave_the_limits(ax):
+    ax.set(xlim=(0, 10), ylim=(0, 10))
+    aq.bar(ax, [0.5], [0.5], width=0.2, seed=1, transform=ax.transAxes)
+    aq.line(ax, [0.1, 0.9], [0.9, 0.1], seed=1, transform=ax.transAxes)
+    assert not np.isfinite(ax.dataLim.bounds).any()
+    ax.autoscale_view()
+    assert ax.get_xlim() == (0, 10)
+    assert render(ax.figure)[..., :3].min() < 0.9
