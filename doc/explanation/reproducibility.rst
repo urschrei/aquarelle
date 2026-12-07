@@ -21,7 +21,7 @@ What is exact, and what is close
 
 The noise is exact: a seed gives the same draws and the same noise fields as in R. Everything built on the noise is close to R's, not identical, because aquarelle uses established libraries where ggwatercolor calls R and GDAL:
 
-* shapely marks the cells of a shape: a cell is inside when its centre lies inside the shape. ``terra::rasterize()`` uses GDAL's rule, which differs only for a centre that lies exactly on an edge
+* A cell is inside a shape when its centre lies inside it. Each row of cells is filled between the shape's edges, and shapely (GEOS) decides every centre on or within rounding error of an edge, so the result is the same as ``shapely.contains_xy()`` for every cell. ``terra::rasterize()`` uses GDAL's rule, which differs only for a centre that lies exactly on an edge
 * SciPy measures distances to a shape exactly. ``terra::distance()`` uses GDAL's proximity algorithm, which overestimates some distances by up to about a quarter of a cell, so a wash can reach a fraction of a cell further in R
 * NumPy computes opacities, and plain double arithmetic sums lengths along a brush stroke, where R sums in a long double
 

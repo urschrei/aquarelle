@@ -79,11 +79,85 @@ def centres(frame):
 
 @given(st.data())
 def test_rasterise_marks_cells_whose_centres_are_inside(data):
-    frame = data.draw(frames())
+    frame = data.draw(st.one_of(frames(), far_frames()))
     polygons = data.draw(st.lists(star_polygons(frame), min_size=1, max_size=3))
     x, y = centres(frame)
     want = np.logical_or.reduce([shapely.contains_xy(p, x, y) for p in polygons])
     np.testing.assert_array_equal(rasterise(np.array(polygons), frame), want)
+
+
+@st.composite
+def snapped_polygons(draw, frame):
+    """Draw polygons, some with a hole, whose vertices lie on half-cell steps.
+
+    Many cell centres then lie exactly on an edge, a vertex or a horizontal
+    edge, where the scanline leaves the decision to GEOS.
+    """
+    step = frame.cell / 2
+    ix = st.integers(-2, 2 * frame.cols + 2)
+    iy = st.integers(-2, 2 * frame.rows + 2)
+
+    def ring(size):
+        # Sorted by angle about their mean, the points make a simple ring.
+        points = np.array(
+            draw(st.lists(st.tuples(ix, iy), min_size=3, max_size=size, unique=True)),
+            dtype=float,
+        )
+        centre = points.mean(axis=0)
+        points = points[np.argsort(np.arctan2(*(points - centre).T[::-1]))]
+        return shapely.Polygon(
+            np.column_stack(
+                [frame.xmin + points[:, 0] * step, frame.ymin + points[:, 1] * step]
+            )
+        )
+
+    polygon = ring(10)
+    assume(polygon.is_valid and polygon.area > 0)
+    if draw(st.booleans()):
+        hole = ring(6)
+        if hole.is_valid and hole.area > 0:
+            polygon = polygon.difference(hole)
+    assume(not polygon.is_empty and polygon.geom_type in ("Polygon", "MultiPolygon"))
+    return polygon
+
+
+@st.composite
+def far_frames(draw):
+    """Frames far from the origin, as in projected coordinates."""
+    frame = draw(frames())
+    dx, dy = draw(st.floats(-1e7, 1e7)), draw(st.floats(-1e7, 1e7))
+    return Frame(
+        cell=frame.cell,
+        rows=frame.rows,
+        cols=frame.cols,
+        xmin=frame.xmin + dx,
+        xmax=frame.xmin + dx + frame.cols * frame.cell,
+        ymin=frame.ymin + dy,
+        ymax=frame.ymin + dy + frame.rows * frame.cell,
+    )
+
+
+@given(st.data())
+def test_rasterise_decides_centres_on_the_boundary_as_geos(data):
+    frame = data.draw(st.one_of(frames(), far_frames()))
+    polygons = data.draw(st.lists(snapped_polygons(frame), min_size=1, max_size=3))
+    x, y = centres(frame)
+    want = np.logical_or.reduce([shapely.contains_xy(p, x, y) for p in polygons])
+    np.testing.assert_array_equal(rasterise(np.array(polygons), frame), want)
+
+
+@pytest.mark.filterwarnings("ignore:.*encountered in contains_xy:RuntimeWarning")
+def test_rasterise_leaves_huge_coordinates_to_geos():
+    # Crossings computed from coordinates this large could overflow; GEOS's
+    # own arithmetic overflows too, but the answer is still GEOS's.
+    frame = Frame(
+        cell=1e300, rows=4, cols=4, xmin=-2e300, xmax=2e300, ymin=-2e300, ymax=2e300
+    )
+    polygon = shapely.Polygon([(-1.5e300, -1.5e300), (1.7e300, -1e300), (0, 1.9e300)])
+    x, y = centres(frame)
+    np.testing.assert_array_equal(
+        rasterise(np.array([polygon]), frame), shapely.contains_xy(polygon, x, y)
+    )
 
 
 @given(masks)
