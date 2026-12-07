@@ -22,8 +22,11 @@ def samples(min_size=2, max_size=60):
 
 
 def spread(x):
-    """Whether a sample spreads enough for its statistics to be well posed."""
-    return np.ptp(x) > 1e-6 * max(1.0, np.abs(x).max()) and _stats.bw_nrd0(x) > 1e-300
+    """Whether a sample spreads enough for its statistics to be well posed:
+    its bandwidth must be well above the rounding of its values, or where
+    the grid falls, in bandwidths, is itself rounding."""
+    size = max(1.0, np.abs(x).max())
+    return np.ptp(x) > 1e-6 * size and _stats.bw_nrd0(x) > 1e-6 * size
 
 
 # Multiples of 1/64, whose variances do not underflow.

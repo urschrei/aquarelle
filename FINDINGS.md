@@ -417,7 +417,15 @@ come from Matplotlib or SciPy rather than from ports of R.
 84. `test_stacked_areas_tile_without_overlap` and
     `test_areas_measure_their_integrals`: Matplotlib's outlines cross or
     touch themselves where an area falls to nothing, which GEOS refuses to
-    union. They are made valid as they come in. GEOS's `structure` method
-    lost a lobe of area 0.5 beside a spike 1e-174 wide (it reads inside
-    from the rings' orientation); the `linework` method keeps every lobe,
-    and the lines left by collapsed edges are dropped.
+    union, so they are made valid as they come in. Made valid as they
+    were, GEOS lost a lobe of area 0.5 beside a spike 1e-174 wide (the
+    `structure` method), or took a sliver 1e-67 high for a shell and the
+    real area for its hole (the `linework` method). Fixed: each axis is
+    scaled to its extent and rounded to 2^-40 of it before GEOS's
+    `linework` method makes the rings valid; lines left by collapsed edges
+    are dropped.
+85. `test_equal_weights_are_no_weights` (CI): a bandwidth of 1e-12 beside
+    values near 9. A grid point there is placed to within a thousandth of
+    a bandwidth, so two bandwidths a unit in the last place apart move the
+    density in the tails by 7e-4. Bug in the test: a sample is well posed
+    only if its bandwidth is well above its values' rounding.
