@@ -1,7 +1,7 @@
 aquarelle
 =========
 
-aquarelle draws maps and charts in Matplotlib as if they were painted in watercolour. It is a port of Kieran Healy's R package `ggwatercolor <https://github.com/kjhealy/ggwatercolor>`_, and a seed gives the same paint in both.
+aquarelle draws maps and charts in Matplotlib as if they were painted in watercolour. It is a port of Kieran Healy's R package `ggwatercolor <https://github.com/kjhealy/ggwatercolor>`_, and a seed gives all but the same paint in both.
 
 The documentation follows the `Diátaxis <https://diataxis.fr>`_ framework:
 

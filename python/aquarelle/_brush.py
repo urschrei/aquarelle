@@ -8,18 +8,13 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 import numpy as np
+from scipy.ndimage import distance_transform_edt
+from scipy.spatial import KDTree
 
-from aquarelle._core import brush_kernel, rpow, stroke_field
 from aquarelle._noise import grain_field, reach_field
 from aquarelle._paint import check_number, clamp, session
 from aquarelle._r import RSession, gen_simplex
-from aquarelle._rstats import (
-    approx,
-    long_double_add,
-    long_double_cumsum,
-    seq_by,
-    spline,
-)
+from aquarelle._rstats import approx, seq_by, spline
 
 
 @dataclass(frozen=True)
@@ -43,9 +38,8 @@ class Stroke:
 
 
 def _step_lengths(path: np.ndarray) -> np.ndarray:
-    # sqrt(rowSums(diff(path)^2)): rowSums adds in a long double.
     d = np.diff(path, axis=0)
-    return np.sqrt(long_double_add(d[:, 0] * d[:, 0], d[:, 1] * d[:, 1]))
+    return np.sqrt(d[:, 0] * d[:, 0] + d[:, 1] * d[:, 1])
 
 
 def densify_path(path: np.ndarray, spacing: float) -> Line | None:
@@ -69,7 +63,7 @@ def densify_path(path: np.ndarray, spacing: float) -> Line | None:
     if len(path) < 2:
         return None
 
-    along = np.concatenate([[0.0], long_double_cumsum(_step_lengths(path))])
+    along = np.concatenate([[0.0], np.cumsum(_step_lengths(path))])
     s = seq_by(0.0, along.max(), spacing)
     if len(s) < 2:
         s = np.array([0.0, along.max()])
@@ -95,7 +89,50 @@ def end_taper(s: np.ndarray, taper: float) -> np.ndarray:
     if taper <= 0:
         return np.ones(len(s))
     from_end = np.minimum(s, s.max() - s)
-    return 0.35 + 0.65 * rpow(np.minimum(from_end / taper, 1.0), 0.6)
+    return 0.35 + 0.65 * np.minimum(from_end / taper, 1.0) ** 0.6
+
+
+@dataclass(frozen=True)
+class _Field:
+    """Cells near a line: distance to the nearest point, its ``s``, the offset across."""
+
+    d: np.ndarray
+    s: np.ndarray
+    u: np.ndarray
+    xmin: float
+    ymin: float
+
+
+def stroke_field(line: Line, reach: float) -> _Field:
+    """Find, for each cell within ``reach`` of the line, the line's nearest point.
+
+    The grid covers the line with a margin of ``ceil(reach) + 1`` cells, on
+    whole-cell boundaries; ``d``, ``s`` and ``u`` are NaN where no point is
+    within reach. ``u`` is positive to the left of travel.
+    """
+    pad = np.ceil(reach) + 1
+    xmin = np.floor(line.x.min()) - pad
+    ymin = np.floor(line.y.min()) - pad
+    cols = int(np.ceil(line.x.max()) - xmin + pad)
+    rows = int(np.ceil(line.y.max()) - ymin + pad)
+    ymax = ymin + rows
+    # Only cells near the cells the line passes through can be within reach;
+    # points are at most half a cell apart, so those cells are connected.
+    far = np.ones((rows, cols), dtype=bool)
+    far[(ymax - line.y).astype(np.intp), (line.x - xmin).astype(np.intp)] = False
+    r, c = np.nonzero(distance_transform_edt(far) <= reach + 1)
+    cx, cy = xmin + c + 0.5, ymax - r - 0.5
+    # SciPy's bound is strict; a cell exactly at reach is reached, as in R.
+    distance, k = KDTree(np.column_stack([line.x, line.y])).query(
+        np.column_stack([cx, cy]), distance_upper_bound=np.nextafter(reach, np.inf)
+    )
+    near = np.isfinite(distance)
+    r, c, k, cx, cy = r[near], c[near], k[near], cx[near], cy[near]
+    d, s, u = (np.full((rows, cols), np.nan) for _ in range(3))
+    d[r, c] = distance[near]
+    s[r, c] = line.s[k]
+    u[r, c] = line.tx[k] * (cy - line.y[k]) - line.ty[k] * (cx - line.x[k])
+    return _Field(d=d, s=s, u=u, xmin=float(xmin), ymin=float(ymin))
 
 
 def brush_alpha(
@@ -175,8 +212,8 @@ def brush_alpha(
         * end_taper(line.s, taper)
     )
     load_at = 1 + pigment_variation * wander(r, line.s, 1.6 * variation_size)
-    points = np.column_stack([line.s, line.x, line.y, line.tx, line.ty])
-    d, s, u, xmin, ymin = stroke_field(points, width_at.max() / 2 + wobble + 2)
+    field = stroke_field(line, width_at.max() / 2 + wobble + 2)
+    d, s, u = field.d, field.s, field.u
     near = ~np.isnan(d)
     edge = reach_field(r, d.shape, wobble_size)[near]
     grain = grain_field(r, d.shape, grain_size)[near]
@@ -194,18 +231,12 @@ def brush_alpha(
         dryness = clamp((1 - load) / pigment_variation)
         gaps = dry_brush * dryness * clamp(0.5 + 1.6 * streaks)
 
+    # The signed distance is negative inside the stroke.
+    signed = d[near] - half_width + wobble * edge
+    coverage = clamp(0.5 - signed / 2)
+    rim_alpha = rim * np.exp(-np.maximum(-signed, 0) / rim_width)
     opacity = np.zeros(d.shape)
-    opacity[near] = brush_kernel(
-        d[near],
-        half_width,
-        edge,
-        load,
-        grain,
-        gaps,
-        alpha,
-        rim,
-        rim_width,
-        wobble,
-        granulation,
+    opacity[near] = clamp(
+        coverage * (alpha * load + rim_alpha) * (1 + granulation * grain) * (1 - gaps)
     )
-    return Stroke(alpha=opacity, xmin=xmin, ymin=ymin)
+    return Stroke(alpha=opacity, xmin=field.xmin, ymin=field.ymin)

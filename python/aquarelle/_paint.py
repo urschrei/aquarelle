@@ -11,7 +11,6 @@ from dataclasses import dataclass
 import numpy as np
 
 from aquarelle._colour import colour_bytes
-from aquarelle._core import paint_kernel
 from aquarelle._noise import grain_field, reach_field
 from aquarelle._r import RSession, random_seed
 from aquarelle._raster import Frame, distance_field
@@ -106,19 +105,11 @@ def paint_alpha(
 
     # The signed distance is negative inside the paint; its edge is softened
     # over about two cells, and a rim of pigment fades in from it.
-    return paint_kernel(
-        distance_field(mask),
-        distance_field(~mask),
-        edge,
-        pool,
-        grain,
-        alpha,
-        pooling,
-        rim,
-        rim_width,
-        wobble,
-        granulation,
-    )
+    signed = distance_field(mask) - distance_field(~mask) + wobble * edge
+    coverage = clamp(0.5 - signed / 2)
+    body = alpha * (1 + pooling * pool)
+    rim_alpha = rim * np.exp(-np.maximum(-signed, 0) / rim_width)
+    return clamp(coverage * (body + rim_alpha) * (1 + granulation * grain))
 
 
 @dataclass(frozen=True)

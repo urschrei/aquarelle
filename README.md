@@ -2,7 +2,7 @@
 
 Watercolour maps and charts for [Matplotlib](https://matplotlib.org): soft fills that pool and stray from their edges, coastal washes, brush strokes, hachures, and paper.
 
-aquarelle is a port of Kieran Healy's R package [ggwatercolor](https://github.com/kjhealy/ggwatercolor). A seed gives the same paint here as in R.
+aquarelle is a port of Kieran Healy's R package [ggwatercolor](https://github.com/kjhealy/ggwatercolor). A seed gives all but the same paint here as in R.
 
 ## Installation
 

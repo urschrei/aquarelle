@@ -12,8 +12,7 @@ from dataclasses import dataclass
 
 import numpy as np
 import shapely
-from aquarelle._core import proximity, rasterise_rings
-from aquarelle._rstats import long_double_product
+from scipy.ndimage import distance_transform_edt
 
 MM_PER_INCH = 25.4
 
@@ -54,9 +53,7 @@ def capped_dpi(
     size_mm: tuple[float, float], dpi: float, max_cells: float = MAX_CELLS
 ) -> float:
     """Return ``dpi``, lowered if a grid of ``size_mm`` would exceed ``max_cells``."""
-    cells = long_double_product(
-        size_mm[0] / MM_PER_INCH * dpi, size_mm[1] / MM_PER_INCH * dpi
-    )
+    cells = (size_mm[0] / MM_PER_INCH * dpi) * (size_mm[1] / MM_PER_INCH * dpi)
     if cells <= max_cells:
         return dpi
     capped = dpi * np.sqrt(max_cells / cells)
@@ -126,65 +123,49 @@ def window_frame(
     )
 
 
-def _rings(geoms: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-    """Return every ring's coordinates, the ring offsets, and each ring's polygon."""
+def _polygons(geoms) -> np.ndarray:
+    """Return the non-empty polygons and multipolygons of ``geoms``, or refuse others."""
     geoms = np.asarray(geoms, dtype=object).ravel()
-    kinds = shapely.get_type_id(geoms)
-    polygonal = (
-        np.isin(kinds, [3, 6]) | shapely.is_empty(geoms) | shapely.is_missing(geoms)
-    )
-    if not np.all(polygonal):
+    missing = shapely.is_missing(geoms)
+    geoms = geoms[~missing]
+    geoms = geoms[~shapely.is_empty(geoms)]
+    if not np.all(np.isin(shapely.get_type_id(geoms), [3, 6])):
         msg = "shapes must be polygons or multipolygons"
         raise TypeError(msg)
-    # GDAL fills each polygon of a multipolygon on its own.
-    parts = shapely.get_parts(geoms)
-    rings, ring_part = shapely.get_rings(parts, return_index=True)
-    coords, point_ring = shapely.get_coordinates(rings, return_index=True)
-    if not np.isfinite(coords).all():
+    if not np.isfinite(shapely.get_coordinates(geoms)).all():
         msg = "shapes must have finite coordinates"
         raise ValueError(msg)
-    counts = np.bincount(point_ring, minlength=len(rings))
-    offsets = np.concatenate([[0], np.cumsum(counts)]).astype(np.int64)
-    return coords, offsets, ring_part.astype(np.int64)
+    return geoms
 
 
 def rasterise(geoms: np.ndarray, frame: Frame) -> np.ndarray:
-    """Mark the cells of ``frame`` whose centres lie in any of ``geoms``.
+    """Mark the cells of ``frame`` whose centres lie inside any of ``geoms``.
 
-    Each polygon, including each polygon of a multipolygon, is filled on
-    its own, by the even-odd rule across its rings, as GDAL fills them for
-    ``terra::rasterize()``. GDAL first turns every ring clockwise, and a
-    ring's direction decides the cells along an edge that lies exactly on a
-    row of cell centres.
+    A centre on a shape's boundary is outside it.
     """
-    coords, offsets, owners = _rings(geoms)
-    if len(owners) == 0:
-        return np.zeros(frame.shape, dtype=bool)
-    xres = (frame.xmax - frame.xmin) / frame.cols
-    yres = (frame.ymax - frame.ymin) / frame.rows
-    return rasterise_rings(
-        np.ascontiguousarray(coords),
-        offsets,
-        owners,
-        frame.rows,
-        frame.cols,
-        (frame.xmin, frame.ymax),
-        (xres, yres),
-    )
+    out = np.zeros(frame.shape, dtype=bool)
+    x = frame.xmin + (np.arange(frame.cols) + 0.5) * frame.cell
+    y = frame.ymax - (np.arange(frame.rows) + 0.5) * frame.cell
+    for geom in _polygons(geoms):
+        x0, y0, x1, y1 = geom.bounds
+        cols = np.flatnonzero((x > x0) & (x < x1))
+        rows = np.flatnonzero((y > y0) & (y < y1))
+        if len(cols) == 0 or len(rows) == 0:
+            continue
+        shapely.prepare(geom)
+        xx, yy = np.meshgrid(x[cols], y[rows])
+        block = (slice(rows[0], rows[-1] + 1), slice(cols[0], cols[-1] + 1))
+        out[block] |= shapely.contains_xy(geom, xx, yy)
+    return out
 
 
 def distance_field(mask: np.ndarray) -> np.ndarray:
-    """Return each cell's distance, in cells, to the nearest cell of ``mask``.
+    """Return each cell's Euclidean distance, in cells, to the nearest cell of ``mask``.
 
     Distances are between cell centres: 0 inside the shape, and infinite
-    everywhere when the shape is empty. They follow GDAL's proximity
-    algorithm, as ``terra::distance()`` does, which offers each cell only
-    the nearest shape cells found for its neighbours: a few cells come out
-    a fraction of a cell further than the exact Euclidean distance.
+    everywhere when the shape is empty.
     """
     mask = np.asarray(mask, dtype=bool)
     if not mask.any():
         return np.full(mask.shape, np.inf)
-    if mask.all():
-        return np.zeros(mask.shape)
-    return proximity(np.ascontiguousarray(mask))
+    return distance_transform_edt(~mask)

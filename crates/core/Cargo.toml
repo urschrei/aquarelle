@@ -3,7 +3,7 @@ name = "aquarelle-core"
 version = "0.1.0"
 edition = "2024"
 license = "BlueOak-1.0.0"
-description = "Numerical core of aquarelle: R-compatible random numbers, simplex noise and hachure tracing"
+description = "Numerical core of aquarelle: R-compatible random numbers, simplex noise and R's FMM spline"
 publish = false
 
 [dependencies]

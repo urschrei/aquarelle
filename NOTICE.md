@@ -50,7 +50,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 ## R's numerics
 
-`python/aquarelle/_rstats.py` and `crates/core/src/rstats.rs` reproduce the results of R's `seq()`, `approx()`, `spline()` and long-double sums, which ggwatercolor's brush strokes depend on, and are checked against R's output. The spline is the algorithm of George E. Forsythe, Michael A. Malcolm and Cleve B. Moler, from the routines SPLINE and SEVAL in *Computer Methods for Mathematical Computations* (Prentice-Hall, 1977), with two details of R's arithmetic.
+`python/aquarelle/_rstats.py` and `crates/core/src/rstats.rs` reproduce the results of R's `seq()`, `approx()` and `spline()`, which ggwatercolor's brush strokes depend on, and are checked against R's output. The spline is the algorithm of George E. Forsythe, Michael A. Malcolm and Cleve B. Moler, from the routines SPLINE and SEVAL in *Computer Methods for Mathematical Computations* (Prentice-Hall, 1977), with two details of R's arithmetic.
 
 ## Example data
 
