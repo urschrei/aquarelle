@@ -167,3 +167,80 @@ def test_stacked_areas_tile_without_overlap(x, data):
     assert union.area == pytest.approx(
         np.trapezoid(np.sum(ys, axis=0), x), rel=1e-9, abs=1e-9
     )
+
+
+def winding(rings, points):
+    """Return the winding number of each point about rings: how Matplotlib
+    fills a path, by the non-zero rule."""
+    w = np.zeros(len(points), dtype=int)
+    px, py = points[:, :1], points[:, 1:]
+    for ring in rings:
+        a, b = ring[None, :, :], np.roll(ring, -1, axis=0)[None, :, :]
+        cross = (b[..., 0] - a[..., 0]) * (py - a[..., 1]) - (px - a[..., 0]) * (
+            b[..., 1] - a[..., 1]
+        )
+        up = (a[..., 1] <= py) & (b[..., 1] > py) & (cross > 0)
+        down = (a[..., 1] > py) & (b[..., 1] <= py) & (cross < 0)
+        w += up.sum(axis=1) - down.sum(axis=1)
+    return w
+
+
+@given(
+    st.integers(2, 7),
+    st.integers(2, 7),
+    st.data(),
+    st.sampled_from(["neither", "min", "max", "both"]),
+)
+def test_filled_contours_tile_the_grid_as_matplotlib_fills_it(nx, ny, data, extend):
+    # Whole numbers, with levels on and between them, make bands touch
+    # themselves and each other at saddles and along cells' edges.
+    z = data.draw(arrays(np.float64, (ny, nx), elements=st.integers(0, 6).map(float)))
+    missing = data.draw(arrays(bool, (ny, nx), elements=st.booleans()))
+    missing &= data.draw(st.booleans())
+    levels = data.draw(
+        st.lists(
+            st.integers(-1, 14).map(lambda i: i / 2),
+            min_size=2,
+            max_size=6,
+            unique=True,
+        )
+    )
+    levels = np.sort(levels)
+    # Bands that reach past the values, so that they cover the grid.
+    if extend in ("neither", "max"):
+        levels = np.r_[-1, levels[levels > -1]]
+    if extend in ("neither", "min"):
+        levels = np.r_[levels[levels < 7], 7]
+    x = np.arange(nx) * 0.75
+    y = np.arange(ny) * 1.25
+    zm = np.ma.masked_array(z, missing)
+    fig = plt.figure()
+    try:
+        cs = fig.add_subplot().contourf(
+            x, y, zm, levels, extend=extend, corner_mask=False
+        )
+        paths = [_charts._rings(p) for p in cs.get_paths()]
+        bands = _charts._areas(paths)
+    finally:
+        plt.close(fig)
+    assert all(band.is_valid for band in bands)
+    # A cell is contoured where none of its corners is masked.
+    whole = ~(missing[:-1, :-1] | missing[1:, :-1] | missing[:-1, 1:] | missing[1:, 1:])
+    want = whole.sum() * 0.75 * 1.25
+    total = sum(band.area for band in bands)
+    assert total == pytest.approx(want, abs=1e-9)
+    assert shapely.union_all(bands).area == pytest.approx(want, abs=1e-9)
+    # Holes are holes, and islands in them are islands.
+    rng = np.random.default_rng(0)
+    points = rng.uniform((0, 0), (x[-1], y[-1]), (200, 2))
+    for band, rings in zip(bands, paths, strict=True):
+        edges = shapely.boundary(band) if not band.is_empty else shapely.Point()
+        near = shapely.distance(shapely.points(points), edges) < 1e-6
+        if rings:
+            near |= (
+                shapely.distance(shapely.points(points), shapely.MultiLineString(rings))
+                < 1e-6
+            )
+        inside = shapely.contains_xy(band, points[:, 0], points[:, 1])
+        filled = winding(rings, points) != 0
+        assert (inside == filled)[~near].all()

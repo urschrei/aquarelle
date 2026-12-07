@@ -76,6 +76,22 @@ Give the elevation's coordinate reference system as ``crs`` of the :class:`~aqua
 
 On a Cartopy map, ``crs`` is the map's projection by default. See :doc:`other-coordinates`.
 
+Read heights with xarray
+------------------------
+
+:meth:`Elevation.from_xarray <aquarelle.Elevation.from_xarray>` takes a ``DataArray`` of heights, as xarray opens them from a NetCDF file, and works out the rest: which dimensions are x and y, the outer bounds of the cells from their centres, which row is the top, and unknown heights. aquarelle doesn't depend on xarray; open the file with xarray and whatever engine you have:
+
+.. code-block:: python
+
+   import xarray as xr
+
+   ds = xr.open_dataset("heights.nc", decode_coords="all")
+   elevation = aquarelle.Elevation.from_xarray(ds["elevation"])
+
+The cells must be evenly spaced; uneven grids are refused, not resampled. Dimensions named ``x`` and ``y``, ``lon`` and ``lat``, ``longitude`` and ``latitude``, or ``easting`` and ``northing`` are found by their names; name others with ``x=`` and ``y=``. Missing values, masked values and the ``_FillValue`` become NaN.
+
+The coordinate reference system comes from the file's CF grid mapping, such as the ``spatial_ref`` that GDAL writes. xarray keeps it with the heights only with ``decode_coords="all"``. Longitude and latitude with no grid mapping are taken to be WGS 84. A ``crs=`` you give wins.
+
 Map a large area
 ----------------
 

@@ -337,3 +337,231 @@ def test_hachures_on_a_cartopy_map_take_a_crs_as_transform():
     fig.canvas.draw()
     assert len(artist._cache[1].segments) > 50
     plt.close(fig)
+
+
+def centres(elevation):
+    """Return the centres of an elevation's cells, increasing."""
+    rows, cols = elevation.heights.shape
+    x0, y0, x1, y1 = elevation.bounds
+    x = x0 + (np.arange(cols) + 0.5) * (x1 - x0) / cols
+    y = y0 + (np.arange(rows) + 0.5) * (y1 - y0) / rows
+    return x, y
+
+
+def test_contours_of_an_elevation_are_its_cells():
+    elevation = hills()
+    fig, (ax, other) = plt.subplots(1, 2)
+    bands = aquarelle.contourf(ax, elevation, [0, 100, 200, 300])
+    x, y = centres(elevation)
+    want = aquarelle.contourf(other, x, y, elevation.heights[::-1], [0, 100, 200, 300])
+    assert shapely.equals_exact(bands._shapes, want._shapes).all()
+    # The limits are the elevation's bounds, as for hachures.
+    assert ax.get_xlim() == (0, 6000) and ax.get_ylim() == (0, 6000)
+    aquarelle.hachure(ax, elevation, seed=1)
+    assert ax.get_xlim() == (0, 6000) and ax.get_ylim() == (0, 6000)
+    plt.close(fig)
+
+
+def test_contours_of_an_elevation_are_reprojected():
+    pyproj = pytest.importorskip("pyproj")
+    elevation = hill_near_inis_mor()
+    fig, (ax, other) = plt.subplots(1, 2)
+    bands = aquarelle.contourf(ax, elevation, [0, 50, 100, 150], crs="EPSG:4326")
+    flat = aquarelle.contourf(other, elevation, [0, 50, 100, 150])
+    back = pyproj.Transformer.from_crs("EPSG:4326", "EPSG:2157", always_xy=True)
+    for band, want in zip(bands._shapes, flat._shapes, strict=True):
+        assert band.is_valid
+        assert -9.9 < band.bounds[0] < band.bounds[2] < -9.6
+        moved = shapely.transform(
+            band, lambda xy: np.column_stack(back.transform(*xy.T))
+        )
+        assert moved.symmetric_difference(want).area < 1e-6 * want.area
+    # The same limits as the hachures', which have the same crs.
+    limits = ax.get_xlim(), ax.get_ylim()
+    aquarelle.hachure(ax, elevation, crs="EPSG:4326", seed=1)
+    assert (ax.get_xlim(), ax.get_ylim()) == limits
+    plt.close(fig)
+
+
+def test_contours_of_an_elevation_on_a_cartopy_map_take_its_projection():
+    ccrs = pytest.importorskip("cartopy.crs")
+    elevation = hill_near_inis_mor()
+    fig = plt.figure()
+    ax = fig.add_subplot(1, 2, 1, projection=ccrs.PlateCarree())
+    on_map = aquarelle.contourf(ax, elevation, [0, 50, 100, 150])
+    given = aquarelle.contourf(
+        ax, elevation, [0, 50, 100, 150], transform=ccrs.PlateCarree()
+    )
+    plain = fig.add_subplot(1, 2, 2)
+    want = aquarelle.contourf(plain, elevation, [0, 50, 100, 150], crs="EPSG:4326")
+    assert shapely.equals_exact(on_map._shapes, want._shapes, tolerance=1e-12).all()
+    assert shapely.equals_exact(given._shapes, want._shapes, tolerance=1e-12).all()
+    fig.canvas.draw()
+    plt.close(fig)
+
+
+def test_contours_of_an_elevation_need_pyproj_only_to_reproject(monkeypatch):
+    monkeypatch.setitem(sys.modules, "pyproj", None)
+    fig, ax = plt.subplots()
+    assert len(aquarelle.contourf(ax, hills(), 3)._shapes)
+    # In the elevation's own coordinates, as hachures are without a crs.
+    bands = aquarelle.contourf(ax, hill_near_inis_mor(), [0, 50, 100, 150])
+    assert shapely.total_bounds(bands._shapes)[0] > 480000
+    with pytest.raises(ImportError, match=r"aquarelle\[geo\]"):
+        aquarelle.contourf(ax, hill_near_inis_mor(), crs="EPSG:4326")
+    plt.close(fig)
+
+
+class Coordinate:
+    """Just what aquarelle reads of an xarray coordinate."""
+
+    def __init__(self, values, attrs=None):
+        self.values = np.asarray(values)
+        self.attrs = attrs or {}
+
+
+class Grid:
+    """Just what aquarelle reads of an xarray DataArray."""
+
+    def __init__(self, values, dims, coords, attrs=None):
+        self.values, self.dims, self.attrs = values, dims, attrs or {}
+        self.coords = {k: Coordinate(*v) for k, v in coords.items()}
+
+
+def test_elevations_come_from_anything_like_a_data_array():
+    # Rows from the south, columns from the east; no xarray needed.
+    z = np.arange(12.0).reshape(3, 4)
+    grid = Grid(
+        z,
+        ("northing", "easting"),
+        {"northing": ([5, 15, 25],), "easting": ([3, 2, 1, 0],)},
+    )
+    elevation = Elevation.from_xarray(grid)
+    np.testing.assert_array_equal(elevation.heights, z[::-1, ::-1])
+    assert elevation.bounds == (-0.5, 0, 3.5, 30)
+    assert elevation.crs is None
+
+
+def test_elevations_from_xarray_match_the_bundled_heights():
+    xr = pytest.importorskip("xarray")
+    want = aquarelle.datasets.aran_elevation()
+    x, y = centres(want)
+    da = xr.DataArray(
+        want.heights, dims=("lat", "lon"), coords={"lat": y[::-1], "lon": x}
+    )
+    elevation = Elevation.from_xarray(da)
+    np.testing.assert_array_equal(elevation.heights, want.heights)
+    np.testing.assert_allclose(elevation.bounds, want.bounds, rtol=1e-15)
+    # Longitude and latitude with no grid mapping: WGS 84, as GDAL takes them.
+    assert elevation.crs == "EPSG:4326"
+    # In any order of rows and dimensions, with a dimension of length 1.
+    turned = (
+        da.isel(lat=slice(None, None, -1)).transpose("lon", "lat").expand_dims("band")
+    )
+    again = Elevation.from_xarray(turned)
+    np.testing.assert_array_equal(again.heights, want.heights)
+    assert again.bounds == elevation.bounds
+    # A crs given wins.
+    assert Elevation.from_xarray(da, crs="EPSG:4258").crs == "EPSG:4258"
+
+
+def netcdf(tmp_path, xr, *, as_coordinate=True):
+    """Write a small grid of heights as GDAL does, with a grid mapping,
+    whole metres and a fill value; return its path."""
+    pyproj = pytest.importorskip("pyproj")
+    wkt = pyproj.CRS("EPSG:2157").to_wkt()
+    z = np.array([[0, 10, 20], [-32768, 30, 40]], dtype=np.int16)
+    mapping = xr.Variable((), 0, {"crs_wkt": wkt, "spatial_ref": wkt})
+    ds = xr.Dataset(
+        {"z": (("y", "x"), z, {"grid_mapping": "spatial_ref", "units": "m"})},
+        coords={"x": [480050.0, 480150.0, 480250.0], "y": [700050.0, 700150.0]},
+    )
+    if as_coordinate:
+        ds = ds.assign_coords(spatial_ref=mapping)
+    else:
+        ds["spatial_ref"] = mapping
+    ds["z"].encoding["_FillValue"] = -32768
+    path = tmp_path / "heights.nc"
+    ds.to_netcdf(path, engine="scipy")
+    return path, wkt
+
+
+@pytest.mark.parametrize("mask_and_scale", [True, False])
+def test_elevations_from_netcdf_keep_their_grid_mapping(tmp_path, mask_and_scale):
+    xr = pytest.importorskip("xarray")
+    path, wkt = netcdf(tmp_path, xr, as_coordinate=False)
+    with xr.open_dataset(
+        path, engine="scipy", decode_coords="all", mask_and_scale=mask_and_scale
+    ) as ds:
+        elevation = Elevation.from_xarray(ds["z"])
+    # y increased: the first row is now the north.
+    np.testing.assert_array_equal(elevation.heights, [[np.nan, 30, 40], [0, 10, 20]])
+    assert elevation.bounds == (480000, 700000, 480300, 700200)
+    assert elevation.crs == wkt
+
+
+def test_a_grid_mapping_left_out_is_named(tmp_path):
+    xr = pytest.importorskip("xarray")
+    path, _ = netcdf(tmp_path, xr, as_coordinate=False)
+    with xr.open_dataset(path, engine="scipy") as ds:
+        with pytest.raises(ValueError, match="decode_coords='all'"):
+            Elevation.from_xarray(ds["z"])
+        assert Elevation.from_xarray(ds["z"], crs="EPSG:2157").crs == "EPSG:2157"
+
+
+@pytest.mark.parametrize(
+    ("change", "kwargs", "match"),
+    [
+        ({"x": [0, 1, 3]}, {}, "evenly spaced"),
+        ({"x": [0, 0, 0]}, {}, "evenly spaced"),
+        ({"x": [0]}, {}, "two or more"),
+        ({}, {"x": "w"}, "not one of the dimensions"),
+        ({"dims": ("a", "b")}, {}, "can't tell"),
+        ({"dims": ("a", "b")}, {"x": "b", "y": "b"}, "different dimensions"),
+        ({"attrs": {"scale_factor": 0.1}}, {}, "packed"),
+        ({"band": 2}, {}, "choose one"),
+    ],
+)
+def test_elevations_from_xarray_refuse_what_they_cannot_place(change, kwargs, match):
+    xr = pytest.importorskip("xarray")
+    x = change.get("x", [0, 1, 2])
+    dims = change.get("dims", ("y", "x"))
+    z = np.zeros((2, len(x)))
+    da = xr.DataArray(
+        z, dims=dims, coords={dims[0]: [0, 1], dims[1]: x}, attrs=change.get("attrs")
+    )
+    if "band" in change:
+        da = da.expand_dims(band=change["band"])
+    with pytest.raises(ValueError, match=match):
+        Elevation.from_xarray(da, **kwargs)
+    with pytest.raises(TypeError, match="Dataset"):
+        Elevation.from_xarray(da.to_dataset(name="z"))
+
+
+def test_elevations_from_xarray_name_their_dimensions():
+    xr = pytest.importorskip("xarray")
+    da = xr.DataArray(
+        np.ones((2, 3)),
+        dims=("row", "column"),
+        coords={"row": [1, 0], "column": [0, 1, 2]},
+    )
+    elevation = Elevation.from_xarray(da, x="column", y="row")
+    assert elevation.bounds == (-0.5, -0.5, 2.5, 1.5)
+    # CF's axis attribute marks them too.
+    da["row"].attrs["axis"] = "Y"
+    da["column"].attrs["axis"] = "X"
+    assert Elevation.from_xarray(da).bounds == elevation.bounds
+
+
+def test_elevations_from_xarray_read_a_grid_mapping_of_cf_parameters():
+    xr = pytest.importorskip("xarray")
+    pyproj = pytest.importorskip("pyproj")
+    mapping = pyproj.CRS("EPSG:2157").to_cf()
+    mapping.pop("crs_wkt", None)
+    da = xr.DataArray(
+        np.zeros((2, 2)),
+        dims=("y", "x"),
+        coords={"y": [1, 0], "x": [0, 1], "crs": ((), 0, mapping)},
+        attrs={"grid_mapping": "crs"},
+    )
+    assert pyproj.CRS(Elevation.from_xarray(da).crs) == pyproj.CRS("EPSG:2157")

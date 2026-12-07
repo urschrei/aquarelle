@@ -73,6 +73,194 @@ class Elevation:
         object.__setattr__(self, "heights", heights)
         object.__setattr__(self, "bounds", bounds)
 
+    @classmethod
+    def from_xarray(cls, heights, *, x=None, y=None, crs=None) -> Elevation:
+        """Return the heights of an xarray ``DataArray``, as opened with
+        :func:`xarray.open_dataset` or made by hand.
+
+        Its coordinates are the centres of the cells, evenly spaced, in
+        either order. Unknown heights are NaN, masked, or equal to the
+        ``_FillValue`` or ``missing_value`` in its attributes. aquarelle
+        doesn't import xarray: anything with xarray's ``dims``, ``values``,
+        ``coords`` and ``attrs`` will do.
+
+        :param heights: the heights in metres, 2-D but for dimensions of
+            length 1
+        :param x: the name of the dimension along x; by default the one
+            named ``x``, ``lon``, ``longitude`` or ``easting``, or with
+            ``axis="X"`` in its attributes
+        :param y: the name of the dimension along y, likewise ``y``,
+            ``lat``, ``latitude`` or ``northing``, or ``axis="Y"``
+        :param crs: the coordinate reference system of the coordinates. By
+            default the one its CF grid mapping gives (the ``crs_wkt`` or
+            ``spatial_ref`` of the coordinate its ``grid_mapping`` names,
+            or of ``spatial_ref``), which needs ``decode_coords="all"`` in
+            :func:`xarray.open_dataset`; or else WGS 84 (EPSG:4326) if the
+            coordinates are longitude and latitude; or else ``None``
+        """
+        return from_xarray(heights, x, y, crs)
+
+
+#: Common names of the dimensions along x and y.
+_AXIS_NAMES = {
+    "X": ("x", "lon", "longitude", "easting"),
+    "Y": ("y", "lat", "latitude", "northing"),
+}
+
+#: The names, standard names and units of CF's longitude and latitude.
+_LONLAT = {
+    "X": (
+        {"lon", "longitude"},
+        {"degrees_east", "degree_east", "degrees_e", "degree_e", "degreese", "degreee"},
+    ),
+    "Y": (
+        {"lat", "latitude"},
+        {
+            "degrees_north",
+            "degree_north",
+            "degrees_n",
+            "degree_n",
+            "degreesn",
+            "degreen",
+        },
+    ),
+}
+
+
+def _coordinate_attrs(heights, name) -> dict:
+    """Return the attributes of a coordinate of ``heights``, or none."""
+    if name not in heights.coords:
+        return {}
+    return dict(getattr(heights.coords[name], "attrs", {}))
+
+
+def _dimension(heights, name, axis: str) -> str:
+    """Return the dimension of ``heights`` along ``axis``, ``"X"`` or ``"Y"``:
+    ``name``, or else the one its name or ``axis`` attribute marks."""
+    dims = list(heights.dims)
+    if name is not None:
+        if name not in dims:
+            msg = f"{axis.lower()}={name!r} is not one of the dimensions {dims}"
+            raise ValueError(msg)
+        return name
+    found = [
+        d
+        for d in dims
+        if str(d).lower() in _AXIS_NAMES[axis]
+        or _coordinate_attrs(heights, d).get("axis") == axis
+    ]
+    if len(found) != 1:
+        msg = f"can't tell which of the dimensions {dims} lies along {axis.lower()}: name it as {axis.lower()}="
+        raise ValueError(msg)
+    return found[0]
+
+
+def _edges(heights, dim) -> tuple[float, float, bool]:
+    """Return the outer edges of cells centred on the coordinates along
+    ``dim``, and whether those increase; refuse uneven spacing."""
+    if dim not in heights.coords:
+        msg = f"the dimension {dim!r} has no coordinates to place the cells by"
+        raise ValueError(msg)
+    raw = np.asarray(heights.coords[dim].values)
+    centres = raw.astype(np.float64).reshape(-1)
+    n = len(centres)
+    if n < 2 or not np.isfinite(centres).all():
+        msg = f"the coordinates along {dim!r} must be two or more finite numbers"
+        raise ValueError(msg)
+    step = (centres[-1] - centres[0]) / (n - 1)
+    # Within a thousandth of a cell, or the rounding of the coordinates.
+    eps = np.finfo(raw.dtype).eps if raw.dtype.kind == "f" else 0.0
+    tolerance = 1e-3 * abs(step) + 4 * eps * np.abs(centres).max()
+    regular = centres[0] + step * np.arange(n)
+    if step == 0 or np.abs(centres - regular).max() > tolerance:
+        msg = f"the coordinates along {dim!r} must be evenly spaced: aquarelle doesn't resample uneven grids"
+        raise ValueError(msg)
+    lo, hi = sorted((centres[0], centres[-1]))
+    return lo - abs(step) / 2, hi + abs(step) / 2, bool(step > 0)
+
+
+def _is_lonlat(heights, dim, axis: str) -> bool:
+    """Whether the coordinates along ``dim`` are CF's longitude (``axis``
+    ``"X"``) or latitude (``"Y"``)."""
+    names, units = _LONLAT[axis]
+    attrs = _coordinate_attrs(heights, dim)
+    return (
+        str(dim).lower() in names
+        or str(attrs.get("standard_name", "")).lower() in names
+        or str(attrs.get("units", "")).lower() in units
+    )
+
+
+def _xarray_crs(heights, x: str, y: str):
+    """Return the coordinate reference system of ``heights``' CF grid
+    mapping, or WGS 84 for longitude and latitude, or ``None``."""
+    named = heights.attrs.get("grid_mapping") or getattr(heights, "encoding", {}).get(
+        "grid_mapping"
+    )
+    # CF also writes "name: coordinates ...".
+    name = str(named).split()[0].rstrip(":") if named else None
+    if name is not None and name not in heights.coords:
+        msg = (
+            f"the heights' grid mapping {name!r} is not among their coordinates: "
+            "open them with xarray.open_dataset(..., decode_coords='all'), or give crs="
+        )
+        raise ValueError(msg)
+    for candidate in (name, "spatial_ref"):
+        attrs = _coordinate_attrs(heights, candidate) if candidate else {}
+        for key in ("crs_wkt", "spatial_ref"):
+            if attrs.get(key):
+                return str(attrs[key])
+        if attrs.get("grid_mapping_name"):
+            return _pyproj().CRS.from_cf(attrs)
+    if _is_lonlat(heights, x, "X") and _is_lonlat(heights, y, "Y"):
+        return "EPSG:4326"
+    return None
+
+
+def from_xarray(heights, x, y, crs) -> Elevation:
+    """Return an :class:`Elevation` from an xarray ``DataArray``; see
+    :meth:`Elevation.from_xarray`."""
+    if hasattr(heights, "data_vars"):
+        msg = "heights must be one variable, such as ds['elevation'], not a Dataset"
+        raise TypeError(msg)
+    x, y = _dimension(heights, x, "X"), _dimension(heights, y, "Y")
+    if x == y:
+        msg = f"x and y must be different dimensions, not both {x!r}"
+        raise ValueError(msg)
+    dims = list(heights.dims)
+    values = np.ma.asarray(heights.values)
+    if values.ndim != len(dims) or values.size == 0:
+        msg = "heights must have a value for each cell"
+        raise ValueError(msg)
+    others = [d for d in dims if d not in (x, y)]
+    if any(values.shape[dims.index(d)] != 1 for d in others):
+        msg = f"heights must be 2-D, not also along {others}: choose one with .sel() or .isel()"
+        raise ValueError(msg)
+    values = values[tuple(0 if d in others else slice(None) for d in dims)]
+    if [d for d in dims if d not in others] != [y, x]:
+        values = values.T
+    attrs = dict(heights.attrs)
+    if "scale_factor" in attrs or "add_offset" in attrs:
+        msg = "heights are packed: open them with xarray's mask_and_scale=True, its default"
+        raise ValueError(msg)
+    missing = np.ma.getmaskarray(values).copy()
+    raw = np.ma.getdata(values)
+    for key in ("_FillValue", "missing_value"):
+        if key in attrs:
+            missing |= np.isin(raw, np.ravel(attrs[key]))
+    z = raw.astype(np.float64)
+    z[missing] = np.nan
+    xmin, xmax, x_increases = _edges(heights, x)
+    ymin, ymax, y_increases = _edges(heights, y)
+    # The first row is the top, and the first column the left.
+    if y_increases:
+        z = z[::-1]
+    if not x_increases:
+        z = z[:, ::-1]
+    if crs is None:
+        crs = _xarray_crs(heights, x, y)
+    return Elevation(z, (xmin, ymin, xmax, ymax), crs)
+
 
 def sample_heights(elevation: Elevation, x: np.ndarray, y: np.ndarray) -> np.ndarray:
     """Return heights at a grid of points in the elevation's coordinates, as
@@ -140,6 +328,35 @@ def _is_crs(value) -> bool:
     except ImportError:
         return False
     return isinstance(value, pyproj.CRS)
+
+
+def axes_crs(ax, crs, transform):
+    """Return the coordinate reference system of the coordinates
+    ``transform`` takes on ``ax``, as :class:`Hachure` finds it: ``crs``;
+    or else one given as ``transform``, as Cartopy's are; or else, with the
+    axes' data transform, the projection of a Cartopy map; or ``None``."""
+    if crs is not None:
+        return crs
+    if hasattr(transform, "_as_mpl_transform") and _is_crs(transform):
+        return transform
+    if transform is None or transform is ax.transData:
+        projection = getattr(ax, "projection", None)
+        if projection is not None and _is_crs(projection):
+            return projection
+    return None
+
+
+def reprojection(source, target):
+    """Return a pyproj transformer from ``source`` to ``target``, with x
+    first; or ``None`` if either is ``None`` or they are the same."""
+    if source is None or target is None:
+        return None
+    pyproj = _pyproj()
+    source = pyproj.CRS.from_user_input(source)
+    target = pyproj.CRS.from_user_input(target)
+    if source == target:
+        return None
+    return pyproj.Transformer.from_crs(source, target, always_xy=True)
 
 
 def ground_scale(crs, x: tuple[float, float], y: float, span_mm: float) -> float:
