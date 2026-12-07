@@ -61,3 +61,44 @@ negative whole numbers, values beyond the int range, NaN and Inf.
    `floor(x + 0.5)`, and that sum rounds to 1. terra does the same, so the
    code is right. Bug in the test: the oracle now counts crossings by
    GDAL's rounded cell.
+
+### Second adversarial review
+
+13. Rasterisation, ring direction: GDAL's `GDALCollectRingsFromGeometry()`
+   turns every ring, holes included, clockwise by
+   `OGRLineString::isClockwise()` before filling. Its horizontal-edge rule
+   depends on direction, so a counter-clockwise `shapely.box` lost a row of
+   cells along an edge on a centre line. Fixed: `raster::is_clockwise` ports
+   GDAL's test (lowest-rightmost turn, 1e-5 tolerance, shoelace fallback)
+   and `to_pixels` turns rings before mapping them.
+14. Rasterisation, multipolygons: GDAL fills each polygon of a multipolygon
+   on its own, so overlapping parts are filled in their overlap; aquarelle
+   filled all rings of a feature by even-odd, leaving the overlap empty.
+   Fixed: rings are grouped by polygon.
+15. Rasterisation, int casts: GDAL casts the first and last rows and each
+   crossing to C `int`, which on x86-64 gives `i32::MIN` beyond its range.
+   A shape reaching beyond 2^31 cells fills nothing, or only the first
+   column, in R. Fixed: emulated, and pinned by unit tests checked in R.
+   300 R-generated shapes with vertices on cell edges and centre lines are
+   now fixtures; the old code failed about a third of such cases.
+16. `capped_dpi`: R's `prod()` multiplies in an 80-bit long double, then
+   rounds to double; `a * b` differed in about half the cases where those
+   roundings disagree. Fixed: the product is rounded through 64 bits
+   exactly; 200 such cases are fixtures. This matches R on x86-64, where
+   long double has a 64-bit significand.
+17. `window_frame` raised `OverflowError` on infinite bounds; R clamps them
+   to the frame. Fixed: computed in floats, as R does.
+18. `paint_units`: R keys units by `paste(fill, alpha)`, which writes alpha
+   to 15 significant digits, so alphas that differ beyond that are painted
+   together. Fixed. `by` other than "feature" or "fill" falls through to
+   grouping by fill in R; aquarelle raises `ValueError`. Intended.
+19. `r_bytes` cast NaN and out-of-range values silently; R's `rgb()` errors.
+   Fixed: `ValueError`.
+20. NaN coordinates: sf refuses them; aquarelle passed them to the
+   rasteriser. Fixed: `ValueError`.
+21. Infinite parameters (for example `granulation=inf`): R accepts them and
+   produces NaN or saturated opacities; aquarelle refuses any non-finite
+   parameter. Intended, and documented.
+22. Not emulated: GDAL rasterises in strips when its block cache is smaller
+   than the grid, shifting coordinates per strip. Results can then differ
+   in cells whose centres lie within rounding of an edge. Documented.

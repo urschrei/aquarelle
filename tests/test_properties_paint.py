@@ -1,6 +1,7 @@
 """Properties of grids, paint, washes and colour (Hypothesis)."""
 
 import math
+from fractions import Fraction
 
 import numpy as np
 import pytest
@@ -13,7 +14,14 @@ from scipy.ndimage import distance_transform_edt
 from aquarelle._colour import grey_bytes, to_grey
 from aquarelle._paint import Layer, multiply_layers, paint_alpha, paint_units
 from aquarelle._r import INTEGER_MAX
-from aquarelle._raster import Frame, distance_field, rasterise, sub_frame, window_frame
+from aquarelle._raster import (
+    Frame,
+    _long_double_product,
+    distance_field,
+    rasterise,
+    sub_frame,
+    window_frame,
+)
 from aquarelle._wash import shape_wash_alpha, wash_alpha
 
 r_int = st.integers(-INTEGER_MAX, INTEGER_MAX)
@@ -72,6 +80,7 @@ def centres(frame):
     return np.meshgrid(cols, rows)
 
 
+@pytest.mark.filterwarnings("ignore:divide by zero:RuntimeWarning")
 @given(st.data())
 def test_rasterise_marks_cells_whose_centres_are_inside(data):
     frame = data.draw(frames())
@@ -254,6 +263,19 @@ def test_window_lies_in_frame_and_covers_bounds(data):
     assert w.xmax >= min(x1 + pad, frame.xmax) - tol
     assert w.ymin <= max(y0 - pad, frame.ymin) + tol
     assert w.ymax >= min(y1 + pad, frame.ymax) - tol
+
+
+@given(st.floats(1e-150, 1e150), st.floats(1e-150, 1e150))
+def test_long_double_product_is_within_an_ulp(a, b):
+    # Rounding through 64 bits, then 53, moves the result at most one ulp
+    # from the correctly rounded product, and only at a near tie.
+    got = _long_double_product(a, b)
+    assert abs(got - a * b) <= math.ulp(a * b)
+    if got != a * b:
+        exact = Fraction(a) * Fraction(b)
+        lo, hi = sorted([got, a * b])
+        mid = (Fraction(lo) + Fraction(hi)) / 2
+        assert abs(exact - mid) <= Fraction(math.ulp(a * b)) / 2**11
 
 
 @pytest.mark.parametrize("bad", [-0.1, 1.1, math.nan, math.inf])

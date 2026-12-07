@@ -193,6 +193,8 @@ def paint_units(fill: Sequence, alpha: Sequence[float], by: str) -> list[list[in
         msg = f"by must be 'feature' or 'fill', not {by!r}"
         raise ValueError(msg)
     units: dict[tuple, list[int]] = {}
-    for i, key in enumerate(zip(fill, alpha, strict=True)):
-        units.setdefault(key, []).append(i)
+    for i, (colour, a) in enumerate(zip(fill, alpha, strict=True)):
+        # R keys units by paste(fill, alpha), which writes alpha to 15
+        # significant digits (and -0 as 0).
+        units.setdefault((colour, f"{float(a) + 0.0:.15g}"), []).append(i)
     return list(units.values())

@@ -35,8 +35,15 @@ _KAPPA = 24389 / 27
 
 
 def r_bytes(x: np.ndarray) -> np.ndarray:
-    """Scale values in [0, 1] to bytes, rounding as R's ``rgb()`` does."""
-    return np.floor(255 * np.asarray(x, dtype=np.float64) + 0.5).astype(np.uint8)
+    """Scale values in [0, 1] to bytes, rounding as R's ``rgb()`` does.
+
+    Like ``rgb()``, refuses values outside [0, 1], NaN included.
+    """
+    x = np.asarray(x, dtype=np.float64)
+    if not np.all((x >= 0) & (x <= 1)):
+        msg = "colour intensities must lie in [0, 1]"
+        raise ValueError(msg)
+    return np.floor(255 * x + 0.5).astype(np.uint8)
 
 
 def colour_bytes(colours: Iterable) -> np.ndarray:

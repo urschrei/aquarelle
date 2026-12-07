@@ -1,7 +1,7 @@
 //! Python bindings for aquarelle-core.
 
 use aquarelle_core::kernels::{Paint, Wash};
-use aquarelle_core::raster::{Feature, proximity as gdal_proximity, rasterise};
+use aquarelle_core::raster::{Feature, proximity as gdal_proximity, rasterise, to_pixels};
 use aquarelle_core::rrng::RRng;
 use aquarelle_core::simplex::{Fbm, Simplex, grid};
 use numpy::ndarray::Array2;
@@ -137,11 +137,14 @@ fn simplex_points<'py>(
 
 /// Rasterise polygons by cell centre, as ``terra::rasterize()`` does.
 ///
-/// ``coords`` holds every ring's points in pixel/line space (x right, y
-/// down), ``ring_offsets`` the start of each ring in ``coords`` plus the end,
-/// and ``ring_feature`` the feature each ring belongs to, in ascending order.
-/// Rings of one feature are filled together by the even-odd rule.
+/// ``coords`` holds every ring's points in map coordinates (y up),
+/// ``ring_offsets`` the start of each ring in ``coords`` plus the end, and
+/// ``ring_feature`` the feature each ring belongs to, in ascending order.
+/// Rings of one feature are filled together by the even-odd rule. Each ring
+/// is turned clockwise, as GDAL turns it, then mapped to the grid whose top
+/// left corner is ``(xmin, ymax)`` and whose cells are ``xres`` by ``yres``.
 #[pyfunction]
+#[allow(clippy::too_many_arguments)]
 fn rasterise_rings<'py>(
     py: Python<'py>,
     coords: PyReadonlyArray2<'py, f64>,
@@ -149,6 +152,8 @@ fn rasterise_rings<'py>(
     ring_feature: PyReadonlyArray1<'py, i64>,
     rows: usize,
     cols: usize,
+    origin: (f64, f64),
+    res: (f64, f64),
 ) -> PyResult<Bound<'py, PyArray2<bool>>> {
     let coords = coords.as_array();
     let (offsets, owners) = (ring_offsets.as_slice()?, ring_feature.as_slice()?);
@@ -181,6 +186,7 @@ fn rasterise_rings<'py>(
         let ring: Vec<(f64, f64)> = (offsets[k]..offsets[k + 1])
             .map(|i| (coords[[i as usize, 0]], coords[[i as usize, 1]]))
             .collect();
+        let ring = to_pixels(&ring, origin.0, origin.1, res.0, res.1);
         if current == Some(owner) {
             features.last_mut().expect("a feature is open").push(ring);
         } else {
