@@ -1,0 +1,142 @@
+//! Python bindings for aquarelle-core.
+
+use aquarelle_core::rrng::RRng;
+use aquarelle_core::simplex::{Fbm, Simplex, grid};
+use numpy::ndarray::Array2;
+use numpy::{IntoPyArray, PyArray1, PyArray2, PyReadonlyArray1};
+use pyo3::exceptions::{PyMemoryError, PyValueError};
+use pyo3::prelude::*;
+
+/// R's default random number generator after ``set.seed(seed)``.
+#[pyclass(module = "aquarelle._core")]
+struct RRandom {
+    inner: RRng,
+}
+
+#[pymethods]
+impl RRandom {
+    #[new]
+    fn new(seed: i64) -> PyResult<Self> {
+        // R's set.seed() takes an integer; NA_integer_ (i32::MIN) is not a seed.
+        let seed = i32::try_from(seed)
+            .ok()
+            .filter(|&s| s != i32::MIN)
+            .ok_or_else(|| PyValueError::new_err("seed must be an R integer"))?;
+        Ok(Self {
+            inner: RRng::new(seed),
+        })
+    }
+
+    /// ``n`` draws of ``unif_rand()``.
+    fn unif_rand<'py>(&mut self, py: Python<'py>, n: usize) -> Bound<'py, PyArray1<f64>> {
+        (0..n)
+            .map(|_| self.inner.unif_rand())
+            .collect::<Vec<_>>()
+            .into_pyarray(py)
+    }
+
+    /// ``runif(n, min, max)``.
+    #[pyo3(signature = (n, min=0.0, max=1.0))]
+    fn runif<'py>(
+        &mut self,
+        py: Python<'py>,
+        n: usize,
+        min: f64,
+        max: f64,
+    ) -> Bound<'py, PyArray1<f64>> {
+        (0..n)
+            .map(|_| self.inner.runif(min, max))
+            .collect::<Vec<_>>()
+            .into_pyarray(py)
+    }
+
+    /// One draw of ``sample.int(n, 1)``.
+    fn sample_int(&mut self, n: i64) -> PyResult<i64> {
+        let n = i32::try_from(n)
+            .ok()
+            .filter(|&n| n >= 1)
+            .ok_or_else(|| PyValueError::new_err("n must be between 1 and 2147483647"))?;
+        Ok(i64::from(self.inner.sample_int(n)))
+    }
+}
+
+fn check_fbm(octaves: u32, lacunarity: f64, gain: f64) -> PyResult<Fbm> {
+    if !(1..=256).contains(&octaves) {
+        return Err(PyValueError::new_err("octaves must be between 1 and 256"));
+    }
+    if !lacunarity.is_finite() || !gain.is_finite() {
+        return Err(PyValueError::new_err("lacunarity and gain must be finite"));
+    }
+    Ok(Fbm {
+        octaves,
+        lacunarity,
+        gain,
+    })
+}
+
+/// ambient's ``noise_simplex(c(rows, cols), frequency, ...)`` for a seed.
+///
+/// ``octaves=None`` is ``fractal = "none"``; otherwise fractal Brownian motion.
+/// Stricter than ambient, which accepts any number of octaves and
+/// non-finite lacunarity or gain: octaves must be 1 to 256, and lacunarity
+/// and gain finite.
+#[pyfunction]
+#[pyo3(signature = (rows, cols, seed, frequency, octaves=None, lacunarity=2.0, gain=0.5))]
+#[allow(clippy::too_many_arguments)] // mirrors ambient's argument list
+fn simplex_grid<'py>(
+    py: Python<'py>,
+    rows: usize,
+    cols: usize,
+    seed: i32,
+    frequency: f64,
+    octaves: Option<u32>,
+    lacunarity: f64,
+    gain: f64,
+) -> PyResult<Bound<'py, PyArray2<f64>>> {
+    // R refuses dimensions above .Machine$integer.max.
+    let limit = i32::MAX as usize;
+    if rows > limit || cols > limit {
+        return Err(PyValueError::new_err(
+            "rows and cols must be at most 2147483647",
+        ));
+    }
+    let fbm = octaves
+        .map(|o| check_fbm(o, lacunarity, gain))
+        .transpose()?;
+    let values = py
+        .detach(|| grid(rows, cols, seed, frequency, fbm.as_ref()))
+        .map_err(|e| PyMemoryError::new_err(e.to_string()))?;
+    let array = Array2::from_shape_vec((rows, cols), values)
+        .map_err(|e| PyValueError::new_err(e.to_string()))?;
+    Ok(array.into_pyarray(py))
+}
+
+/// ambient's ``gen_simplex(x, y, frequency, seed)``.
+#[pyfunction]
+fn simplex_points<'py>(
+    py: Python<'py>,
+    x: PyReadonlyArray1<'py, f64>,
+    y: PyReadonlyArray1<'py, f64>,
+    frequency: f64,
+    seed: i32,
+) -> PyResult<Bound<'py, PyArray1<f64>>> {
+    let (x, y) = (x.as_slice()?, y.as_slice()?);
+    if x.len() != y.len() {
+        return Err(PyValueError::new_err("x and y must have the same length"));
+    }
+    let noise = Simplex::new(seed);
+    let values: Vec<f64> = x
+        .iter()
+        .zip(y)
+        .map(|(&a, &b)| noise.get(a, b, frequency))
+        .collect();
+    Ok(values.into_pyarray(py))
+}
+
+#[pymodule]
+fn _core(m: &Bound<'_, PyModule>) -> PyResult<()> {
+    m.add_class::<RRandom>()?;
+    m.add_function(wrap_pyfunction!(simplex_grid, m)?)?;
+    m.add_function(wrap_pyfunction!(simplex_points, m)?)?;
+    Ok(())
+}

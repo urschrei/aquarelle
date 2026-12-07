@@ -1,0 +1,29 @@
+Seeds and reproducibility
+=========================
+
+Every layer takes a ``seed``. The same seed gives the same paint, here and in ggwatercolor.
+
+How R draws its noise
+---------------------
+
+ggwatercolor computes paint inside ``withr::with_seed(seed, ...)``. That call resets R's random number generator with ``set.seed(seed)``. Each noise field then comes from the R package ambient, which draws its own seed from R's generator with ``sample(.Machine$integer.max, 1)`` and passes it to FastNoise. FastNoise shuffles a permutation table with C++'s ``std::mt19937_64`` and computes simplex noise from it.
+
+aquarelle reproduces each step:
+
+* R's default generator: Mersenne-Twister, with the scrambling that ``set.seed()`` applies, ``unif_rand()``, ``runif()``, and the rejection sampling that ``sample()`` has used since R 3.6.0
+* ``std::mt19937_64``
+* FastNoise's simplex noise and fractal Brownian motion, in double precision
+
+These live in Rust, in ``crates/core``. Fills draw their noise in the same order as ggwatercolor, so the draws line up.
+
+How this is checked
+-------------------
+
+``scripts/r-fixtures.R`` runs ggwatercolor's own functions in R and saves their output. The test suite compares aquarelle against those outputs exactly, not within a tolerance. See :doc:`../how-to/regenerate-fixtures`.
+
+Limits
+------
+
+* Seeds must be R integers: whole numbers between -2147483647 and 2147483647.
+* ``seed=None`` picks a seed at random, as ggwatercolor does, but not from R's generator. Pass a seed to reproduce a figure.
+* Matching noise does not make the images identical. Matplotlib and R's graphics devices resample and composite images differently.

@@ -1,0 +1,33 @@
+"""Sphinx configuration."""
+
+import datetime
+
+import aquarelle
+
+author = "Stephan Hügel"
+project = "aquarelle"
+current_year = datetime.datetime.now(tz=datetime.UTC).date().year
+copyright = f"2026 - {current_year}, {author}"
+version = aquarelle.__version__
+release = version
+
+extensions = ["sphinx.ext.autodoc", "sphinx.ext.intersphinx"]
+autodoc_member_order = "bysource"
+intersphinx_mapping = {
+    "python": ("https://docs.python.org/3", None),
+    "matplotlib": ("https://matplotlib.org/stable", None),
+}
+source_suffix = ".rst"
+master_doc = "index"
+exclude_patterns = ["_build"]
+pygments_style = "sphinx"
+
+html_theme = "sphinx_rtd_theme"
+html_theme_options = {"collapse_navigation": False}
+html_context = {
+    "display_github": True,
+    "github_user": "urschrei",
+    "github_repo": "aquarelle",
+    "github_version": "main",
+    "conf_py_path": "/doc/",
+}
