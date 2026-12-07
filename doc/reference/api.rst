@@ -39,6 +39,8 @@ Each chart function takes the axes first, then positions as arrays, Series or co
 .. autoclass:: aquarelle.ContourPaint
    :members: levels, extend, cmap, norm, legend_elements
 
+.. autofunction:: aquarelle.hist
+
 .. autofunction:: aquarelle.density
 
 .. autofunction:: aquarelle.line

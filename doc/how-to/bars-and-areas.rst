@@ -27,6 +27,8 @@ Paint bars
 
 Categories are placed in the order given, as by ``ax.barh()``. Without ``color``, bars take the axes' next colour, as Matplotlib's do. ``width`` is in data units, or a timedelta on an axis of dates.
 
+To bin numbers and paint the counts in one step, use :func:`aquarelle.hist`: see :doc:`distributions`.
+
 To stack bars, start each layer at the top of the one below, as in Matplotlib:
 
 .. plot::

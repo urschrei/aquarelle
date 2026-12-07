@@ -1,7 +1,56 @@
 Paint a distribution
 ====================
 
-:func:`aquarelle.density` paints a Gaussian kernel density estimate of a sample as an area. It is computed as seaborn's ``kdeplot()`` computes it, by SciPy's :class:`~scipy.stats.gaussian_kde`, and takes the same arguments. The examples use the ``mpg`` dataset that comes with aquarelle.
+:func:`aquarelle.hist` paints a histogram, binned and counted as Matplotlib's ``ax.hist()`` bins and counts it. :func:`aquarelle.density` paints a Gaussian kernel density estimate of a sample as an area. It is computed as seaborn's ``kdeplot()`` computes it, by SciPy's :class:`~scipy.stats.gaussian_kde`, and takes the same arguments. The examples use the ``mpg`` dataset that comes with aquarelle.
+
+Paint a histogram
+-----------------
+
+:func:`aquarelle.hist` takes the arguments of Matplotlib's ``ax.hist()`` and means the same by them. ``bins`` is a number of bins, their edges, or one of NumPy's rules, such as ``"auto"``; ``range``, ``weights``, ``density`` and ``cumulative`` count as Matplotlib counts. Matplotlib bins the values and places the bars, so the bars sit on the axis, as its own do:
+
+.. plot::
+   :include-source:
+
+   import matplotlib.pyplot as plt
+   import pandas as pd
+
+   import aquarelle
+   from aquarelle.datasets import mpg
+
+   plt.style.use(aquarelle.paper_style())
+   cars = pd.read_csv(mpg())
+
+   fig, ax = plt.subplots(figsize=(7, 4.5))
+   aquarelle.hist(ax, "hwy", data=cars, bins=16, seed=1)
+   ax.set(xlabel="Highway miles per gallon", ylabel="Cars")
+
+It returns the counts, the edges of the bins and the painted layer, as Matplotlib returns the counts, the edges and the patches. ``orientation="horizontal"`` lays the bars along y, and ``log=True`` puts the counts on a log scale.
+
+Compare groups in a histogram
+-----------------------------
+
+Give several datasets, in a list, to paint them side by side in each bin, or ``stacked=True`` to stack them, the first at the bottom. Each dataset takes the axes' next colour, and a label each gives it an entry in the legend:
+
+.. plot::
+   :include-source:
+
+   import matplotlib.pyplot as plt
+   import pandas as pd
+
+   import aquarelle
+   from aquarelle.datasets import mpg
+
+   plt.style.use(aquarelle.paper_style())
+   cars = pd.read_csv(mpg())
+   drives = {"4": "four-wheel", "f": "front", "r": "rear"}
+   groups = [cars.loc[cars["drv"] == drive, "hwy"] for drive in drives]
+
+   fig, ax = plt.subplots(figsize=(7, 4.5))
+   aquarelle.hist(ax, groups, bins=16, stacked=True, label=list(drives.values()), seed=3)
+   ax.set(xlabel="Highway miles per gallon", ylabel="Cars")
+   ax.legend(title="Drive")
+
+Each dataset is a layer of its own, and one ``seed`` covers them all. ``histtype="stepfilled"`` paints each dataset as one area. ``histtype="step"`` paints its outline with the brush, as :func:`aquarelle.line` paints a line, and takes the arguments of :class:`aquarelle.Brush`.
 
 Paint a density
 ---------------
