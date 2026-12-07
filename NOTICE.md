@@ -60,18 +60,31 @@ under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). It has
 been clipped to the Aran Islands and the Clare coast beside them, and
 simplified to about 15 m.
 
-`python/aquarelle/data/aran-elevation.i16.gz` is produced using Copernicus
-WorldDEM™-90 © DLR e.V. 2010-2014 and © Airbus Defence and Space GmbH
-2014-2018 provided under COPERNICUS by the European Union and ESA; all
-rights reserved.
+`python/aquarelle/data/ireland.geojson` and `ireland-water.geojson` are
+made from [Natural Earth](https://www.naturalearthdata.com/) data, which is
+in the public domain, by `scripts/ireland.py`: the counties of Ireland,
+Northern Ireland, and the larger lakes and rivers, simplified to about
+500 m. The counties' populations are from the Central Statistics Office,
+Census of Population 2022, table FY003A, licensed under
+[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/); the
+populations of local authorities are summed by county.
 
-It is a crop of two tiles of the Copernicus DEM GLO-90
-(`Copernicus_DSM_COG_30_N52_00_W010_00_DEM` and
+`python/aquarelle/data/aran-elevation.i16.gz` and
+`ireland-elevation.i16.gz` are produced using Copernicus WorldDEM™-90 ©
+DLR e.V. 2010-2014 and © Airbus Defence and Space GmbH 2014-2018 provided
+under COPERNICUS by the European Union and ESA; all rights reserved.
+
+`aran-elevation.i16.gz` is a crop of two tiles of the Copernicus DEM
+GLO-90 (`Copernicus_DSM_COG_30_N52_00_W010_00_DEM` and
 `Copernicus_DSM_COG_30_N53_00_W010_00_DEM`), with heights rounded to whole
 metres and cells off the land of `aran.geojson` set missing, made by
-`scripts/aran-elevation.R`. It is distributed under the terms of the
+`scripts/aran-elevation.R`. `ireland-elevation.i16.gz` merges the tiles
+listed in `ireland-elevation.json`, averages them over blocks of 10 by 10
+cells, rounds the heights to whole metres and sets cells off the land of
+`ireland.geojson` missing, made by `scripts/ireland-elevation.R`. Both are
+distributed under the terms of the
 [licence for the Copernicus WorldDEM™-90](https://dataspace.copernicus.eu/explore-data/data-collections/copernicus-contributing-missions/collections-description/COP-DEM),
-not under the Blue Oak Model License. Anyone who distributes it, changed or
+not under the Blue Oak Model License. Anyone who distributes them, changed or
 not, is bound by that licence's obligations, which include this notice and
 the following:
 
@@ -83,3 +96,19 @@ Neither the European Union, ESA, DLR nor Airbus Defence and Space endorses
 aquarelle. Copernicus is a trade mark of the European Union; WorldDEM™ is a
 trade mark of Airbus Defence and Space GmbH.
 
+`python/aquarelle/data/mpg.csv` and `economics.csv` are the `mpg` and
+`economics` datasets of the R package
+[ggplot2](https://ggplot2.tidyverse.org/), exported by
+`scripts/ggplot2-datasets.R`. Their values are US government data: fuel
+economy from the EPA's <https://fueleconomy.gov/>, and economic series from
+FRED, <https://fred.stlouisfed.org/>.
+
+MIT License
+
+Copyright (c) 2025 ggplot2 core developer team
+
+Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated documentation files (the "Software"), to deal in the Software without restriction, including without limitation the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.

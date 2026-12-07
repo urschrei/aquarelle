@@ -13,7 +13,7 @@ dependencies = [
 ]
 authors = [{ name = "Stephan Hügel" }, { email = "urschrei@gmail.com" }]
 maintainers = [{ name = "Stephan Hügel" }, { email = "urschrei@gmail.com" }]
-license = "BlueOak-1.0.0 AND CC-BY-4.0 AND LicenseRef-Copernicus-WorldDEM-90"
+license = "BlueOak-1.0.0 AND MIT AND CC-BY-4.0 AND LicenseRef-Copernicus-WorldDEM-90"
 license-files = ["LICENSE.md", "NOTICE.md"]
 keywords = ["matplotlib", "watercolour", "watercolor", "maps", "cartography", "ggwatercolor"]
 classifiers = [
