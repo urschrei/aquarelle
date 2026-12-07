@@ -31,6 +31,8 @@ pygments_style = "sphinx"
 
 html_theme = "sphinx_rtd_theme"
 html_theme_options = {"collapse_navigation": False}
+html_static_path = ["_static"]
+html_css_files = ["custom.css"]
 html_context = {
     "display_github": True,
     "github_user": "urschrei",

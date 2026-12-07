@@ -10,6 +10,8 @@ On a `Cartopy <https://scitools.org.uk/cartopy/>`_ map, give the coordinate refe
 
 .. plot::
    :include-source:
+   :scale: 50
+   :align: center
 
    import cartopy.crs as ccrs
    import geopandas as gpd
@@ -22,7 +24,7 @@ On a `Cartopy <https://scitools.org.uk/cartopy/>`_ map, give the coordinate refe
    counties = gpd.read_file(ireland())
    lonlat = ccrs.PlateCarree()
 
-   fig, ax = plt.subplots(figsize=(7, 4.5), subplot_kw={"projection": ccrs.LambertConformal(-8, 53.5)})
+   fig, ax = plt.subplots(figsize=(3.5, 4.5), layout="compressed", subplot_kw={"projection": ccrs.LambertConformal(-8, 53.5)})
    aquarelle.wash(ax, counties.union_all(), width=5, transform=lonlat, seed=1)
    aquarelle.fill(ax, counties, color="#D9B25A", alpha=0.4, transform=lonlat, seed=1)
    aquarelle.hachure(ax, ireland_elevation(), alpha=0.6, light=315, exaggeration="auto", smoothing=1, min_slope=10, seed=1)

@@ -1,0 +1,4 @@
+/* The theme takes the space below a centred figure away. */
+.rst-content figure.align-center {
+    margin-bottom: 24px;
+}
