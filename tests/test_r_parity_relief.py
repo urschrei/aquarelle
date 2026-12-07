@@ -145,7 +145,8 @@ def test_artist_draws_the_lines_r_draws(grob, elevation, r):
     )
     ax.add_artist(artist)
     ax.set(xlim=(x0, x1), ylim=(y0, y1))
-    strokes = artist._strokes(fig.canvas.get_renderer())
+    renderer = fig.canvas.get_renderer()
+    strokes = artist._strokes(renderer, *artist._grid(renderer))
     plt.close(fig)
     want = r("hachure_grob_segments")
     # The same lines; terra's single-precision heights move them slightly.

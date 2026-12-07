@@ -56,6 +56,27 @@ def test_hachures_are_drawn_and_cached(monkeypatch):
     assert calls == []
 
 
+def test_hachures_follow_a_swapped_function_scale():
+    # Same limits, same scale name, different functions: new lines.
+    def lines(functions):
+        fig = plt.figure(figsize=(60 / 25.4, 60 / 25.4))
+        ax = fig.add_axes((0, 0, 1, 1))
+        artist = Hachure(hills(), seed=1)
+        ax.add_artist(artist)
+        for f in functions:
+            ax.set_yscale("function", functions=f)
+            ax.set(xlim=(0, 6000), ylim=(1, 6000))
+            fig.canvas.draw()
+        plt.close(fig)
+        return artist._cache[1].segments
+
+    root = (lambda v: np.sqrt(np.clip(v, 0, None)), np.square)
+    cube = (np.cbrt, lambda v: v**3)
+    swapped, fresh = lines([root, cube]), lines([cube])
+    assert swapped.shape == fresh.shape
+    np.testing.assert_array_equal(swapped, fresh)
+
+
 def test_same_seed_same_lines():
     a = draw(Hachure(hills(), seed=7))
     b = draw(Hachure(hills(), seed=7))
