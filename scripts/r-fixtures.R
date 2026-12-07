@@ -123,6 +123,83 @@ mask <- rasterise_shapes(shapes, frame)
 save_array("frame_mask", mask)
 save_array("frame_mask_first", rasterise_shapes(shapes[1], frame))
 save_array("distance_out", distance_field(mask))
+
+# Shapes whose vertices lie on cell edges and on rows of cell centres, where
+# GDAL's ring orientation, its filling of each multipolygon part on its own
+# and its casts to C int decide the cells.
+set.seed(2157)
+half_box <- function(rows, cols, step, ccw) {
+  x0 <- sample(-2:(2 * cols), 1) * step
+  y0 <- sample(-2:(2 * rows), 1) * step
+  x1 <- x0 + sample(1:(2 * cols + 2), 1) * step
+  y1 <- y0 + sample(1:(2 * rows + 2), 1) * step
+  ring <- rbind(c(x0, y0), c(x1, y0), c(x1, y1), c(x0, y1), c(x0, y0))
+  if (ccw) ring else ring[5:1, ]
+}
+half_ring <- function(rows, cols, step) {
+  n <- sample(3:7, 1)
+  k <- 2 * max(rows, cols) + 2
+  ring <- cbind(sample(-2:k, n, TRUE), sample(-2:k, n, TRUE)) * step
+  rbind(ring, ring[1, ])
+}
+raster_cases <- lapply(seq_len(300), function(i) {
+  cell <- sample(c(1, 0.5, 0.25), 1)
+  rows <- sample(2:9, 1)
+  cols <- sample(2:9, 1)
+  fr <- list(cell = cell, dims = c(rows, cols), xmin = 0, xmax = cols * cell, ymin = 0, ymax = rows * cell)
+  step <- cell / 2
+  geoms <- lapply(seq_len(sample(1:3, 1)), function(j) {
+    ring <- if (runif(1) < 0.4) half_box(rows, cols, step, runif(1) < 0.5) else half_ring(rows, cols, step)
+    if (runif(1) < 0.1) ring[, 1] <- ring[, 1] + sample(c(-3e9, 3e9), 1)
+    if (runif(1) < 0.3) {
+      sf::st_multipolygon(list(list(ring), list(half_box(rows, cols, step, runif(1) < 0.5))))
+    } else {
+      sf::st_polygon(list(ring))
+    }
+  })
+  shapes <- sf::st_sfc(geoms)
+  list(frame = fr, wkt = sf::st_as_text(shapes, digits = 17),
+       mask = as.integer(t(rasterise_shapes(shapes, fr))))
+})
+manifest$rasterise_cases <- raster_cases
+
+# prod() multiplies in a long double: keep sizes where that changes the
+# product, and so the capped dpi.
+set.seed(254)
+dpi_cases <- list()
+while (length(dpi_cases) < 200) {
+  size <- runif(2, 10, 4000)
+  dpi <- runif(1, 50, 1200)
+  x <- size / 25.4 * dpi
+  if (prod(x) != x[[1]] * x[[2]]) {
+    dpi_cases[[length(dpi_cases) + 1]] <- list(
+      size = size, dpi = dpi, capped = suppressWarnings(capped_dpi(size, dpi))
+    )
+  }
+}
+manifest$capped_dpi_cases <- dpi_cases
+
+# Windows around infinite bounds, which R clamps to the frame.
+inf_frame <- list(cell = 0.5, dims = c(20L, 30L), xmin = 0, xmax = 15, ymin = 0, ymax = 10)
+inf_bounds <- list(c(-Inf, 2, 5, 7), c(3, -Inf, 5, Inf), c(-Inf, -Inf, Inf, Inf), c(Inf, 2, Inf, 3), c(2, 2, 3, 1e300))
+manifest$window_inf <- list(
+  frame = inf_frame,
+  # JSON has no infinities: as strings, for Python's float().
+  bounds = lapply(inf_bounds, as.character),
+  windows = lapply(inf_bounds, function(b) {
+    w <- window_frame(inf_frame, c(xmin = b[1], ymin = b[2], xmax = b[3], ymax = b[4]), 0.7)
+    if (is.null(w)) NULL else list(rows = w$rows, cols = w$cols)
+  })
+)
+
+# Units are keyed by paste(fill, alpha): alpha to 15 significant digits.
+unit_alpha <- c(0.1, 0.10000000000000002, 0.30000000000000004, 0.1, 0, -0, 0.123456789012345678, 0.123456789012349)
+unit_fill <- c("#000000", "#000000", "#000000", "#FFFFFF", "#000000", "#000000", "#000000", "#000000")
+manifest$paint_units <- list(
+  fill = unit_fill,
+  alpha = sprintf("%.17g", unit_alpha),
+  units = lapply(paint_units(unit_fill, unit_alpha, "fill"), function(u) u - 1L)
+)
 save_array("distance_in", distance_field(!mask))
 
 cell <- frame$cell

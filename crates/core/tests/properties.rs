@@ -1,7 +1,7 @@
 //! Property-based tests (Hegel).
 
 use aquarelle_core::kernels::{Paint, Wash, r_pow};
-use aquarelle_core::raster::{proximity, rasterise};
+use aquarelle_core::raster::{is_clockwise, proximity, rasterise, to_pixels};
 use aquarelle_core::rrng::RRng;
 use aquarelle_core::simplex::{Fbm, Simplex, grid};
 use hegel::TestCase;
@@ -300,6 +300,94 @@ fn rasterise_horizontal_edge_rule() {
     let row1: Vec<bool> = mask[5..10].to_vec();
     assert_eq!(row1, vec![true, true, true, true, false]);
     assert!(mask[..5].iter().chain(&mask[10..]).all(|&v| !v));
+}
+
+/// Twice the signed area: positive for a counter-clockwise ring (y up).
+fn shoelace(ring: &[(f64, f64)]) -> f64 {
+    ring.windows(2)
+        .map(|w| w[0].0 * w[1].1 - w[1].0 * w[0].1)
+        .sum()
+}
+
+fn lattice_ring(tc: &TestCase, min: usize, max: usize) -> Vec<(f64, f64)> {
+    let n = tc.draw(gs::integers::<usize>().min_value(min).max_value(max));
+    let coord = || f64::from(tc.draw(gs::integers::<i32>().min_value(-1000).max_value(1000)));
+    let mut ring: Vec<(f64, f64)> = (0..n).map(|_| (coord(), coord())).collect();
+    ring.push(ring[0]);
+    ring
+}
+
+/// A triangle is simple, so GDAL's turn test gives its true direction.
+#[hegel::test(test_cases = 2000)]
+fn is_clockwise_agrees_with_area_for_triangles(tc: TestCase) {
+    let ring = lattice_ring(&tc, 3, 3);
+    let area = shoelace(&ring);
+    tc.assume(area != 0.0);
+    assert_eq!(is_clockwise(&ring), area < 0.0);
+}
+
+/// Reversing a ring reverses its direction, whenever the ring has one: on a
+/// lattice the arithmetic is exact, so only a zero area leaves it undecided.
+#[hegel::test(test_cases = 2000)]
+fn reversing_a_ring_reverses_its_direction(tc: TestCase) {
+    let ring = lattice_ring(&tc, 2, 9);
+    tc.assume(shoelace(&ring) != 0.0);
+    let back: Vec<_> = ring.iter().rev().copied().collect();
+    assert_ne!(is_clockwise(&ring), is_clockwise(&back));
+}
+
+/// GDAL turns every ring clockwise, so a ring and its reverse are filled
+/// alike, even where an edge lies on a row of cell centres.
+#[hegel::test(test_cases = 2000)]
+fn rasterise_ignores_ring_direction(tc: TestCase) {
+    let rows = tc.draw(gs::integers::<usize>().min_value(1).max_value(10));
+    let cols = tc.draw(gs::integers::<usize>().min_value(1).max_value(10));
+    // Half-cell steps put vertices on cell edges and centre lines.
+    let ring: Vec<_> = lattice_ring(&tc, 2, 8)
+        .into_iter()
+        .map(|(x, y)| ((x / 100.0).round() / 2.0, (y / 100.0).round() / 2.0))
+        .collect();
+    tc.assume(shoelace(&ring) != 0.0);
+    let back: Vec<_> = ring.iter().rev().copied().collect();
+    let fill = |r: &[(f64, f64)]| {
+        let feature = vec![to_pixels(r, 0.0, rows as f64, 1.0, 1.0)];
+        rasterise(&[feature], rows, cols).unwrap()
+    };
+    assert_eq!(fill(&ring), fill(&back));
+}
+
+/// A clockwise ring keeps its points; any other is reversed.
+#[test]
+fn to_pixels_turns_rings_clockwise() {
+    let ccw = [(0.0, 0.0), (2.0, 0.0), (2.0, 1.0), (0.0, 0.0)];
+    let px = to_pixels(&ccw, 0.0, 1.0, 1.0, 1.0);
+    // Reversed, then y flipped about the top of the grid.
+    assert_eq!(px, vec![(0.0, 1.0), (2.0, 0.0), (2.0, 1.0), (0.0, 1.0)]);
+}
+
+/// GDAL casts rows and crossings to C `int`; values beyond its range become
+/// `i32::MIN` on x86-64, and so fill nothing or start at the first cell.
+#[test]
+fn rasterise_casts_as_c_does() {
+    let square = |x0: f64, x1: f64, y0: f64, y1: f64| {
+        vec![vec![(x0, y0), (x1, y0), (x1, y1), (x0, y1), (x0, y0)]]
+    };
+    let fill = |f| rasterise(&[f], 3, 4).unwrap();
+    // The bottom row beyond int range: no rows at all.
+    assert!(fill(square(0.0, 4.0, 0.0, 3e9)).iter().all(|&v| !v));
+    // Both crossings beyond range: nothing.
+    assert!(fill(square(-3e9, 3e9, 0.0, 3.0)).iter().all(|&v| !v));
+    // The left crossing beyond range: from the first cell.
+    let m = fill(square(-3e9, 2.0, 0.0, 3.0));
+    for r in 0..3 {
+        assert_eq!(&m[r * 4..r * 4 + 4], &[true, true, false, false]);
+    }
+    // The right crossing beyond range sorts first: the span runs from
+    // i32::MIN to the left crossing, so only the first cell is filled.
+    let m = fill(square(1.0, 3e9, 0.0, 3.0));
+    for r in 0..3 {
+        assert_eq!(&m[r * 4..r * 4 + 4], &[true, false, false, false]);
+    }
 }
 
 // ---- Proximity ---------------------------------------------------------
