@@ -1,0 +1,10 @@
+/target
+.venv/
+__pycache__/
+*.so
+*.pyd
+.pytest_cache/
+.ruff_cache/
+.hypothesis/
+doc/_build/
+dist/
