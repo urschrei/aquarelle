@@ -48,6 +48,10 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 `crates/core/src/rrng.rs` reproduces the output of R's default generator (Mersenne-Twister with `set.seed()` scrambling, and rejection sampling for `sample()`). It is written from R's documentation and checked against R's output; it contains no code from R. The Mersenne Twister algorithm is by Makoto Matsumoto and Takuji Nishimura.
 
+## R's numerics
+
+`python/aquarelle/_rstats.py` and `crates/core/src/rstats.rs` reproduce the results of R's `seq()`, `approx()`, `spline()` and long-double sums, which ggwatercolor's brush strokes depend on, and are checked against R's output. The spline is the algorithm of George E. Forsythe, Michael A. Malcolm and Cleve B. Moler, from the routines SPLINE and SEVAL in *Computer Methods for Mathematical Computations* (Prentice-Hall, 1977), with two details of R's arithmetic.
+
 ## Example data
 
 `python/aquarelle/data/aran.geojson` contains Tailte Éireann data: the
