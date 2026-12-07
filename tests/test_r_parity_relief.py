@@ -72,6 +72,7 @@ def test_panel_heights_match_terra(name, x_range, y_range, shape, grob, elevatio
 
 
 def test_map_scale_is_close_to_r(grob):
+    pytest.importorskip("pyproj")
     x0, x1 = grob["x_range"]
     span = (x1 - x0) / 100
     middle = (x0 + x1) / 2
@@ -118,6 +119,8 @@ def test_strokes_from_r_heights_match_r(grob, r):
 
 
 def test_artist_draws_the_lines_r_draws(grob, elevation, r):
+    # The map scale is measured on the ellipsoid of the panel's CRS.
+    pytest.importorskip("pyproj")
     (x0, x1), (y0, y1) = grob["x_range"], grob["y_range"]
 
     def to_data(geom):
