@@ -70,7 +70,8 @@ fn band(images: &[Image], top: usize, cols: usize, block: &mut [u8]) {
         for r in start..stop {
             let src = &image.rgba[(r - image.row) * image.cols * 4..][..image.cols * 4];
             let dst = &mut sum[((r - top) * cols + image.col) * 4..][..image.cols * 4];
-            for (s, d) in src.chunks_exact(4).zip(dst.chunks_exact_mut(4)) {
+            let (src, dst) = (src.as_chunks::<4>().0, dst.as_chunks_mut::<4>().0);
+            for (s, d) in src.iter().zip(dst) {
                 let a = f64::from(s[3]) / 255.0;
                 let keep = 1.0 - a;
                 for c in 0..3 {
@@ -80,7 +81,8 @@ fn band(images: &[Image], top: usize, cols: usize, block: &mut [u8]) {
             }
         }
     }
-    for (s, d) in sum.chunks_exact(4).zip(block.chunks_exact_mut(4)) {
+    let (cells, bytes) = (sum.as_chunks::<4>().0, block.as_chunks_mut::<4>().0);
+    for (s, d) in cells.iter().zip(bytes) {
         let a = s[3];
         for c in 0..3 {
             d[c] = if a > 0.0 { byte(s[c] / a) } else { 0 };
