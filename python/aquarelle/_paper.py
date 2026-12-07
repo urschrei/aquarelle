@@ -14,6 +14,7 @@ from matplotlib.image import BboxImage
 from aquarelle._colour import colour_bytes, r_bytes
 from aquarelle._noise import grain_field
 from aquarelle._paint import check_number, clamp, session
+from aquarelle._properties import Settable, arguments
 from aquarelle._raster import MAX_CELLS, MM_PER_INCH, capped_dpi
 
 #: Named paper colours.
@@ -55,7 +56,7 @@ def paper_raster(
     return rgba
 
 
-class Paper(Artist):
+class Paper(Settable, Artist):
     """Textured paper behind a figure, drawn at the figure's size.
 
     :param colour: a paper name (``"neutral"`` or ``"warm"``) or a colour
@@ -67,6 +68,8 @@ class Paper(Artist):
 
     zorder = -1
 
+    _settable = ("texture", "grain_size", "dpi", "seed")
+
     def __init__(
         self,
         colour: str = "neutral",
@@ -77,17 +80,37 @@ class Paper(Artist):
         seed: int = 1,
         **kwargs,
     ) -> None:
+        args = arguments(locals())
         super().__init__()
-        check_number("texture", texture, high=1)
-        check_number("grain_size", grain_size, open_low=True)
-        check_number("dpi", dpi, open_low=True)
-        self._colour = to_hex(to_rgb(paper_colour(colour)))
-        self._texture = texture
-        self._grain_size = grain_size
-        self._dpi = dpi
-        self._seed = seed
         self._cache: tuple[object, np.ndarray | None] = (None, None)
+        self._apply(args)
         self._internal_update(kwargs)
+
+    def _check(self, args: dict) -> dict:
+        check_number("texture", args["texture"], high=1)
+        check_number("grain_size", args["grain_size"], open_low=True)
+        check_number("dpi", args["dpi"], open_low=True)
+        return {
+            "_colour": to_hex(to_rgb(paper_colour(args["colour"]))),
+            "_texture": args["texture"],
+            "_grain_size": args["grain_size"],
+            "_dpi": args["dpi"],
+            "_seed": args["seed"],
+        }
+
+    def _changed(self, changed: set[str]) -> None:
+        self._cache = (None, None)
+
+    def set_color(self, colour) -> None:
+        """Set the paper's colour, the constructor's ``colour``: a paper
+        name (``"neutral"`` or ``"warm"``) or a colour. :func:`add_paper`
+        also gives the figure's background the paper's colour; change that
+        with ``fig.set_facecolor()``."""
+        self._configure({"colour": colour})
+
+    def get_color(self) -> str:
+        """Return the paper's colour, the constructor's ``colour``."""
+        return self._args["colour"]
 
     @allow_rasterization
     def draw(self, renderer) -> None:

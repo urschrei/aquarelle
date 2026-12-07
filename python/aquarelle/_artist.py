@@ -38,6 +38,7 @@ from aquarelle._paint import (
     paint_alphas,
     paint_units,
 )
+from aquarelle._properties import Settable, arguments, kept
 from aquarelle._r import INTEGER_MAX, random_seed, unit_seed
 from aquarelle._raster import (
     MAX_CELLS,
@@ -87,6 +88,40 @@ def _colours(colour, n: int) -> list[str]:
     )
     colours = [colour] * n if is_single else _per_shape(colour, n, "color")
     return [to_hex(c) for c in colours]
+
+
+def _page_state(args: dict, shapes, color, alpha) -> dict:
+    """Check the shapes an artist paints, their colours and opacities, and
+    the arguments every painted artist takes; return the attributes they
+    set. The seed drawn for ``seed=None`` is put in ``args``."""
+    shapes = as_shapes(shapes)
+    keep = ~(shapely.is_missing(shapes) | shapely.is_empty(shapes))
+    n = len(shapes)
+    colours = _colours(color, n)
+    alphas = _per_shape(alpha, n, "alpha")
+    for a in alphas:
+        check_number("alpha", a, high=1)
+    dpi = args["dpi"]
+    if isinstance(dpi, str):
+        if dpi != "figure":
+            msg = f"dpi must be a number or 'figure', not {dpi!r}"
+            raise ValueError(msg)
+    else:
+        check_number("dpi", dpi, open_low=True)
+        dpi = float(dpi)
+    check_number("max_cells", args["max_cells"], low=1)
+    args["seed"] = seed = _seed(args["seed"])
+    return {
+        "_shapes": shapes[keep],
+        "_colours": [c for c, k in zip(colours, keep, strict=True) if k],
+        "_alphas": [float(a) for a, k in zip(alphas, keep, strict=True) if k],
+        # Each shape's colour and opacity, painted or not, for legend keys.
+        "_keys": [(c, float(a)) for c, a in zip(colours, alphas, strict=True)],
+        "_monochrome": bool(args["monochrome"]),
+        "_dpi": dpi,
+        "_max_cells": float(args["max_cells"]),
+        "_seed": seed,
+    }
 
 
 def _seed(seed) -> int:
@@ -441,7 +476,7 @@ def data_bounds(shapes: np.ndarray, transform: Transform, data: Transform) -> Bb
     return _bounds(shapes)
 
 
-class _PageArtist(Artist):
+class _PageArtist(Settable, Artist):
     """Shapes placed by the artist's transform, painted on a grid of page
     millimetres."""
 
@@ -452,32 +487,11 @@ class _PageArtist(Artist):
     #: a histogram's empty bins; ``None`` for the shapes'.
     _frame = None
 
-    def __init__(
-        self, shapes, color, alpha, *, monochrome, dpi, max_cells, seed, **kwargs
-    ):
+    #: Attributes the painted images don't depend on.
+    _uncached: frozenset[str] = frozenset({"_keys"})
+
+    def __init__(self, args: dict, kwargs: dict) -> None:
         super().__init__()
-        shapes = as_shapes(shapes)
-        keep = ~(shapely.is_missing(shapes) | shapely.is_empty(shapes))
-        n = len(shapes)
-        colours = _colours(color, n)
-        alphas = _per_shape(alpha, n, "alpha")
-        for a in alphas:
-            check_number("alpha", a, high=1)
-        if isinstance(dpi, str):
-            if dpi != "figure":
-                msg = f"dpi must be a number or 'figure', not {dpi!r}"
-                raise ValueError(msg)
-        else:
-            check_number("dpi", dpi, open_low=True)
-            dpi = float(dpi)
-        check_number("max_cells", max_cells, low=1)
-        self._shapes = shapes[keep]
-        self._colours = [c for c, k in zip(colours, keep, strict=True) if k]
-        self._alphas = [float(a) for a, k in zip(alphas, keep, strict=True) if k]
-        self._monochrome = bool(monochrome)
-        self._dpi = dpi
-        self._max_cells = float(max_cells)
-        self._seed = _seed(seed)
         # The images last drawn, and those drawn before them: a figure
         # drawn on screen and saved, or zoomed and then reset, paints once.
         self._cache: tuple[object, list] = (None, [])
@@ -487,6 +501,7 @@ class _PageArtist(Artist):
         self._box: tuple[float, float, float, float] | None = None
         # The bounds the axes' limits were fitted to, and along which axes.
         self._fitted: tuple[Bbox, tuple[bool, bool]] | None = None
+        self._apply(args)
         self._internal_update(kwargs)
 
     def __getstate__(self) -> dict:
@@ -495,10 +510,27 @@ class _PageArtist(Artist):
         state["_cache"] = state["_spare"] = (None, [])
         return state
 
+    def _changed(self, changed: set[str]) -> None:
+        if changed - self._uncached:
+            self._cache = self._spare = (None, [])
+        if "_shapes" in changed:
+            # New shapes: the limits fit them, when they are fitted again.
+            self._frame = None
+
     @property
     def seed(self) -> int:
         """The seed the noise is drawn from."""
         return self._seed
+
+    def set_opacity(self, alpha) -> None:
+        """Set the paint's typical opacity, as the constructor's ``alpha``
+        sets it. :meth:`~matplotlib.artist.Artist.set_alpha` fades the
+        whole layer instead, as it fades any Matplotlib artist."""
+        self._configure({"alpha": alpha})
+
+    def get_opacity(self):
+        """Return the paint's typical opacity, the constructor's ``alpha``."""
+        return kept(self._args["alpha"])
 
     def _reach(self) -> float:
         """Return how far paint reaches past the shapes, in mm, that the
@@ -647,6 +679,21 @@ class _PageArtist(Artist):
         self.stale = False
 
 
+#: The arguments of :func:`paint_settings`.
+PAINT_SETTINGS = (
+    "by",
+    "blend",
+    "pooling",
+    "pooling_size",
+    "rim",
+    "rim_width",
+    "wobble",
+    "wobble_size",
+    "granulation",
+    "grain_size",
+)
+
+
 class Paint(_PageArtist):
     """Watercolour fills of polygons, painted when drawn.
 
@@ -684,6 +731,16 @@ class Paint(_PageArtist):
         Paint is only computed within the axes.
     """
 
+    _settable = (
+        "shapes",
+        "color",
+        *PAINT_SETTINGS,
+        "monochrome",
+        "dpi",
+        "max_cells",
+        "seed",
+    )
+
     def __init__(
         self,
         shapes,
@@ -706,29 +763,22 @@ class Paint(_PageArtist):
         seed: int | None = None,
         **kwargs,
     ) -> None:
-        self._by, self._blend = by, blend
-        self._settings = paint_settings(
-            by=by,
-            blend=blend,
-            pooling=pooling,
-            pooling_size=pooling_size,
-            rim=rim,
-            rim_width=rim_width,
-            wobble=wobble,
-            wobble_size=wobble_size,
-            granulation=granulation,
-            grain_size=grain_size,
-        )
-        super().__init__(
-            shapes,
-            color,
-            alpha,
-            monochrome=monochrome,
-            dpi=dpi,
-            max_cells=max_cells,
-            seed=seed,
-            **kwargs,
-        )
+        super().__init__(arguments(locals()), kwargs)
+
+    def _check(self, args: dict) -> dict:
+        args["shapes"] = as_shapes(args["shapes"])
+        return self._painted(args, args["shapes"], args["color"], args["alpha"])
+
+    def _painted(self, args: dict, shapes, color, alpha) -> dict:
+        """Check the paint's settings, and the shapes, colours and
+        opacities it paints; return the attributes they set."""
+        settings = paint_settings(**{name: args[name] for name in PAINT_SETTINGS})
+        return {
+            "_by": args["by"],
+            "_blend": args["blend"],
+            "_settings": settings,
+            **_page_state(args, shapes, color, alpha),
+        }
 
     def _legend_key(
         self, width: float, height: float, *, color=None, alpha=None
@@ -903,6 +953,24 @@ class Wash(_PageArtist):
         Paint is only computed within the axes.
     """
 
+    _settable = (
+        "shapes",
+        "color",
+        "width",
+        "direction",
+        "mask",
+        "mask_tolerance",
+        "monochrome",
+        "fade",
+        "roughness",
+        "reach_size",
+        "granulation",
+        "grain_size",
+        "dpi",
+        "max_cells",
+        "seed",
+    )
+
     def __init__(
         self,
         shapes,
@@ -924,39 +992,48 @@ class Wash(_PageArtist):
         seed: int | None = None,
         **kwargs,
     ) -> None:
+        super().__init__(arguments(locals()), kwargs)
+
+    def _check(self, args: dict) -> dict:
+        direction, width = args["direction"], args["width"]
         if direction not in DIRECTIONS:
             msg = f"direction must be one of {DIRECTIONS}, not {direction!r}"
             raise ValueError(msg)
+        reach_size = args["reach_size"]
         if reach_size is None:
             reach_size = 1.75 * width
         check_number("width", width, open_low=True)
-        check_number("fade", fade, open_low=True)
-        check_number("roughness", roughness, high=1)
+        check_number("fade", args["fade"], open_low=True)
+        check_number("roughness", args["roughness"], high=1)
         check_number("reach_size", reach_size, open_low=True)
-        check_number("granulation", granulation)
-        check_number("grain_size", grain_size, open_low=True)
-        check_number("mask_tolerance", mask_tolerance)
-        self._direction = direction
-        self._mask = None if mask is None else as_shapes(mask)
-        self._settings = {
+        check_number("granulation", args["granulation"])
+        check_number("grain_size", args["grain_size"], open_low=True)
+        check_number("mask_tolerance", args["mask_tolerance"])
+        mask = args["mask"]
+        args["mask"] = mask = None if mask is None else as_shapes(mask)
+        args["shapes"] = as_shapes(args["shapes"])
+        settings = {
             "width": width,
-            "fade": fade,
-            "roughness": roughness,
+            "fade": args["fade"],
+            "roughness": args["roughness"],
             "reach_size": reach_size,
-            "granulation": granulation,
-            "grain_size": grain_size,
-            "mask_tolerance": mask_tolerance,
+            "granulation": args["granulation"],
+            "grain_size": args["grain_size"],
+            "mask_tolerance": args["mask_tolerance"],
         }
-        super().__init__(
-            shapes,
-            color,
-            alpha,
-            monochrome=monochrome,
-            dpi=dpi,
-            max_cells=max_cells,
-            seed=seed,
-            **kwargs,
-        )
+        return {
+            "_direction": direction,
+            "_mask": mask,
+            "_settings": settings,
+            **_page_state(args, args["shapes"], args["color"], args["alpha"]),
+        }
+
+    def _changed(self, changed: set[str]) -> None:
+        super()._changed(changed)
+        # The room in the limits follows the reach; see make_room().
+        fitted = self._fitted is not None and self.axes is not None
+        if fitted and changed & {"_settings", "_direction"}:
+            self.axes.autoscale(enable=None)
 
     def _reach(self) -> float:
         if self._direction == "in":
@@ -1125,6 +1202,27 @@ class Brush(_PageArtist):
 
     zorder = 2
 
+    _settable = (
+        "lines",
+        "color",
+        "width",
+        "width_variation",
+        "variation_size",
+        "taper",
+        "pigment_variation",
+        "dry_brush",
+        "monochrome",
+        "rim",
+        "rim_width",
+        "wobble",
+        "wobble_size",
+        "granulation",
+        "grain_size",
+        "dpi",
+        "max_cells",
+        "seed",
+    )
+
     def __init__(
         self,
         lines,
@@ -1149,18 +1247,24 @@ class Brush(_PageArtist):
         seed: int | None = None,
         **kwargs,
     ) -> None:
+        super().__init__(arguments(locals()), kwargs)
+
+    def _check(self, args: dict) -> dict:
         settings = {
-            "width_variation": width_variation,
-            "variation_size": variation_size,
-            "taper": taper,
-            "pigment_variation": pigment_variation,
-            "dry_brush": dry_brush,
-            "rim": rim,
-            "rim_width": rim_width,
-            "wobble": wobble,
-            "wobble_size": wobble_size,
-            "granulation": granulation,
-            "grain_size": grain_size,
+            name: args[name]
+            for name in (
+                "width_variation",
+                "variation_size",
+                "taper",
+                "pigment_variation",
+                "dry_brush",
+                "rim",
+                "rim_width",
+                "wobble",
+                "wobble_size",
+                "granulation",
+                "grain_size",
+            )
         }
         for name in ("width_variation", "pigment_variation", "dry_brush"):
             check_number(name, settings[name], high=1)
@@ -1168,27 +1272,27 @@ class Brush(_PageArtist):
             check_number(name, settings[name], open_low=True)
         for name in ("taper", "rim", "wobble", "granulation"):
             check_number(name, settings[name])
-        self._settings = settings
 
-        lines = as_lines(lines)
+        args["lines"] = lines = as_lines(args["lines"])
         n = len(lines)
         paths, owners = _paths(lines)
-        colours = [_colours(color, n)[i] for i in owners]
-        alphas = [_per_shape(alpha, n, "alpha")[i] for i in owners]
-        widths = [_per_shape(width, n, "width")[i] for i in owners]
+        # Each path takes its line's colour, opacity and width; with no
+        # paths, none is checked.
+        colours, alphas, widths = [], [], []
+        if owners:
+            colours = _colours(args["color"], n)
+            alphas = _per_shape(args["alpha"], n, "alpha")
+            widths = _per_shape(args["width"], n, "width")
+        colours = [colours[i] for i in owners]
+        alphas = [alphas[i] for i in owners]
+        widths = [widths[i] for i in owners]
         for w in widths:
             check_number("width", w, open_low=True)
-        self._widths = [float(w) for w in widths]
-        super().__init__(
-            paths,
-            colours,
-            alphas,
-            monochrome=monochrome,
-            dpi=dpi,
-            max_cells=max_cells,
-            seed=seed,
-            **kwargs,
-        )
+        return {
+            "_settings": settings,
+            "_widths": [float(w) for w in widths],
+            **_page_state(args, paths, colours, alphas),
+        }
 
     def _legend_key(self, width: float, height: float) -> Brush:
         """Return a key for a legend box ``width`` by ``height`` mm: a short
@@ -1277,23 +1381,19 @@ class Painted(Container):
     Legends only find lines, patches and collections among the axes'
     children, and the axes' containers; this puts a painted artist among
     the containers. Its label is the artist's, so that ``label=`` and
-    ``set_label()`` on the artist name its key, unless it is given one; a
-    key may also be given its own colour and opacity, as each of several
-    areas painted together has.
+    ``set_label()`` on the artist name its key, unless it is given one. A
+    key may also be one shape's, in that shape's colour and opacity, as
+    each of several areas painted together has its own.
     """
 
     def __new__(cls, artist: _PageArtist, **kwargs) -> Painted:
         return super().__new__(cls, [artist])
 
-    def __init__(
-        self, artist: _PageArtist, *, label=None, color=None, alpha=None
-    ) -> None:
+    def __init__(self, artist: _PageArtist, *, label=None, shape=None) -> None:
         super().__init__([artist], label=label)
         self._own_label = label is not None
         self._axes = artist.axes
-        self.key_style = {
-            k: v for k, v in (("color", color), ("alpha", alpha)) if v is not None
-        }
+        self._shape = shape
 
     def __getnewargs__(self):
         # Containers are tuples: unpickling and copying make them anew.
@@ -1304,6 +1404,15 @@ class Painted(Container):
         """The artist the key is drawn for."""
         return self[0]
 
+    @property
+    def key_style(self) -> dict:
+        """The colour and opacity of the key's shape, as the artist paints
+        it now; none for the artist's own key."""
+        if self._shape is None:
+            return {}
+        colour, alpha = self.artist._keys[self._shape]
+        return {"color": colour, "alpha": alpha}
+
     def get_label(self) -> str:
         """Return the label, or a hidden one once the artist has left the axes."""
         if self.artist.axes is None or self.artist.axes is not self._axes:
@@ -1311,14 +1420,15 @@ class Painted(Container):
         return super().get_label() if self._own_label else self.artist.get_label()
 
 
-def fit_limits(ax, artist: Artist) -> None:
+def fit_limits(ax, artist: Artist, *, autoscale: bool = True) -> None:
     """Fit the limits of ``ax`` to ``artist``, which is on it, as Matplotlib
     fits them to a patch: only along the axes its transform leads to data
     coordinates on.
 
     The limits are autoscaled when next needed, as for Matplotlib's
-    artists. Paint that reaches past its shapes, such as a wash, is given
-    room then: see :func:`make_room`.
+    artists, or with ``autoscale=False`` only when asked. Paint that
+    reaches past its shapes, such as a wash, is given room then: see
+    :func:`make_room`.
     """
     transform = artist.get_transform()
     # Matplotlib's alias: contains_branch_separately is new in 3.11.
@@ -1338,10 +1448,34 @@ def fit_limits(ax, artist: Artist) -> None:
         ax.update_datalim(
             np.vstack([points, least]), updatex=update_x, updatey=update_y
         )
-        if isinstance(artist, _PageArtist) and artist._reach() > 0:
+        # A wash may reach past its shapes, now or once it is changed.
+        if isinstance(artist, Wash):
             artist._fitted = (limits.frozen(), (update_x, update_y))
             _watch(ax)
-        ax.autoscale(enable=None)
+        if autoscale:
+            ax.autoscale(enable=None)
+
+
+def relim(ax, visible_only: bool = False) -> None:
+    """Recompute the data limits of ``ax`` from its artists, as
+    :meth:`matplotlib.axes.Axes.relim` does, counting aquarelle's layers,
+    which ``ax.relim()`` leaves out.
+
+    Changing what a layer paints, as with ``set_shapes()``, leaves the
+    limits alone, as changing a Matplotlib artist's data does. Call this,
+    then ``ax.autoscale_view()``, to fit them to the layers again. A wash
+    is given room for its reach anew.
+
+    :param visible_only: count only visible artists
+    """
+    ax.relim(visible_only=visible_only)
+    for artist in ax.artists:
+        if isinstance(artist, _PageArtist):
+            artist._fitted = None
+    for artist in ax.artists:
+        counted = artist.get_visible() or not visible_only
+        if isinstance(artist, Settable) and hasattr(artist, "get_datalim") and counted:
+            fit_limits(ax, artist, autoscale=False)
 
 
 #: Axes whose limits make room for paint when they are autoscaled, and the

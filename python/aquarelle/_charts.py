@@ -35,12 +35,11 @@ from aquarelle._artist import (
     Paint,
     Painted,
     _add,
-    _colours,
     _even_odd,
-    _per_shape,
     _seed,
     as_shapes,
 )
+from aquarelle._colour import to_grey
 from aquarelle._data import column, has_column, lengths, positions
 from aquarelle._marks import POINT_SIZE, Dots, Smooth
 from aquarelle._r import unit_seed
@@ -431,10 +430,7 @@ def stackplot(
         raise ValueError(msg)
     shapes = _matplotlibs("stackplot", x, *series, baseline=baseline) if k else []
     painted = Paint(shapes, colors, alphas, **kwargs)
-    keys = [
-        Painted(painted, label=label, color=colors[i], alpha=alphas[i])
-        for i, label in enumerate(labels)
-    ]
+    keys = [Painted(painted, label=label, shape=i) for i, label in enumerate(labels)]
     return _on(ax, painted, "y", [0] if baseline == "zero" else [], keys)
 
 
@@ -674,6 +670,11 @@ class ContourPaint(Paint):
     :param kwargs: the arguments of :class:`Paint`
     """
 
+    _settable = ("color",)
+    # The bands follow the levels: contour new values with contourf().
+    set_shapes = None
+    _uncached = frozenset({"_keys", "_cmap"})
+
     def __init__(
         self, bands, color, alpha=0.5, *, levels, extend: str = "neither", **kwargs
     ) -> None:
@@ -694,20 +695,25 @@ class ContourPaint(Paint):
         if len(bands) != n:
             msg = f"{len(levels)} levels with extend={extend!r} bound {n} bands, not {len(bands)}"
             raise ValueError(msg)
-        super().__init__(bands, color, alpha, **kwargs)
-        colours = _colours(color, n)
-        alphas = [float(a) for a in _per_shape(alpha, n, "alpha")]
         self._levels, self._extend = levels, extend
-        self._keys = list(zip(colours, alphas, strict=True))
-        shown = [
-            to_rgba(c, a)
-            for c, a in zip(map(self._colour, colours), alphas, strict=True)
-        ]
-        self._cmap = ListedColormap(shown).with_extremes(under=shown[0], over=shown[-1])
         self._norm = BoundaryNorm(levels, n, extend=extend)
         # What Matplotlib's colorbars take from a mappable.
         self.callbacks = cbook.CallbackRegistry(signals=["changed"])
         self.colorbar = None
+        super().__init__(bands, color, alpha, **kwargs)
+
+    def _check(self, args: dict) -> dict:
+        attrs = super()._check(args)
+        grey = attrs["_monochrome"]
+        shown = [to_rgba(to_grey([c])[0] if grey else c, a) for c, a in attrs["_keys"]]
+        cmap = ListedColormap(shown).with_extremes(under=shown[0], over=shown[-1])
+        return {**attrs, "_cmap": cmap}
+
+    def _changed(self, changed: set[str]) -> None:
+        super()._changed(changed)
+        if "_cmap" in changed:
+            # A colorbar drawn for the bands takes their new colours.
+            self.callbacks.process("changed", self)
 
     @property
     def levels(self) -> np.ndarray:
@@ -750,7 +756,7 @@ class ContourPaint(Paint):
             labels.insert(0, rf"${x} \leq {levels[0]}$")
         if self._extend in ("max", "both"):
             labels.append(rf"${x} > {levels[-1]}$")
-        keys = [Painted(self, color=c, alpha=a) for c, a in self._keys]
+        keys = [Painted(self, shape=i) for i in range(len(self._keys))]
         return keys, labels
 
 

@@ -25,6 +25,7 @@ aquarelle draws maps and charts in Matplotlib as if they were painted in waterco
    how-to/distributions
    how-to/smooth-trends
    how-to/legends
+   how-to/change-layers
    how-to/regenerate-fixtures
 
 .. toctree::
