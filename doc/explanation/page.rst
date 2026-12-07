@@ -3,12 +3,14 @@ Paint on the page
 
 Watercolour has a physical scale. A rim of pigment is about half a millimetre wide whether the painting is a postcard or a poster. aquarelle, like ggwatercolor, gives every length in millimetres on the page, not in data units.
 
-So paint can't be computed when you call :func:`aquarelle.fill`: the size of the axes on the page isn't known until the figure is drawn. :class:`aquarelle.Paint` and :class:`aquarelle.Wash` are Matplotlib artists that compute their paint in ``draw()``. At that point they:
+So paint can't be computed when you call :func:`aquarelle.fill`: the size of the axes on the page isn't known until the figure is drawn. :class:`aquarelle.Paint`, :class:`aquarelle.Wash` and :class:`aquarelle.Brush` are Matplotlib artists that compute their paint in ``draw()``. At that point they:
 
 1. measure the axes in millimetres
 2. lay a grid of square cells over them, ``dpi`` cells to the inch, with a margin for paint that strays past the edge
 3. move the shapes from data coordinates to millimetres on the grid
 4. compute opacities on the grid, and draw them as images
+
+A brush stroke is computed on the part of the grid that covers it, so a short stroke is cheap.
 
 Paint keeps its look at any size. Resize the figure and the grid grows; the rim stays half a millimetre wide. Paint doesn't depend on the resolution you save at, either: ``savefig(dpi=...)`` changes how finely the images are resampled, not the grid they were computed on.
 

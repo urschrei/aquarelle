@@ -7,14 +7,13 @@ panel. Row 0 is the top row.
 
 from __future__ import annotations
 
-import math
 import warnings
 from dataclasses import dataclass
-from fractions import Fraction
 
 import numpy as np
 import shapely
 from aquarelle._core import proximity, rasterise_rings
+from aquarelle._rstats import long_double_product
 
 MM_PER_INCH = 25.4
 
@@ -55,7 +54,7 @@ def capped_dpi(
     size_mm: tuple[float, float], dpi: float, max_cells: float = MAX_CELLS
 ) -> float:
     """Return ``dpi``, lowered if a grid of ``size_mm`` would exceed ``max_cells``."""
-    cells = _long_double_product(
+    cells = long_double_product(
         size_mm[0] / MM_PER_INCH * dpi, size_mm[1] / MM_PER_INCH * dpi
     )
     if cells <= max_cells:
@@ -68,25 +67,6 @@ def capped_dpi(
         stacklevel=3,
     )
     return float(capped)
-
-
-def _long_double_product(a: float, b: float) -> float:
-    """Multiply as R's ``prod()`` does on x86-64.
-
-    R accumulates in an 80-bit long double, with a 64-bit significand, and
-    rounds the result to a double: two roundings, which now and then give a
-    different double from ``a * b``.
-    """
-    if not (math.isfinite(a) and math.isfinite(b)) or a == 0 or b == 0:
-        return a * b
-    exact = Fraction(a) * Fraction(b)
-    size = abs(exact)
-    e = size.numerator.bit_length() - size.denominator.bit_length()
-    if size >= Fraction(2) ** e:
-        e += 1
-    scale = Fraction(2) ** (64 - e)
-    # round() on a Fraction rounds half to even, as the FPU does.
-    return math.copysign(float(Fraction(round(size * scale)) / scale), exact)
 
 
 def wash_frame(

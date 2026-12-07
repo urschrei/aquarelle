@@ -54,6 +54,22 @@ Wash the sea
 
 ``width`` is in millimetres on the page, not metres on the ground: see :doc:`../explanation/page`.
 
+Outline the coasts
+------------------
+
+:func:`aquarelle.brush` paints lines as brush strokes. Each line is one stroke, which swells and narrows along its length and tapers at its ends. Polygons aren't lines, so pass the islands' outlines, their ``boundary``:
+
+.. plot::
+   :context: close-figs
+   :include-source:
+
+   fig, ax = plt.subplots(figsize=(7, 3.5))
+   aquarelle.fill(ax, islands, color="#B9794F", seed=1929)
+   aquarelle.brush(ax, islands.boundary, color="#6B4A33", width=0.5, seed=1929)
+   ax.set_aspect("equal")
+
+``width`` is in millimetres too. Strokes sit above fills, as Matplotlib's lines do.
+
 Put it on paper
 ---------------
 
@@ -72,6 +88,7 @@ Put it on paper
        aquarelle.wash(ax, islands, width=3, mask=clare, seed=1929)
        aquarelle.fill(ax, islands, color="#B9794F", seed=1929)
        aquarelle.fill(ax, clare, color="#D9B25A", seed=1929)
+       aquarelle.brush(ax, islands.boundary, color="#6B4A33", width=0.5, seed=1929)
        ax.set(xlim=(x0, x1), ylim=(y0, y1), aspect="equal")
        ax.set_axis_off()
 
@@ -80,4 +97,5 @@ Next steps
 
 * :doc:`../how-to/wash-coastline` shows how to keep washes off land
 * :doc:`../how-to/colour-shapes` colours shapes from data and blends overlapping paint
+* :doc:`../how-to/brush-lines` paints lines from data, and dry-brush strokes
 * :doc:`../explanation/page` explains why lengths are millimetres on the page

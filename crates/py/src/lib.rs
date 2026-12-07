@@ -1,8 +1,10 @@
 //! Python bindings for aquarelle-core.
 
-use aquarelle_core::kernels::{Paint, Wash};
+use aquarelle_core::brush::{FieldError, LinePoint, Stroke, stroke_field as brush_field};
+use aquarelle_core::kernels::{Paint, Wash, r_pow};
 use aquarelle_core::raster::{Feature, proximity as gdal_proximity, rasterise, to_pixels};
 use aquarelle_core::rrng::RRng;
+use aquarelle_core::rstats::Spline;
 use aquarelle_core::simplex::{Fbm, Simplex, grid};
 use numpy::ndarray::Array2;
 use numpy::{IntoPyArray, PyArray1, PyArray2, PyReadonlyArray1, PyReadonlyArray2};
@@ -324,6 +326,149 @@ fn wash_kernel<'py>(
     Ok(array.into_pyarray(py))
 }
 
+/// R's ``spline(x, y, xout = xout, method = "fmm")$y``, for strictly
+/// increasing ``x``.
+#[pyfunction]
+fn fmm_spline<'py>(
+    py: Python<'py>,
+    x: PyReadonlyArray1<'py, f64>,
+    y: PyReadonlyArray1<'py, f64>,
+    xout: PyReadonlyArray1<'py, f64>,
+) -> PyResult<Bound<'py, PyArray1<f64>>> {
+    let (x, y, xout) = (x.as_slice()?, y.as_slice()?, xout.as_slice()?);
+    if x.len() != y.len() {
+        return Err(PyValueError::new_err("x and y must have the same length"));
+    }
+    if x.is_empty() {
+        return Err(PyValueError::new_err("spline needs at least one knot"));
+    }
+    if !x.windows(2).all(|w| w[0] < w[1]) {
+        return Err(PyValueError::new_err("x must be strictly increasing"));
+    }
+    let values = py.detach(|| Spline::fmm(x, y).eval(xout));
+    Ok(values.into_pyarray(py))
+}
+
+/// R's ``x ^ y`` for each of ``x``, with R's special cases.
+#[pyfunction]
+fn rpow<'py>(
+    py: Python<'py>,
+    x: PyReadonlyArray1<'py, f64>,
+    y: f64,
+) -> PyResult<Bound<'py, PyArray1<f64>>> {
+    let values: Vec<f64> = x.as_slice()?.iter().map(|&v| r_pow(v, y)).collect();
+    Ok(values.into_pyarray(py))
+}
+
+/// The cells around a densified line (R's ``stroke_field()``).
+///
+/// Returns ``(d, s, u, xmin, ymin)``: arrays with row 0 at the top, NaN
+/// where no point of the line is within ``reach``, and the grid's bottom
+/// left corner.
+#[pyfunction]
+#[allow(clippy::type_complexity)]
+fn stroke_field<'py>(
+    py: Python<'py>,
+    line: PyReadonlyArray2<'py, f64>,
+    reach: f64,
+) -> PyResult<(
+    Bound<'py, PyArray2<f64>>,
+    Bound<'py, PyArray2<f64>>,
+    Bound<'py, PyArray2<f64>>,
+    f64,
+    f64,
+)> {
+    let line = line.as_array();
+    if line.ncols() != 5 || line.nrows() == 0 {
+        return Err(PyValueError::new_err(
+            "line must have rows of (s, x, y, tx, ty)",
+        ));
+    }
+    if line.iter().any(|v| !v.is_finite()) || !reach.is_finite() || reach < 0.0 {
+        return Err(PyValueError::new_err("line and reach must be finite"));
+    }
+    let points: Vec<LinePoint> = line
+        .rows()
+        .into_iter()
+        .map(|r| LinePoint {
+            s: r[0],
+            x: r[1],
+            y: r[2],
+            tx: r[3],
+            ty: r[4],
+        })
+        .collect();
+    let field = py
+        .detach(|| brush_field(&points, reach))
+        .map_err(|e| match e {
+            FieldError::Size => PyMemoryError::new_err("stroke is too large"),
+            FieldError::Alloc(e) => PyMemoryError::new_err(e.to_string()),
+        })?;
+    let dim = (field.rows, field.cols);
+    let pick = |f: fn(&(f64, f64, f64)) -> f64| -> PyResult<Array2<f64>> {
+        let v: Vec<f64> = field
+            .cells
+            .iter()
+            .map(|c| c.as_ref().map_or(f64::NAN, f))
+            .collect();
+        Array2::from_shape_vec(dim, v).map_err(|e| PyValueError::new_err(e.to_string()))
+    };
+    Ok((
+        pick(|c| c.0)?.into_pyarray(py),
+        pick(|c| c.1)?.into_pyarray(py),
+        pick(|c| c.2)?.into_pyarray(py),
+        field.xmin,
+        field.ymin,
+    ))
+}
+
+/// Opacity of a brush stroke, cell by cell (R's ``brush_alpha()``).
+#[pyfunction]
+#[allow(clippy::too_many_arguments)]
+fn brush_kernel<'py>(
+    py: Python<'py>,
+    distance: PyReadonlyArray1<'py, f64>,
+    half_width: PyReadonlyArray1<'py, f64>,
+    edge: PyReadonlyArray1<'py, f64>,
+    load: PyReadonlyArray1<'py, f64>,
+    grain: PyReadonlyArray1<'py, f64>,
+    gaps: PyReadonlyArray1<'py, f64>,
+    alpha: f64,
+    rim: f64,
+    rim_width: f64,
+    wobble: f64,
+    granulation: f64,
+) -> PyResult<Bound<'py, PyArray1<f64>>> {
+    let arrays = [
+        distance.as_slice()?,
+        half_width.as_slice()?,
+        edge.as_slice()?,
+        load.as_slice()?,
+        grain.as_slice()?,
+        gaps.as_slice()?,
+    ];
+    let n = arrays[0].len();
+    if arrays.iter().any(|a| a.len() != n) {
+        return Err(PyValueError::new_err(
+            "arrays must all have the same length",
+        ));
+    }
+    let stroke = Stroke {
+        alpha,
+        rim,
+        rim_width,
+        wobble,
+        granulation,
+    };
+    let [d, h, e, l, g, z] = arrays;
+    let values: Vec<f64> = py.detach(|| {
+        (0..n)
+            .map(|k| stroke.alpha(d[k], h[k], e[k], l[k], g[k], z[k]))
+            .collect()
+    });
+    Ok(values.into_pyarray(py))
+}
+
 #[pymodule]
 fn _core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<RRandom>()?;
@@ -333,5 +478,9 @@ fn _core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(proximity, m)?)?;
     m.add_function(wrap_pyfunction!(paint_kernel, m)?)?;
     m.add_function(wrap_pyfunction!(wash_kernel, m)?)?;
+    m.add_function(wrap_pyfunction!(fmm_spline, m)?)?;
+    m.add_function(wrap_pyfunction!(rpow, m)?)?;
+    m.add_function(wrap_pyfunction!(stroke_field, m)?)?;
+    m.add_function(wrap_pyfunction!(brush_kernel, m)?)?;
     Ok(())
 }

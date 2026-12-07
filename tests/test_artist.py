@@ -10,12 +10,17 @@ import shapely
 
 import aquarelle
 import aquarelle.datasets
-from aquarelle import Paint, Wash, add_paper, fill, paper_style, wash
+from aquarelle import Brush, Paint, Wash, add_paper, brush, fill, paper_style, wash
 
 mpl.use("agg")
 
 SQUARE = shapely.box(0, 0, 1, 1)
 SHAPES = [shapely.box(0, 0, 1, 1), shapely.Point(2, 2).buffer(0.7)]
+LINES = [
+    np.array([[0, 0], [1, 1], [2, 0.5]]),
+    shapely.LineString([(0, 2), (2.7, 2.7)]),
+]
+HELPERS = [(fill, SHAPES), (wash, SHAPES), (brush, LINES)]
 
 
 @pytest.fixture(autouse=True)
@@ -36,21 +41,21 @@ def figure(size=(3, 2.5)):
     return fig, ax
 
 
-@pytest.mark.parametrize("helper", [fill, wash])
-def test_limits_cover_the_shapes(helper):
+@pytest.mark.parametrize(("helper", "shapes"), HELPERS)
+def test_limits_cover_the_shapes(helper, shapes):
     _, ax = figure()
-    helper(ax, SHAPES, seed=1, dpi=50)
+    helper(ax, shapes, seed=1, dpi=50)
     x0, x1 = ax.get_xlim()
     y0, y1 = ax.get_ylim()
     assert x0 <= 0 and x1 >= 2.7 and y0 <= 0 and y1 >= 2.7
 
 
-@pytest.mark.parametrize("helper", [fill, wash])
-def test_same_seed_draws_the_same_image(helper):
+@pytest.mark.parametrize(("helper", "shapes"), HELPERS)
+def test_same_seed_draws_the_same_image(helper, shapes):
     images = []
     for _ in range(2):
         fig, ax = figure()
-        helper(ax, SHAPES, seed=5, dpi=60)
+        helper(ax, shapes, seed=5, dpi=60)
         images.append(render(fig))
     np.testing.assert_array_equal(*images)
 
@@ -96,6 +101,7 @@ def test_vector_backends_embed_images(fmt):
     fig, ax = figure()
     fill(ax, SHAPES, seed=1, dpi=50)
     wash(ax, SHAPES, seed=1, dpi=50)
+    brush(ax, LINES, seed=1, dpi=50)
     buf = io.BytesIO()
     fig.savefig(buf, format=fmt)
     assert buf.tell() > 0
@@ -111,9 +117,13 @@ def test_log_axes_transform_shapes():
 
 def test_nothing_to_paint_draws_nothing():
     fig, ax = figure()
+    # A path that stays at one point has no stroke, but is in the data limits.
+    ax.set_xlim(0, 3)
+    ax.set_ylim(0, 3)
     blank = render(fig)
     fill(ax, [shapely.Polygon(), None], seed=1)
     wash(ax, [], seed=1)
+    brush(ax, [[[0, 0], [np.nan, 1]], np.full((3, 2), 1.0), None], seed=1)
     np.testing.assert_array_equal(render(fig), blank)
 
 
@@ -201,3 +211,71 @@ def test_aran_islands_load():
     assert set(aran["kind"]) == {"island", "mainland"}
     assert {"Inis Mór", "Inis Meáin", "Inis Oírr"} <= set(aran["name_ga"])
     assert aran.is_valid.all()
+
+
+def test_brush_takes_lines_in_many_forms():
+    path = np.array([[0, 0], [1, 1], [2, 0.5]])
+    line = shapely.LineString(path)
+    for lines in (path, [path], line, [line], [path.tolist()], path[None]):
+        assert list(Brush(lines, seed=1)._shapes) == [line]
+    # Each part of a MultiLineString is a stroke, painted as its line.
+    multi = shapely.MultiLineString([path, path + 5])
+    b = Brush([multi, line], color=["red", "blue"], width=[1, 2], seed=1)
+    assert b._colours == ["#ff0000", "#ff0000", "#0000ff"]
+    assert b._widths == [1, 1, 2]
+    # Ragged sequences, and GeoSeries with missing values.
+    assert len(Brush([path, path[:2]], seed=1)._shapes) == 2
+    gpd = pytest.importorskip("geopandas")
+    assert len(Brush(gpd.GeoSeries([line, None, multi]), seed=1)._shapes) == 3
+
+
+def test_brush_drops_nan_rows_and_short_paths():
+    path = np.array([[0, 0], [np.nan, 5], [1, 1], [2, np.nan]])
+    b = Brush([path, [[3, 3], [np.nan, 1]]], color=["red", "blue"], seed=1)
+    assert list(b._shapes) == [shapely.LineString([(0, 0), (1, 1)])]
+    assert b._colours == ["#ff0000"]
+
+
+@pytest.mark.parametrize(
+    ("lines", "error", "match"),
+    [
+        ([SQUARE], TypeError, "boundary"),
+        ([[0, 0], [np.inf, 1]], ValueError, "finite"),
+        ([[[0, 0, 0], [1, 1, 1]]], ValueError, "shape"),
+        ([1, 2], ValueError, "shape"),
+    ],
+)
+def test_brush_refuses_what_is_not_a_line(lines, error, match):
+    with pytest.raises(error, match=match):
+        Brush(lines)
+
+
+@pytest.mark.parametrize(
+    ("kwargs", "match"),
+    [
+        ({"width": 0}, "width"),
+        ({"width": [1, 2, 3]}, "width"),
+        ({"width_variation": 1.5}, "width_variation"),
+        ({"dry_brush": -0.1}, "dry_brush"),
+        ({"taper": -1}, "taper"),
+        ({"variation_size": 0}, "variation_size"),
+        ({"alpha": 1.5}, "alpha"),
+    ],
+)
+def test_brush_refuses_bad_settings(kwargs, match):
+    with pytest.raises(ValueError, match=match):
+        Brush(LINES, **kwargs)
+
+
+def test_brush_on_log_axes_drops_points_off_the_scale():
+    fig, ax = figure()
+    ax.set_xscale("log")
+    b = brush(ax, [[[-1, 1], [1, 1], [10, 5], [100, 2]]], seed=1, dpi=50)
+    images = b._images(*_page_args(b, fig))
+    assert len(images) == 1
+
+
+def _page_args(artist, fig):
+    renderer = fig.canvas.get_renderer()
+    panel_mm, _, _ = artist._page(renderer)
+    return panel_mm, artist._to_mm(artist._shapes, panel_mm), None

@@ -15,6 +15,7 @@ from matplotlib.colors import to_hex
 from matplotlib.image import BboxImage
 from matplotlib.transforms import Bbox
 
+from aquarelle._brush import brush_alpha
 from aquarelle._colour import colour_bytes, r_bytes, to_grey
 from aquarelle._paint import (
     Layer,
@@ -29,6 +30,7 @@ from aquarelle._raster import (
     MAX_CELLS,
     MM_PER_INCH,
     Frame,
+    capped_dpi,
     rasterise,
     sub_frame,
     wash_frame,
@@ -452,6 +454,215 @@ class Wash(_PageArtist):
         return images
 
 
+def _parts(line) -> list[np.ndarray]:
+    """Return a line's paths as ``(n, 2)`` arrays, without rows that have NaN."""
+    if line is None:
+        return []
+    if isinstance(line, shapely.Geometry):
+        if line.is_empty:
+            return []
+        if isinstance(line, shapely.MultiLineString):
+            paths = [shapely.get_coordinates(part) for part in line.geoms]
+        elif isinstance(line, shapely.LineString):  # LinearRing too
+            paths = [shapely.get_coordinates(line)]
+        else:
+            msg = (
+                f"lines must be LineStrings or MultiLineStrings, not {line.geom_type}; "
+                "for the outlines of polygons, pass their .boundary"
+            )
+            raise TypeError(msg)
+    else:
+        path = np.asarray(line, dtype=np.float64)
+        if path.ndim != 2 or path.shape[1] != 2:
+            msg = f"a path must be an array of shape (n, 2), not {path.shape}"
+            raise ValueError(msg)
+        paths = [path]
+    paths = [p[~np.isnan(p).any(axis=1)] for p in paths]
+    if any(np.isinf(p).any() for p in paths):
+        msg = "lines must have finite coordinates"
+        raise ValueError(msg)
+    return [p for p in paths if len(p) >= 2]
+
+
+def as_lines(lines) -> list:
+    """Return lines as a list: one line, or a sequence of them.
+
+    Takes a LineString or MultiLineString, an ``(n, 2)`` array, a sequence
+    of them, a GeoSeries, or a GeoDataFrame (its active geometry).
+    """
+    lines = getattr(lines, "geometry", lines)
+    if isinstance(lines, shapely.Geometry):
+        return [lines]
+    try:
+        array = np.asarray(lines, dtype=np.float64)
+    except (TypeError, ValueError):
+        return list(lines)
+    return [array] if array.ndim == 2 else list(array)
+
+
+def _paths(lines: list) -> tuple[np.ndarray, list[int]]:
+    """Return LineStrings, one per path, and the index of the line each is from.
+
+    Each part of a MultiLineString is a path. Rows with NaN are dropped,
+    joining the points either side, and so are paths of fewer than two points.
+    """
+    paths, owners = [], []
+    for i, line in enumerate(lines):
+        for path in _parts(line):
+            paths.append(shapely.linestrings(path))
+            owners.append(i)
+    return np.array(paths, dtype=object).reshape(-1), owners
+
+
+class Brush(_PageArtist):
+    """Lines painted as brush strokes, when drawn.
+
+    Each path is one stroke, whose width varies along it and narrows towards
+    the ends. Lengths, ``width`` included, are millimetres on the page, as
+    in ggwatercolor's ``geom_path_watercolor()``.
+
+    :param lines: lines in data coordinates: LineStrings or MultiLineStrings
+        (one stroke per part), ``(n, 2)`` arrays, a sequence of them, a
+        GeoSeries or a GeoDataFrame. Rows with NaN are dropped.
+    :param color: one colour, or one per line
+    :param alpha: typical opacity, one value or one per line
+    :param width: typical width of the stroke, one value or one per line
+    :param width_variation: how much the width changes along the line, as a
+        proportion of ``width``; 0 for a constant width
+    :param variation_size: distance along the line over which the stroke
+        changes
+    :param taper: distance from each end over which the stroke narrows; 0
+        for no taper
+    :param pigment_variation: how much the opacity changes along the line,
+        as a proportion of ``alpha``
+    :param dry_brush: strength of the streaks where the paint is thin, in
+        [0, 1]; only with ``pigment_variation`` above 0
+    :param monochrome: paint in greys of the same lightness
+    :param rim: extra opacity at the edge of the stroke
+    :param rim_width: distance over which the rim fades
+    :param wobble: how far the edge strays from a smooth outline
+    :param wobble_size: feature size of the strays
+    :param granulation: strength of the pigment grain; 0 is none
+    :param grain_size: feature size of the grain
+    :param dpi: cells per inch of the grid strokes are computed on
+    :param max_cells: the most cells in a grid the size of the axes; ``dpi``
+        is lowered, with a warning, to stay within it
+    :param seed: an R integer seed, or ``None`` for a random one
+    :param kwargs: :class:`~matplotlib.artist.Artist` properties
+    """
+
+    zorder = 2
+
+    def __init__(
+        self,
+        lines,
+        color="#4E9DB5",
+        alpha=0.7,
+        *,
+        width=1.2,
+        width_variation: float = 0.35,
+        variation_size: float = 18,
+        taper: float = 4,
+        pigment_variation: float = 0,
+        dry_brush: float = 0,
+        monochrome: bool = False,
+        rim: float = 0.3,
+        rim_width: float = 0.3,
+        wobble: float = 0.15,
+        wobble_size: float = 1.2,
+        granulation: float = 0.35,
+        grain_size: float = 0.25,
+        dpi: float = 300,
+        max_cells: float = MAX_CELLS,
+        seed: int | None = None,
+        **kwargs,
+    ) -> None:
+        settings = {
+            "width_variation": width_variation,
+            "variation_size": variation_size,
+            "taper": taper,
+            "pigment_variation": pigment_variation,
+            "dry_brush": dry_brush,
+            "rim": rim,
+            "rim_width": rim_width,
+            "wobble": wobble,
+            "wobble_size": wobble_size,
+            "granulation": granulation,
+            "grain_size": grain_size,
+        }
+        for name in ("width_variation", "pigment_variation", "dry_brush"):
+            check_number(name, settings[name], high=1)
+        for name in ("variation_size", "rim_width", "wobble_size", "grain_size"):
+            check_number(name, settings[name], open_low=True)
+        for name in ("taper", "rim", "wobble", "granulation"):
+            check_number(name, settings[name])
+        self._settings = settings
+
+        lines = as_lines(lines)
+        n = len(lines)
+        paths, owners = _paths(lines)
+        colours = [_colours(color, n)[i] for i in owners]
+        alphas = [_per_shape(alpha, n, "alpha")[i] for i in owners]
+        widths = [_per_shape(width, n, "width")[i] for i in owners]
+        for w in widths:
+            check_number("width", w, open_low=True)
+        self._widths = [float(w) for w in widths]
+        super().__init__(
+            paths,
+            colours,
+            alphas,
+            monochrome=monochrome,
+            dpi=dpi,
+            max_cells=max_cells,
+            seed=seed,
+            **kwargs,
+        )
+
+    def _images(self, panel_mm, shapes, mask):
+        s = self._settings
+        cell = MM_PER_INCH / capped_dpi(panel_mm, self._dpi, self._max_cells)
+        # Scales such as log can send points out of the plane: drop them.
+        paths = [shapely.get_coordinates(line) for line in shapes]
+        paths = [p[np.isfinite(p).all(axis=1)] for p in paths]
+        keep = [i for i, p in enumerate(paths) if len(p) >= 2]
+        images = []
+        for i, k in enumerate(keep, start=1):
+            stroke = brush_alpha(
+                paths[k] / cell,
+                self._widths[k] / cell,
+                alpha=self._alphas[k],
+                width_variation=s["width_variation"],
+                variation_size=s["variation_size"] / cell,
+                taper=s["taper"] / cell,
+                pigment_variation=s["pigment_variation"],
+                dry_brush=s["dry_brush"],
+                streak_length=12 / cell,
+                streak_width=0.16 / cell,
+                rim=s["rim"],
+                rim_width=s["rim_width"] / cell,
+                wobble=s["wobble"] / cell,
+                wobble_size=s["wobble_size"] / cell,
+                granulation=s["granulation"],
+                grain_size=s["grain_size"] / cell,
+                seed=unit_seed(self._seed, i),
+            )
+            if stroke is None:
+                continue
+            rows, cols = stroke.alpha.shape
+            frame = Frame(
+                cell=cell,
+                rows=rows,
+                cols=cols,
+                xmin=stroke.xmin * cell,
+                xmax=stroke.xmin * cell + cols * cell,
+                ymin=stroke.ymin * cell,
+                ymax=stroke.ymin * cell + rows * cell,
+            )
+            colour = self._colour(self._colours[k])
+            images.append((colour_raster(stroke.alpha, colour), frame))
+        return images
+
+
 def _add(ax, artist: _PageArtist) -> _PageArtist:
     ax.add_artist(artist)
     limits = artist.get_datalim()
@@ -475,3 +686,11 @@ def wash(ax, shapes, color="#4E9DB5", alpha=0.75, **kwargs) -> Wash:
     Takes the arguments of :class:`Wash`.
     """
     return _add(ax, Wash(shapes, color, alpha, **kwargs))
+
+
+def brush(ax, lines, color="#4E9DB5", alpha=0.7, **kwargs) -> Brush:
+    """Paint lines on ``ax`` as brush strokes, and fit the axes' limits to them.
+
+    Takes the arguments of :class:`Brush`.
+    """
+    return _add(ax, Brush(lines, color, alpha, **kwargs))

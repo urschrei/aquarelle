@@ -16,7 +16,8 @@ dir.create(out, recursive = TRUE, showWarnings = FALSE)
 
 for (f in c(
   "utils.R", "noise.R", "distance.R", "colour.R", "paint.R", "paint-grob.R",
-  "paint-settings.R", "wash.R", "wash-grob.R", "brush.R", "hachure.R"
+  "paint-settings.R", "wash.R", "wash-grob.R", "brush.R", "brush-grob.R",
+  "hachure.R"
 )) {
   source(file.path(src, "R", f))
 }
@@ -327,11 +328,95 @@ g <- wash_grob(npc[1:2], fill = c("#4E9DB5", "#D9B25A"), alpha = c(0.75, 0.6),
                settings = wash_settings, mask = npc[3])
 save_children("wash_grob", grid::makeContent(g))
 manifest$wash_grob$settings <- wash_settings
+
+# Brush strokes: a curve, a path with a gap, a point (no stroke, but it takes
+# a seed), and a short line; the paths are in npc.
+brush_x <- seq(0.05, 0.95, length.out = 40)
+brush_paths <- list(
+  cbind(brush_x, 0.5 + 0.3 * sin(brush_x * 7)),
+  cbind(c(0.1, 0.4, NA, 0.7, 0.9), c(0.1, 0.3, 0.9, 0.2, 0.15)),
+  cbind(c(0.5, 0.5), c(0.5, 0.5)),
+  cbind(c(0.2, 0.35), c(0.8, 0.7))
+)
+manifest$brush_paths <- lapply(brush_paths, \(p) unname(p))
+brush_cases <- list(
+  brush_grob = list(seed = 2024),
+  brush_grob_dry = list(
+    width_variation = 0, taper = 0, pigment_variation = 0.5, dry_brush = 0.7,
+    monochrome = TRUE, dpi = 150, seed = -77
+  )
+)
+for (case in names(brush_cases)) {
+  k <- brush_cases[[case]]
+  g <- brush_grob(
+    brush_paths,
+    colour = c("#4E9DB5", "#B9794F", "#333333", "#D9B25A"),
+    alpha = c(0.7, 0.5, 0.7, 0.9),
+    width = c(1.2, 2.5, 1, 0.8),
+    settings = do.call(brush_settings, k)
+  )
+  save_children(case, grid::makeContent(g))
+  manifest[[case]]$settings <- k
+}
 grDevices::dev.off()
 
 paper <- paper_raster(c(37, 52), colour = "#F4F3ED", texture = 0.3, grain_size = 2.5, seed = 4)
 rgba <- grDevices::col2rgb(paper, alpha = TRUE)
 save_array("paper_raster", matrix(as.vector(rgba), nrow = 37, byrow = TRUE))
+
+# ---- R's numerics, as the brush uses them -------------------------------
+
+set.seed(77)
+seq_cases <- lapply(seq_len(200), function(i) {
+  from <- sample(c(0, runif(1, -50, 50), -runif(1) * 1e-3), 1)
+  by <- sample(c(0.5, runif(1, 1e-3, 5), 0.1, 1 / 3), 1)
+  to <- from + by * sample(c(runif(1, 0, 300), sample(0:300, 1), 1e-12), 1)
+  list(from = from, to = to, by = by, out = seq(from, to, by = by))
+})
+manifest$seq_cases <- seq_cases
+
+# Interpolation, with unsorted and tied x (ties are averaged with mean()).
+approx_cases <- lapply(seq_len(60), function(i) {
+  n <- sample(2:12, 1)
+  x <- sort(runif(n, -10, 10))
+  if (i %% 3 == 0) x <- sample(x)
+  if (i %% 4 == 0 && n >= 3) x[[n]] <- x[[1]]
+  y <- runif(n, -5, 5) * 10^sample(-3:12, 1)
+  xout <- c(sort(runif(20, -12, 12)), x, NaN)
+  list(
+    x = x, y = y, xout = xout,
+    linear = suppressWarnings(stats::approx(x, y, xout)$y),
+    spline = suppressWarnings(stats::spline(x, y, xout = xout)$y)
+  )
+})
+manifest$approx_cases <- approx_cases
+
+# Splines of 1 to 5 knots, evaluated at knots in either order and beyond.
+spline_cases <- lapply(1:5, function(n) {
+  x <- cumsum(runif(n, 0.2, 2))
+  y <- runif(n, -1, 1)
+  xout <- c(x, rev(x), x[[1]] - 1, x[[n]] + 1, (x[-1] + x[-n]) / 2)
+  list(x = x, y = y, xout = xout, out = stats::spline(x, y, xout = xout)$y)
+})
+manifest$spline_cases <- spline_cases
+
+# Long double sums: magnitudes far apart, where rounding twice matters.
+set.seed(78)
+terms <- runif(400, -1, 1) * 10^sample(-20:20, 400, replace = TRUE)
+a <- runif(300) * 2^sample(-30:30, 300, TRUE)
+b <- runif(300) * 2^sample(-60:0, 300, TRUE) * a
+# Pairs whose exact sum lies a quarter of a long double ulp from a tie
+# between two doubles, so that rounding twice differs from rounding once.
+k <- sample(0:2^20, 200, TRUE)
+e <- 2^sample(-40:40, 200, TRUE)
+a <- c(a, (1 + k * 2^-52) * e)
+b <- c(b, sample(c(-1, 1), 200, TRUE) * (2^-53 + sample(c(-1, 1), 200, TRUE) * 2^-65) * e)
+groups <- lapply(1:40, function(i) runif(sample(2:6, 1)) * 10^sample(-5:300, 1))
+manifest$long_double <- list(
+  terms = terms, cumsum = cumsum(terms),
+  a = a, b = b, row_sums = rowSums(cbind(a, b)),
+  groups = groups, means = vapply(groups, mean, 0)
+)
 
 # ---- Brush and hachure (for later ports) --------------------------------
 
@@ -344,6 +429,33 @@ path <- cbind(seq(10, 90, length.out = 30), 40 + 15 * sin(seq(0, 3, length.out =
 stroke <- brush_alpha(path, width = 9, alpha = 0.7, pigment_variation = 0.6, dry_brush = 0.5, seed = 31)
 save_array("brush_alpha", stroke$alpha, xmin = stroke$xmin, ymin = stroke$ymin)
 manifest$brush_path <- path
+
+# More strokes, one per code path of brush_alpha().
+loop <- cbind(30 + 12 * cos(seq(0, 2.2 * pi, length.out = 40)), 30 + 9 * sin(seq(0, 2.2 * pi, length.out = 40)))
+big <- cbind(1e15 + c(0, 0.0625, 0.125, 40, 80), c(5, 5, 5, 20, 6))
+brush_cases <- list(
+  defaults = list(path = path, args = list(width = 6, seed = 1)),
+  flat = list(path = path, args = list(width = 4, width_variation = 0, taper = 0, seed = 2)),
+  white_grain = list(path = path[1:12, ], args = list(width = 5, grain_size = 0.8, wobble = 0.5, seed = 3)),
+  gappy = list(path = rbind(path[1:5, ], c(NA, 3), path[5, ], path[6:15, ]), args = list(width = 7, pigment_variation = 1, dry_brush = 1, streak_length = 30, seed = 4)),
+  short = list(path = cbind(c(5, 5.3), c(5, 5.1)), args = list(width = 3, seed = 5)),
+  loop = list(path = loop, args = list(width = 5, variation_size = 25, taper = 8, seed = 6)),
+  vertical = list(path = cbind(c(10, 10, 10), c(0, 20, 45)), args = list(width = 8, rim = 1.2, rim_width = 1, seed = 7)),
+  big = list(path = big, args = list(width = 5, seed = 8)),
+  # A step too small to change the length as a double: lengths tie.
+  tiny_step = list(path = cbind(c(0, 40, 40, 60), c(0, 0, 1e-15, 10)), args = list(width = 4, seed = 9))
+)
+for (case in names(brush_cases)) {
+  k <- brush_cases[[case]]
+  stroke <- do.call(brush_alpha, c(list(k$path), k$args))
+  save_array(paste0("brush_", case), stroke$alpha, xmin = stroke$xmin, ymin = stroke$ymin)
+  manifest[[paste0("brush_", case)]]$path <- k$path
+  manifest[[paste0("brush_", case)]]$args <- k$args
+}
+manifest$brush_none <- list(
+  point = is.null(brush_alpha(cbind(3, 4), width = 2, seed = 1)),
+  repeated = is.null(brush_alpha(cbind(c(3, 3, NA), c(4, 4, 1)), width = 2, seed = 1))
+)
 
 z <- outer(seq(-1, 1, length.out = 48), seq(-1, 1, length.out = 64), \(a, b) 900 * exp(-3 * (a^2 + b^2)))
 z[1:4, 1:4] <- NA
