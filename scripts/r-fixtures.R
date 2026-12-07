@@ -48,6 +48,19 @@ save_array("rng_runif_bounds", runif(50, -2.5, 7), seed = 3, min = -2.5, max = 7
 set.seed(11)
 save_array("rng_sample_small", replicate(40, sample.int(1000L, 1)), seed = 11, population = 1000)
 
+# Populations at the edges of R's code paths: powers of two (rbits),
+# and 1e7 (above it, sample.int() switches to its hashing path).
+populations <- c(1, 2, 3, 65535, 65536, 65537, 1e7, 1e7 + 1, 2^30, 2^30 + 1, 2^31 - 1)
+set.seed(23)
+save_array("rng_sample_edges", t(sapply(populations, \(n) replicate(8, sample.int(n, 1)))),
+  seed = 23, populations = populations
+)
+
+unit_seeds <- c(1929, 0, -7, -2147483647, 2147483647, 2147483646)
+save_array("unit_seed", t(sapply(unit_seeds, \(s) sapply(1:5, \(i) unit_seed(s, i)))),
+  seeds = unit_seeds
+)
+
 # ---- Noise --------------------------------------------------------------
 
 noise_cases <- list(
@@ -66,6 +79,11 @@ gx <- seq(-6, 6, by = 0.5)
 gy <- rev(gx) * 0.7
 save_array("gen_simplex", ambient::gen_simplex(gx, gy, frequency = 1.3, seed = 99L),
   xs = gx, ys = gy, frequency = 1.3, seed = 99
+)
+
+ex <- c(-0, -1, -2, -2^31, 2^31, 2^32, 1e15, 1e300, -1e300, NaN, Inf, -Inf, 0.5)
+save_array("gen_simplex_extreme", ambient::gen_simplex(ex, rev(ex), frequency = 1, seed = -5L),
+  xs = ex, seed = -5
 )
 
 fields <- with_optional_seed(77, list(

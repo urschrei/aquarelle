@@ -168,10 +168,20 @@ impl Simplex {
 /// ambient's `noise_simplex(c(rows, cols), ...)` for a given seed, in
 /// row-major order. Cell `(i, j)` is sampled at `x = j`, `y = i`.
 /// `fbm = None` is `fractal = "none"`.
-#[must_use]
-pub fn grid(rows: usize, cols: usize, seed: i32, frequency: f64, fbm: Option<&Fbm>) -> Vec<f64> {
+///
+/// # Errors
+///
+/// Fails when `rows * cols` cells cannot be allocated.
+pub fn grid(
+    rows: usize,
+    cols: usize,
+    seed: i32,
+    frequency: f64,
+    fbm: Option<&Fbm>,
+) -> Result<Vec<f64>, std::collections::TryReserveError> {
     let noise = Simplex::new(seed);
-    let mut out = Vec::with_capacity(rows * cols);
+    let mut out = Vec::new();
+    out.try_reserve_exact(rows.saturating_mul(cols))?;
     for i in 0..rows {
         for j in 0..cols {
             let (x, y) = (j as f64, i as f64);
@@ -181,5 +191,5 @@ pub fn grid(rows: usize, cols: usize, seed: i32, frequency: f64, fbm: Option<&Fb
             });
         }
     }
-    out
+    Ok(out)
 }

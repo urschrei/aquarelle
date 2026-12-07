@@ -8,7 +8,7 @@ from hypothesis.extra.numpy import arrays
 
 from aquarelle._core import RRandom, simplex_grid
 from aquarelle._noise import grain_field, normalise, reach_field
-from aquarelle._r import INTEGER_MAX, RSession, random_seed, unit_seed
+from aquarelle._r import INTEGER_MAX, RSession, gen_simplex, random_seed, unit_seed
 
 r_int = st.integers(-INTEGER_MAX, INTEGER_MAX)
 dims = st.tuples(st.integers(1, 24), st.integers(1, 24))
@@ -126,3 +126,60 @@ def test_noise_simplex_draws_one_seed_per_call(seed, d, f):
     g.sample_int(INTEGER_MAX)
     want = simplex_grid(d[0], d[1], g.sample_int(INTEGER_MAX), f, 3, 2.0, 0.5)
     np.testing.assert_array_equal(second, want)
+
+
+@given(st.one_of(st.integers(2**31, 2**62), st.just(2**60)), st.integers(0, 3))
+def test_simplex_grid_rejects_dimensions_r_refuses(big, small):
+    with pytest.raises(ValueError, match="at most"):
+        simplex_grid(big, small, 1, 0.1)
+    with pytest.raises(ValueError, match="at most"):
+        simplex_grid(small, big, 1, 0.1)
+
+
+@given(r_int, st.integers(0, 6))
+def test_white_grain_with_no_rows_has_no_columns(seed, cols):
+    # R: matrix(runif(0), nrow = 0) is 0 x 0.
+    assert grain_field(RSession(seed), (0, cols), 0.5).shape == (0, 0)
+
+
+@given(st.one_of(st.floats(max_value=0), st.just(float("nan")), st.just(float("inf"))))
+def test_fields_reject_bad_sizes(size):
+    with pytest.raises(ValueError, match="size"):
+        reach_field(RSession(1), (3, 3), size)
+    with pytest.raises(ValueError, match="size"):
+        grain_field(RSession(1), (3, 3), size)
+
+
+@given(
+    arrays(np.float64, st.integers(1, 20), elements=st.floats(-1e6, 1e6)),
+    st.floats(-1e6, 1e6),
+    r_int,
+)
+def test_gen_simplex_repeats_a_single_value(x, y, seed):
+    # ambient's check_dims() repeats a length-1 argument.
+    np.testing.assert_array_equal(
+        gen_simplex(x, y, seed=seed), gen_simplex(x, np.full(x.size, y), seed=seed)
+    )
+
+
+@given(arrays(np.float64, st.integers(1, 20), elements=st.floats(-1e6, 1e6)), r_int)
+def test_gen_simplex_missing_y_is_zero(x, seed):
+    np.testing.assert_array_equal(
+        gen_simplex(x, seed=seed), gen_simplex(x, 0.0, seed=seed)
+    )
+
+
+@given(st.floats(-INTEGER_MAX, INTEGER_MAX), st.floats(-100, 100))
+def test_gen_simplex_truncates_fractional_seeds(seed, x):
+    # R's as.integer() truncates toward zero.
+    assert gen_simplex([x], seed=seed) == gen_simplex([x], seed=int(seed))
+
+
+@given(
+    arrays(np.float64, st.integers(2, 10)),
+    arrays(np.float64, st.integers(2, 10)),
+)
+def test_gen_simplex_rejects_mismatched_lengths(x, y):
+    if x.size != y.size:
+        with pytest.raises(ValueError, match="length"):
+            gen_simplex(x, y, seed=1)

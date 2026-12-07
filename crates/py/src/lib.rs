@@ -4,7 +4,7 @@ use aquarelle_core::rrng::RRng;
 use aquarelle_core::simplex::{Fbm, Simplex, grid};
 use numpy::ndarray::Array2;
 use numpy::{IntoPyArray, PyArray1, PyArray2, PyReadonlyArray1};
-use pyo3::exceptions::PyValueError;
+use pyo3::exceptions::{PyMemoryError, PyValueError};
 use pyo3::prelude::*;
 
 /// R's default random number generator after ``set.seed(seed)``.
@@ -77,6 +77,9 @@ fn check_fbm(octaves: u32, lacunarity: f64, gain: f64) -> PyResult<Fbm> {
 /// ambient's ``noise_simplex(c(rows, cols), frequency, ...)`` for a seed.
 ///
 /// ``octaves=None`` is ``fractal = "none"``; otherwise fractal Brownian motion.
+/// Stricter than ambient, which accepts any number of octaves and
+/// non-finite lacunarity or gain: octaves must be 1 to 256, and lacunarity
+/// and gain finite.
 #[pyfunction]
 #[pyo3(signature = (rows, cols, seed, frequency, octaves=None, lacunarity=2.0, gain=0.5))]
 #[allow(clippy::too_many_arguments)] // mirrors ambient's argument list
@@ -90,10 +93,19 @@ fn simplex_grid<'py>(
     lacunarity: f64,
     gain: f64,
 ) -> PyResult<Bound<'py, PyArray2<f64>>> {
+    // R refuses dimensions above .Machine$integer.max.
+    let limit = i32::MAX as usize;
+    if rows > limit || cols > limit {
+        return Err(PyValueError::new_err(
+            "rows and cols must be at most 2147483647",
+        ));
+    }
     let fbm = octaves
         .map(|o| check_fbm(o, lacunarity, gain))
         .transpose()?;
-    let values = py.detach(|| grid(rows, cols, seed, frequency, fbm.as_ref()));
+    let values = py
+        .detach(|| grid(rows, cols, seed, frequency, fbm.as_ref()))
+        .map_err(|e| PyMemoryError::new_err(e.to_string()))?;
     let array = Array2::from_shape_vec((rows, cols), values)
         .map_err(|e| PyValueError::new_err(e.to_string()))?;
     Ok(array.into_pyarray(py))

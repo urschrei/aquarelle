@@ -186,7 +186,7 @@ fn grid_samples_columns_as_x(tc: TestCase) {
         lacunarity: 2.0,
         gain: 0.5,
     };
-    let g = grid(rows, cols, seed, f, fractal.then_some(&fbm));
+    let g = grid(rows, cols, seed, f, fractal.then_some(&fbm)).unwrap();
     assert_eq!(g.len(), rows * cols);
     let s = Simplex::new(seed);
     for i in 0..rows {
