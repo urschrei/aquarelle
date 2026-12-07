@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.2.0
 
 - Every layer is placed by its `transform`, as Matplotlib's artists are; it was ignored before. The axes' data transform is still the default
 - On a Cartopy map, `transform=ccrs.PlateCarree()` and other coordinate reference systems reproject paint as Cartopy reprojects its own paths, cut at the edge of the map

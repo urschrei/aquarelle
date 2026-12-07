@@ -22,7 +22,7 @@ from aquarelle._raster import ResolutionWarning
 from aquarelle._relief import Elevation, Hachure, hachure
 from aquarelle._stats import LoessWarning
 
-__version__ = "0.1.0"
+__version__ = "0.2.0"
 
 __all__ = [
     "PIGMENTS",
