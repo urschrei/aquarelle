@@ -8,12 +8,19 @@ So paint can't be computed when you call :func:`aquarelle.fill`: the size of the
 1. measure the axes in millimetres
 2. lay a grid of square cells over them, ``dpi`` cells to the inch, with a margin for paint that strays past the edge
 3. move the shapes to millimetres on the grid, through the artist's ``transform``: from data coordinates by default
-4. compute opacities on the grid, and draw them as images
+4. compute opacities on the grid, lay the layers over one another, and draw the result as one image, or a few
 
 A brush stroke is computed on the part of the grid that covers it, so a short stroke is cheap. :class:`aquarelle.Hachure` lays its own grid, two cells to each gap between lines, resamples the heights onto it, and traces lines in ``draw()`` as well.
 
-Paint keeps its look at any size. Resize the figure and the grid grows; the rim stays half a millimetre wide. Paint doesn't depend on the resolution you save at, either: ``savefig(dpi=...)`` changes how finely the images are resampled, not the grid they were computed on.
+Paint keeps its look at any size. Resize the figure and the grid grows; the rim stays half a millimetre wide. Paint doesn't depend on the resolution you save at, either: ``savefig(dpi=...)`` changes how finely the images are resampled, not the grid they were computed on. ``dpi="figure"`` is the exception you can ask for: the grid then has as many cells to the inch as the figure is drawn with, so paint on screen is computed at the figure's ``dpi``, coarse and quick, and ``savefig()`` computes it again at the resolution it saves at. Paint drawn this way looks a little different on screen and in the file, as noise of the same size lands on a finer grid; use a number to keep the two the same.
 
-Each paint is computed once for a given size of axes, and kept until the axes' size, limits or scales, or the result of the artist's transform, change. Saving with ``bbox_inches="tight"`` draws a figure twice, but paints it once.
+Each paint is computed once for a given size of axes, and kept until the axes' size, limits or scales, the result of the artist's transform, or with ``dpi="figure"`` the resolution, change. The paint for the limits before is kept as well, so going back a step in Matplotlib's toolbar, or saving a figure and going on drawing it on screen, costs nothing. Saving with ``bbox_inches="tight"`` draws a figure twice, but paints it once.
 
-``dpi`` sets the cost. The grid for an A4 page at 300 cells to the inch has about 9 million cells. If a grid would have more than ``max_cells`` (25 million by default), aquarelle lowers ``dpi`` to fit and issues a :class:`~aquarelle.ResolutionWarning`.
+How paint is computed
+---------------------
+
+Fills are computed in batches of about a million cells. The noise fields and the distances to each shape's edge in a batch are computed together in Rust, on as many threads as the process may use, at most eight; little work stays on one thread. Threads last for one call, so none are left running, and none are carried into a process forked later. Each thread computes its own part of the grid, so the result doesn't depend on how many there are. The opacities are then computed in NumPy, a fill at a time.
+
+The layers of an artist are laid over one another before Matplotlib sees them, so it resamples one image, not one per mark. Layers far apart, such as two dots in opposite corners, are kept as separate images where one image covering both would cost more than the two, and layers are merged only up to about 8 million cells. Paint with ``blend="multiply"`` is multiplied into one image in any case.
+
+``dpi`` sets the cost. The grid for an A4 page at 300 cells to the inch has about 9 million cells. Noise and distances take most of the time, in proportion to the cells, and a fill computes them on the part of the grid around its shape, so 5,000 small dots cost about as much as a page of large fills. Memory is about 50 bytes a cell for a batch of fills, and four bytes a cell, twice, for the images kept. If a grid would have more than ``max_cells`` (25 million by default), aquarelle lowers ``dpi`` to fit and issues a :class:`~aquarelle.ResolutionWarning`.

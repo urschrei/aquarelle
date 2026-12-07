@@ -2,6 +2,7 @@
 //! in the double-precision build that the R package ambient uses.
 
 use crate::mt64::Mt64;
+use crate::parallel::{TASK_CELLS, run, threads_for};
 
 const GRAD_X: [f64; 12] = [1., -1., 1., -1., 1., -1., 1., -1., 0., 0., 0., 0.];
 const GRAD_Y: [f64; 12] = [1., 1., -1., -1., 0., 0., 0., 0., 1., -1., 1., -1.];
@@ -12,10 +13,12 @@ const G2: f64 = (3.0 - SQRT3) / 6.0;
 
 /// C's `(int)f` as x86-64 computes it: truncation, and `i32::MIN` when
 /// the result does not fit (C leaves that case undefined).
+#[inline]
 fn trunc_int(f: f64) -> i32 {
-    let t = f.trunc();
-    if (-2_147_483_648.0..=2_147_483_647.0).contains(&t) {
-        t as i32
+    // Exactly the `f` whose truncation fits, NaN excluded; `as` truncates
+    // them, without the call `f.trunc()` costs.
+    if f > -2_147_483_649.0 && f < 2_147_483_648.0 {
+        f as i32
     } else {
         i32::MIN
     }
@@ -25,6 +28,7 @@ fn trunc_int(f: f64) -> i32 {
 ///
 /// For negative whole numbers this is one less than the true floor;
 /// FastNoise has the same quirk, and reproducing it keeps outputs equal.
+#[inline]
 fn fast_floor(f: f64) -> i32 {
     if f >= 0.0 {
         trunc_int(f)
@@ -112,6 +116,7 @@ impl Simplex {
 
     /// FastNoise's `SingleSimplex(offset, x, y)`; coordinates already scaled.
     #[must_use]
+    #[inline]
     pub fn single(&self, offset: u8, x: f64, y: f64) -> f64 {
         let mut t = (x + y) * F2;
         let i = fast_floor(x + t);
@@ -152,6 +157,12 @@ impl Simplex {
     /// `GetSimplexFractal(x, y)` at `frequency`, with FBM.
     #[must_use]
     pub fn get_fbm(&self, x: f64, y: f64, frequency: f64, fbm: &Fbm) -> f64 {
+        self.fbm_sum(x, y, frequency, fbm) * fbm.bounding()
+    }
+
+    /// The sum of the octaves, before [`Fbm::bounding`] scales it.
+    #[inline]
+    fn fbm_sum(&self, x: f64, y: f64, frequency: f64, fbm: &Fbm) -> f64 {
         let (mut x, mut y) = (x * frequency, y * frequency);
         let mut sum = self.single(self.perm[0], x, y);
         let mut amp = 1.0;
@@ -161,7 +172,26 @@ impl Simplex {
             amp *= fbm.gain;
             sum += self.single(self.perm[i % 512], x, y) * amp;
         }
-        sum * fbm.bounding()
+        sum
+    }
+
+    /// Row `i` of a grid, cell `j` sampled at `x = j`, `y = i`: as
+    /// [`Simplex::get`] or [`Simplex::get_fbm`] gives each cell.
+    fn fill_row(&self, row: &mut [f64], i: usize, frequency: f64, fbm: Option<&Fbm>) {
+        let y = i as f64;
+        match fbm {
+            Some(f) => {
+                let bounding = f.bounding();
+                for (j, v) in row.iter_mut().enumerate() {
+                    *v = self.fbm_sum(j as f64, y, frequency, f) * bounding;
+                }
+            }
+            None => {
+                for (j, v) in row.iter_mut().enumerate() {
+                    *v = self.get(j as f64, y, frequency);
+                }
+            }
+        }
     }
 }
 
@@ -179,17 +209,101 @@ pub fn grid(
     frequency: f64,
     fbm: Option<&Fbm>,
 ) -> Result<Vec<f64>, std::collections::TryReserveError> {
-    let noise = Simplex::new(seed);
-    let mut out = Vec::new();
-    out.try_reserve_exact(rows.saturating_mul(cols))?;
-    for i in 0..rows {
-        for j in 0..cols {
-            let (x, y) = (j as f64, i as f64);
-            out.push(match fbm {
-                Some(f) => noise.get_fbm(x, y, frequency, f),
-                None => noise.get(x, y, frequency),
-            });
+    let spec = Spec {
+        rows,
+        cols,
+        seed,
+        frequency,
+        fbm: fbm.copied(),
+        normalise: false,
+    };
+    Ok(grids(&[spec], 1)?.pop().unwrap_or_default())
+}
+
+/// One grid of [`grids`].
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Spec {
+    /// Rows of the grid.
+    pub rows: usize,
+    /// Columns of the grid.
+    pub cols: usize,
+    /// The generator's seed.
+    pub seed: i32,
+    /// Frequency of the noise.
+    pub frequency: f64,
+    /// Fractal Brownian motion, or `None` for `fractal = "none"`.
+    pub fbm: Option<Fbm>,
+    /// Divide the grid by its largest absolute value, unless that is 0, as
+    /// ggwatercolor's `normalise_noise()`; NaN anywhere makes it all NaN.
+    pub normalise: bool,
+}
+
+/// Grids as [`grid`] computes each, in row-major order, on at most
+/// `threads` threads. Rows are computed on their own, so the grids do not
+/// depend on the number of threads.
+///
+/// # Errors
+///
+/// Fails when the grids cannot be allocated.
+pub fn grids(
+    specs: &[Spec],
+    threads: usize,
+) -> Result<Vec<Vec<f64>>, std::collections::TryReserveError> {
+    let mut out = Vec::with_capacity(specs.len());
+    for spec in specs {
+        let mut values = Vec::new();
+        values.try_reserve_exact(spec.rows.saturating_mul(spec.cols))?;
+        values.resize(spec.rows * spec.cols, 0.0);
+        out.push(values);
+    }
+    // Blocks of whole rows: each builds its own generator, which costs
+    // about as much as a few hundred cells.
+    let mut tasks = Vec::new();
+    for (spec, values) in specs.iter().zip(&mut out) {
+        if spec.cols == 0 {
+            continue;
+        }
+        let rows = (TASK_CELLS / spec.cols).max(1);
+        for (k, block) in values.chunks_mut(rows * spec.cols).enumerate() {
+            tasks.push((spec, k * rows, block));
+        }
+    }
+    let cells = specs.iter().map(|s| s.rows * s.cols).sum();
+    run(
+        tasks,
+        threads_for(cells, threads),
+        |(spec, first, block)| {
+            let noise = Simplex::new(spec.seed);
+            for (i, row) in block.chunks_exact_mut(spec.cols).enumerate() {
+                noise.fill_row(row, first + i, spec.frequency, spec.fbm.as_ref());
+            }
+        },
+    );
+    for (spec, values) in specs.iter().zip(&mut out) {
+        if spec.normalise {
+            normalise(values);
         }
     }
     Ok(out)
+}
+
+/// Divide by the largest absolute value, unless it is 0; NaN anywhere
+/// makes every value NaN, as NumPy's `x / np.max(np.abs(x))`.
+fn normalise(values: &mut [f64]) {
+    let mut peak: f64 = 0.0;
+    for v in values.iter() {
+        let a = v.abs();
+        if a.is_nan() {
+            peak = f64::NAN;
+            break;
+        }
+        if a > peak {
+            peak = a;
+        }
+    }
+    if peak != 0.0 {
+        for v in values.iter_mut() {
+            *v /= peak;
+        }
+    }
 }

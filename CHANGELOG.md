@@ -8,6 +8,11 @@
 - A wash's `mask`, and hachures' `mask` and `clip`, are in the coordinates the transform takes
 - Hachures on a Cartopy map take its projection as `crs` by default, or a coordinate reference system given as `transform`, so heights are reprojected and the ground is measured on the ellipsoid
 - New how-to guide: paint in other coordinates
+- Paint is faster: noise and distances are computed in Rust on several threads, at most eight, and many small fills are computed together. 5,000 dots in a scatter plot paint about five times as fast, and a page of fills about twice as fast. The opacities are the same
+- An artist's layers are laid over one another before Matplotlib resamples them, and drawn as one image or a few. Where layers overlap, the drawn figure can differ slightly from before, and `set_alpha()` fades the layers together; see the explanation of reproducibility
+- Paint keeps the result for the limits before as well as the current ones, so going back in the toolbar is immediate
+- `dpi="figure"` computes paint at the resolution the figure is drawn at: coarse and quick on screen, fine in `savefig()`
+- Distances are computed exactly in Rust, as SciPy computed them
 
 ## 0.1.0
 

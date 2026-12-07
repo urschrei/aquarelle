@@ -9,8 +9,18 @@ from hypothesis import assume, given
 from hypothesis import strategies as st
 from hypothesis.extra.numpy import arrays
 
+from scipy.ndimage import distance_transform_edt
+
+from aquarelle._artist import colour_raster, composite
 from aquarelle._colour import grey_bytes, to_grey
-from aquarelle._paint import Layer, multiply_layers, paint_alpha, paint_units
+from aquarelle._core import composite_images, distance_grids
+from aquarelle._paint import (
+    Layer,
+    multiply_layers,
+    paint_alpha,
+    paint_alphas,
+    paint_units,
+)
 from aquarelle import _raster
 from aquarelle._r import INTEGER_MAX
 from aquarelle._raster import (
@@ -189,6 +199,30 @@ def test_distance_is_to_the_nearest_shape_cell(mask):
     np.testing.assert_allclose(d, exact, rtol=1e-12)
 
 
+@given(
+    st.lists(
+        arrays(bool, st.tuples(st.integers(1, 40), st.integers(1, 40))),
+        max_size=5,
+    ),
+    st.integers(1, 6),
+)
+def test_distances_are_scipys_to_the_bit(masks, threads):
+    for mask, got in zip(masks, distance_grids(masks, threads), strict=True):
+        if mask.any():
+            np.testing.assert_array_equal(got, distance_transform_edt(~mask))
+        else:
+            assert np.all(np.isinf(got))
+
+
+def test_large_distances_are_scipys_to_the_bit():
+    rng = np.random.default_rng(1)
+    mask = rng.random((700, 450)) < 0.0005
+    mask[300:320, 100:400] = True
+    for threads in (1, 4):
+        (got,) = distance_grids([mask], threads)
+        np.testing.assert_array_equal(got, distance_transform_edt(~mask))
+
+
 @given(masks, r_int)
 def test_paint_alpha_is_an_opacity_and_seeded(mask, seed):
     a = paint_alpha(
@@ -345,6 +379,99 @@ def test_window_lies_in_frame_and_covers_bounds(data):
     assert w.xmax >= min(x1 + pad, frame.xmax) - tol
     assert w.ymin <= max(y0 - pad, frame.ymin) + tol
     assert w.ymax >= min(y1 + pad, frame.ymax) - tol
+
+
+@given(st.lists(st.tuples(masks, unit, r_int), max_size=6), st.integers(1, 40))
+def test_fills_painted_together_are_each_fill(fills, batch):
+    # Fills computed in batches, with their noise and distances together on
+    # several threads, are the fills painted one by one.
+    settings = {
+        "pooling": 0.3,
+        "pooling_size": 4,
+        "rim": 0.2,
+        "rim_width": 1.5,
+        "wobble": 1.5,
+        "wobble_size": 3,
+        "granulation": 0.4,
+        "grain_size": 0.7 if batch % 2 else 2.5,
+    }
+    grids, alphas, seeds = zip(*fills, strict=True) if fills else ((), (), ())
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr("aquarelle._paint.BATCH_CELLS", batch)
+        together = list(paint_alphas(grids, alphas, seeds, **settings))
+    for (mask, alpha, seed), got in zip(fills, together, strict=True):
+        want = paint_alpha(mask, alpha=alpha, seed=seed, **settings)
+        np.testing.assert_array_equal(got, want)
+
+
+def _over(images: list, rows: int, cols: int) -> np.ndarray:
+    """Lay straight RGBA bytes over one another in float64, as a reference."""
+    out = np.zeros((rows, cols, 4))
+    for rgba, r, c in images:
+        src = rgba / 255
+        a = src[..., 3:]
+        dst = out[r : r + rgba.shape[0], c : c + rgba.shape[1]]
+        dst[..., :3] = src[..., :3] * a + dst[..., :3] * (1 - a)
+        dst[..., 3:] = a + dst[..., 3:] * (1 - a)
+    colour = np.divide(
+        out[..., :3],
+        out[..., 3:],
+        out=np.zeros_like(out[..., :3]),
+        where=out[..., 3:] > 0,
+    )
+    return np.concatenate([colour, out[..., 3:]], axis=-1)
+
+
+@st.composite
+def placed_images(draw):
+    rows, cols = draw(st.integers(1, 12)), draw(st.integers(1, 12))
+    images = []
+    for _ in range(draw(st.integers(0, 5))):
+        h, w = draw(st.integers(1, rows)), draw(st.integers(1, cols))
+        r, c = draw(st.integers(0, rows - h)), draw(st.integers(0, cols - w))
+        rgba = draw(arrays(np.uint8, (h, w, 4)))
+        images.append((rgba, r, c))
+    return images, rows, cols
+
+
+@given(placed_images(), st.integers(1, 5))
+def test_images_laid_over_one_another_round_once(placed, threads):
+    images, rows, cols = placed
+    got = composite_images(images, rows, cols, threads)
+    want = _over(images, rows, cols)
+    # Rounded to bytes once, from double precision.
+    np.testing.assert_array_equal(got[..., 3], np.floor(255 * want[..., 3] + 0.5))
+    painted = got[..., 3] > 0
+    assert (
+        np.abs(got[..., :3][painted] - 255 * want[..., :3][painted]).max(initial=0)
+        <= 0.5 + 1e-9
+    )
+    assert not got[..., :3][~painted].any()
+
+
+@given(layers(), st.booleans())
+def test_composite_keeps_each_layer_in_its_cells(stack, cut):
+    # Layers on one grid become one image covering them all; laid over a
+    # background, it is the layers laid over it one by one, to a level.
+    images = [
+        (colour_raster(layer.alpha, layer.colour), layer.window) for layer in stack
+    ]
+    if cut:
+        images = images[:1]
+    (rgba, frame), *rest = composite(images)
+    assert not rest
+    grid = images[0][1]
+    r0 = round((grid.ymax - frame.ymax) / grid.cell) + grid.row_start
+    c0 = round((frame.xmin - grid.xmin) / grid.cell) + grid.col_start
+    want = _over(
+        [(im, w.row_start - r0, w.col_start - c0) for im, w in images],
+        frame.rows,
+        frame.cols,
+    )
+    over_white = rgba / 255
+    over_white = over_white[..., :3] * over_white[..., 3:] + 1 - over_white[..., 3:]
+    want_white = want[..., :3] * want[..., 3:] + 1 - want[..., 3:]
+    np.testing.assert_allclose(over_white, want_white, atol=1 / 255)
 
 
 @pytest.mark.parametrize("bad", [-0.1, 1.1, math.nan, math.inf])

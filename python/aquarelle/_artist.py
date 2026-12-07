@@ -11,8 +11,12 @@ default, as Matplotlib places its own artists.
 
 from __future__ import annotations
 
+import functools
+from typing import Literal
+
 import numpy as np
 import shapely
+from matplotlib import rcParams
 from matplotlib.artist import Artist, allow_rasterization
 from matplotlib.colors import to_hex
 from matplotlib.container import Container
@@ -20,14 +24,16 @@ from matplotlib.image import BboxImage
 from matplotlib.path import Path
 from matplotlib.transforms import Bbox, IdentityTransform, Transform
 
+from aquarelle import _r
 from aquarelle._brush import brush_alpha
 from aquarelle._colour import colour_bytes, r_bytes, to_grey
+from aquarelle._core import composite_images
 from aquarelle._paint import (
     Layer,
     check_number,
     clamp,
     multiply_layers,
-    paint_alpha,
+    paint_alphas,
     paint_units,
 )
 from aquarelle._r import INTEGER_MAX, random_seed, unit_seed
@@ -36,6 +42,9 @@ from aquarelle._raster import (
     MM_PER_INCH,
     Frame,
     capped_dpi,
+    check_faults,
+    cover,
+    polygon_faults,
     rasterise,
     sub_frame,
     wash_frame,
@@ -91,13 +100,126 @@ def _seed(seed) -> int:
     return int(seed)
 
 
+@functools.lru_cache(maxsize=256)
+def _rgb(colour: str) -> np.ndarray:
+    rgb = colour_bytes([colour])[0]
+    rgb.flags.writeable = False
+    return rgb
+
+
 def colour_raster(alpha: np.ndarray, colour: str) -> np.ndarray:
     """Return ``(rows, cols, 4)`` RGBA bytes: one colour at varying opacity."""
-    rgb = colour_bytes([colour])[0]
+    rgb = _rgb(colour)
     rgba = np.empty((*alpha.shape, 4), dtype=np.uint8)
     rgba[..., :3] = rgb
     rgba[..., 3] = r_bytes(clamp(alpha))
     return rgba
+
+
+#: The most cells in one image of layers laid over one another: 32 MiB of
+#: bytes, which Matplotlib turns into eight times as much while it draws.
+COMPOSITE_CELLS = 1 << 23
+
+#: What drawing an image costs Matplotlib beyond its cells, in cells.
+_IMAGE_CELLS = 1 << 12
+
+
+def _offset(frame: Frame, grid: Frame) -> tuple[int, int] | None:
+    """Return the row and column of ``grid`` that ``frame`` starts at, or
+    ``None`` if their cells don't line up."""
+    if frame.cell != grid.cell:
+        return None
+    row = (grid.ymax - frame.ymax) / grid.cell
+    col = (frame.xmin - grid.xmin) / grid.cell
+    if abs(row - round(row)) > 1e-6 or abs(col - round(col)) > 1e-6:
+        return None
+    return round(row), round(col)
+
+
+def composite(
+    images: list[tuple[np.ndarray, Frame]],
+) -> list[tuple[np.ndarray, Frame]]:
+    """Return RGBA images, each to be drawn over those before it, as fewer
+    images.
+
+    A run of images whose cells line up becomes one image, laid "over" in
+    order, cell by cell, where that is cheaper to draw: where the image
+    would have no more cells than the run's images, with an allowance for
+    each, and no more than :data:`COMPOSITE_CELLS`. A run that would not is
+    halved, and each half tried in turn. Drawn, the result differs only in
+    rounding to bytes, and in Matplotlib resampling one image rather than
+    each.
+    """
+    out, run = [], []
+    for rgba, frame in images:
+        at = _offset(frame, run[0][1]) if run else None
+        if at is None:
+            out += _merged(run)
+            run, at = [], (0, 0)
+        run.append((rgba, frame, at))
+    return out + _merged(run)
+
+
+def _merged(
+    run: list[tuple[np.ndarray, Frame, tuple[int, int]]],
+) -> list[tuple[np.ndarray, Frame]]:
+    """Lay a run of images that line up over one another, in as few images
+    as are cheaper to draw; see :func:`composite`."""
+    if not run:
+        return []
+    grid = run[0][1]
+    top = np.array([at[0] for *_, at in run])
+    left = np.array([at[1] for *_, at in run])
+    bottom = top + [frame.rows for _, frame, _ in run]
+    right = left + [frame.cols for _, frame, _ in run]
+    cost = np.cumsum((bottom - top) * (right - left) + _IMAGE_CELLS)
+    cost = np.r_[0, cost]
+
+    def parts(i: int, j: int) -> list[tuple[np.ndarray, Frame]]:
+        box = (
+            int(top[i:j].min()),
+            int(left[i:j].min()),
+            int(bottom[i:j].max()),
+            int(right[i:j].max()),
+        )
+        cells = (box[2] - box[0]) * (box[3] - box[1])
+        if j - i == 1 or cells <= min(cost[j] - cost[i], COMPOSITE_CELLS):
+            return [_flatten(run[i:j], box, grid)]
+        middle = (i + j) // 2
+        return parts(i, middle) + parts(middle, j)
+
+    return parts(0, len(run))
+
+
+def _flatten(
+    run: list[tuple[np.ndarray, Frame, tuple[int, int]]],
+    box: tuple[int, int, int, int],
+    grid: Frame,
+) -> tuple[np.ndarray, Frame]:
+    """Lay images over one another, each at its row and column on ``grid``,
+    in ``box`` (first row, first column, stops)."""
+    if len(run) == 1:
+        return run[0][:2]
+    r0, c0, r1, c1 = box
+    rgba = composite_images(
+        [
+            (np.ascontiguousarray(image), row - r0, col - c0)
+            for image, _, (row, col) in run
+        ],
+        r1 - r0,
+        c1 - c0,
+        _r.THREADS,
+    )
+    frame = Frame(
+        cell=grid.cell,
+        rows=r1 - r0,
+        cols=c1 - c0,
+        xmin=grid.xmin + c0 * grid.cell,
+        xmax=grid.xmin + c1 * grid.cell,
+        ymin=grid.ymax - r1 * grid.cell,
+        ymax=grid.ymax - r0 * grid.cell,
+    )
+    return rgba, frame
 
 
 def _finite_part(part, xy: np.ndarray):
@@ -323,25 +445,50 @@ class _PageArtist(Artist):
         alphas = _per_shape(alpha, n, "alpha")
         for a in alphas:
             check_number("alpha", a, high=1)
-        check_number("dpi", dpi, open_low=True)
+        if isinstance(dpi, str):
+            if dpi != "figure":
+                msg = f"dpi must be a number or 'figure', not {dpi!r}"
+                raise ValueError(msg)
+        else:
+            check_number("dpi", dpi, open_low=True)
+            dpi = float(dpi)
         check_number("max_cells", max_cells, low=1)
         self._shapes = shapes[keep]
         self._colours = [c for c, k in zip(colours, keep, strict=True) if k]
         self._alphas = [float(a) for a, k in zip(alphas, keep, strict=True) if k]
         self._monochrome = bool(monochrome)
-        self._dpi = float(dpi)
+        self._dpi = dpi
         self._max_cells = float(max_cells)
         self._seed = _seed(seed)
+        # The images last drawn, and those drawn before them: a figure
+        # drawn on screen and saved, or zoomed and then reset, paints once.
         self._cache: tuple[object, list] = (None, [])
+        self._spare: tuple[object, list] = (None, [])
         # A legend key's box, (x0, y0, width, height) in its transform's
         # units; its shapes are then in mm from the box's corner.
         self._box: tuple[float, float, float, float] | None = None
         self._internal_update(kwargs)
 
+    def __getstate__(self) -> dict:
+        # Painted images are not pickled; they are painted again when drawn.
+        state = super().__getstate__()
+        state["_cache"] = state["_spare"] = (None, [])
+        return state
+
     @property
     def seed(self) -> int:
         """The seed the noise is drawn from."""
         return self._seed
+
+    def _grid_dpi(self, renderer=None) -> float:
+        """Return the cells per inch of the grid paint is computed on: with
+        ``dpi="figure"``, the resolution ``renderer`` draws images at."""
+        if self._dpi != "figure":
+            return self._dpi
+        if renderer is None:
+            figure = self.get_figure(root=True)
+            return float(figure.dpi if figure else rcParams["figure.dpi"])
+        return renderer.points_to_pixels(72.0) * renderer.get_image_magnification()
 
     def get_datalim(self, transData=None) -> Bbox:  # noqa: N803 (Matplotlib's name)
         """Return the shapes' bounds in data coordinates, or a null box if
@@ -398,14 +545,23 @@ class _PageArtist(Artist):
         return self
 
     def _images(
-        self, panel_mm: tuple[float, float], shapes: np.ndarray, mask: np.ndarray | None
+        self,
+        panel_mm: tuple[float, float],
+        shapes: np.ndarray,
+        mask: np.ndarray | None,
+        dpi: float | None = None,
     ) -> list[tuple[np.ndarray, Frame]]:
-        """Return RGBA images and their frames, for shapes and mask in mm."""
+        """Return RGBA images and their frames, for shapes and mask in mm, on
+        a grid of ``dpi`` cells per inch (the artist's by default)."""
         raise NotImplementedError
 
     def _cache_key(self, renderer) -> tuple:
         if self._box is not None:
-            return (renderer.points_to_pixels(72.0), tuple(self._bbox().bounds))
+            return (
+                renderer.points_to_pixels(72.0),
+                self._grid_dpi(renderer),
+                tuple(self._bbox().bounds),
+            )
         # Where the shapes land, which any change of limits, scale,
         # projection or transform moves, polar axes' offsets and FuncScales
         # included.
@@ -415,6 +571,7 @@ class _PageArtist(Artist):
             landed.append(self._placed(mask)[1])
         return (
             renderer.points_to_pixels(72.0),
+            self._grid_dpi(renderer),
             tuple(self.axes.bbox.bounds),
             *(hash(xy.tobytes()) for xy in landed),
         )
@@ -432,12 +589,15 @@ class _PageArtist(Artist):
             self.stale = False
             return
         key = self._cache_key(renderer)
-        if self._cache[0] != key:
+        if self._cache[0] != key and self._spare[0] == key:
+            self._cache, self._spare = self._spare, self._cache
+        elif self._cache[0] != key:
             shapes = self._to_mm(self._shapes, panel_mm)
             mask = getattr(self, "_mask", None)
             if mask is not None:
                 mask = self._to_mm(mask, panel_mm)
-            self._cache = (key, self._images(panel_mm, shapes, mask))
+            images = self._images(panel_mm, shapes, mask, self._grid_dpi(renderer))
+            self._spare, self._cache = self._cache, (key, composite(images))
         renderer.open_group(type(self).__name__, gid=self.get_gid())
         for rgba, frame in self._cache[1]:
             extent = Bbox.from_extents(
@@ -481,7 +641,9 @@ class Paint(_PageArtist):
     :param wobble_size: feature size of the strays
     :param granulation: strength of the pigment grain; 0 is none
     :param grain_size: feature size of the grain
-    :param dpi: cells per inch of the grid paint is computed on
+    :param dpi: cells per inch of the grid paint is computed on, or ``"figure"`` for
+        the resolution the figure is drawn at: coarse on screen, fine in
+        ``savefig()``
     :param max_cells: the most cells in one grid; ``dpi`` is lowered, with a
         warning, to stay within it
     :param seed: an R integer seed, or ``None`` for a random one
@@ -510,7 +672,7 @@ class Paint(_PageArtist):
         wobble_size: float = 2.5,
         granulation: float = 0.35,
         grain_size: float = 0.25,
-        dpi: float = 300,
+        dpi: float | Literal["figure"] = 300,
         max_cells: float = MAX_CELLS,
         seed: int | None = None,
         **kwargs,
@@ -562,7 +724,7 @@ class Paint(_PageArtist):
             **self._settings,
         )
 
-    def _images(self, panel_mm, shapes, mask):
+    def _images(self, panel_mm, shapes, mask, dpi=None):
         return paint_images(
             panel_mm,
             shapes,
@@ -572,7 +734,7 @@ class Paint(_PageArtist):
             by=self._by,
             blend=self._blend,
             seed=self._seed,
-            dpi=self._dpi,
+            dpi=self._grid_dpi() if dpi is None else dpi,
             max_cells=self._max_cells,
         )
 
@@ -625,32 +787,46 @@ def paint_images(
     pad = s["wobble"] + 1
     frame = wash_frame(panel_mm, pad=pad, dpi=dpi, max_cells=max_cells)
     cell = frame.cell
-    layers = []
+    # Shapes are checked and measured together, which is quicker for many.
+    faults = polygon_faults(shapes)
+    empty = shapely.is_empty(shapes)
+    bounds = shapely.bounds(shapes)
+    units = []
     for i, members in enumerate(paint_units(colours, alphas, by), start=1):
-        if shapely.is_empty(shapes[members]).all():
+        if empty[members].all():
             continue
-        window = window_frame(frame, shapely.total_bounds(shapes[members]), pad=pad)
+        if len(members) == 1:
+            box = bounds[members[0]]
+        else:
+            box = shapely.total_bounds(shapes[members])
+        window = window_frame(frame, box, pad=pad)
         if window is None:
             continue
-        first = members[0]
-        alpha = paint_alpha(
-            rasterise(shapes[members], window),
-            alpha=alphas[first],
-            pooling=s["pooling"],
-            pooling_size=s["pooling_size"] / cell,
-            rim=s["rim"],
-            rim_width=s["rim_width"] / cell,
-            wobble=s["wobble"] / cell,
-            wobble_size=s["wobble_size"] / cell,
-            granulation=s["granulation"],
-            grain_size=s["grain_size"] / cell,
-            seed=unit_seed(seed, i),
-        )
-        layers.append(Layer(alpha, colours[first], window))
-
-    if blend == "multiply" and len(layers) > 1:
-        blended = multiply_layers(layers)
+        check_faults(faults[members])
+        polygons = shapes[members][faults[members] >= 0]
+        units.append((i, members[0], window, cover(polygons, window)))
+    opacities = paint_alphas(
+        [mask for *_, mask in units],
+        [alphas[first] for _, first, *_ in units],
+        [unit_seed(seed, i) for i, *_ in units],
+        pooling=s["pooling"],
+        pooling_size=s["pooling_size"] / cell,
+        rim=s["rim"],
+        rim_width=s["rim_width"] / cell,
+        wobble=s["wobble"] / cell,
+        wobble_size=s["wobble_size"] / cell,
+        granulation=s["granulation"],
+        grain_size=s["grain_size"] / cell,
+    )
+    layers = (
+        Layer(alpha, colours[first], window)
+        for (_, first, window, _), alpha in zip(units, opacities, strict=True)
+    )
+    if blend == "multiply" and len(units) > 1:
+        blended = multiply_layers(list(layers))
         return [(r_bytes(blended.rgba), sub_frame(frame, blended.rows, blended.cols))]
+    # Each layer's opacities become bytes as they come, which takes an
+    # eighth of the memory.
     return [
         (colour_raster(layer.alpha, layer.colour), layer.window) for layer in layers
     ]
@@ -680,7 +856,9 @@ class Wash(_PageArtist):
     :param reach_size: feature size of that variation; ``1.75 * width`` by default
     :param granulation: strength of the pigment grain; 0 is none
     :param grain_size: feature size of the grain
-    :param dpi: cells per inch of the grid the wash is computed on
+    :param dpi: cells per inch of the grid the wash is computed on, or ``"figure"`` for
+        the resolution the figure is drawn at: coarse on screen, fine in
+        ``savefig()``
     :param max_cells: the most cells in the grid; ``dpi`` is lowered, with a
         warning, to stay within it
     :param seed: an R integer seed, or ``None`` for a random one
@@ -708,7 +886,7 @@ class Wash(_PageArtist):
         reach_size: float | None = None,
         granulation: float = 0.5,
         grain_size: float = 0.25,
-        dpi: float = 300,
+        dpi: float | Literal["figure"] = 300,
         max_cells: float = MAX_CELLS,
         seed: int | None = None,
         **kwargs,
@@ -747,12 +925,12 @@ class Wash(_PageArtist):
             **kwargs,
         )
 
-    def _images(self, panel_mm, shapes, mask):
+    def _images(self, panel_mm, shapes, mask, dpi=None):
         s = self._settings
         frame = wash_frame(
             panel_mm,
             pad=s["width"] * (1 + s["roughness"]),
-            dpi=self._dpi,
+            dpi=self._grid_dpi() if dpi is None else dpi,
             max_cells=self._max_cells,
         )
         cell = frame.cell
@@ -893,7 +1071,9 @@ class Brush(_PageArtist):
     :param wobble_size: feature size of the strays
     :param granulation: strength of the pigment grain; 0 is none
     :param grain_size: feature size of the grain
-    :param dpi: cells per inch of the grid strokes are computed on
+    :param dpi: cells per inch of the grid strokes are computed on, or ``"figure"`` for
+        the resolution the figure is drawn at: coarse on screen, fine in
+        ``savefig()``
     :param max_cells: the most cells in a grid the size of the axes; ``dpi``
         is lowered, with a warning, to stay within it
     :param seed: an R integer seed, or ``None`` for a random one
@@ -926,7 +1106,7 @@ class Brush(_PageArtist):
         wobble_size: float = 1.2,
         granulation: float = 0.35,
         grain_size: float = 0.25,
-        dpi: float = 300,
+        dpi: float | Literal["figure"] = 300,
         max_cells: float = MAX_CELLS,
         seed: int | None = None,
         **kwargs,
@@ -988,9 +1168,10 @@ class Brush(_PageArtist):
             **settings,
         )
 
-    def _images(self, panel_mm, shapes, mask):
+    def _images(self, panel_mm, shapes, mask, dpi=None):
         s = self._settings
-        cell = MM_PER_INCH / capped_dpi(panel_mm, self._dpi, self._max_cells)
+        dpi = self._grid_dpi() if dpi is None else dpi
+        cell = MM_PER_INCH / capped_dpi(panel_mm, dpi, self._max_cells)
         # Scales such as log can send points out of the plane: drop them. A
         # transform can cut a line in parts, as Cartopy's at a map's edge.
         paths = [

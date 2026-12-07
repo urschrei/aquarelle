@@ -1,13 +1,17 @@
 //! Python bindings for aquarelle-core.
 
+use aquarelle_core::composite::{Image, over};
+use aquarelle_core::distance::{Mask, distances};
 use aquarelle_core::hachure::{self, Field, Trace};
+use aquarelle_core::parallel::default_threads;
 use aquarelle_core::resample;
 use aquarelle_core::rrng::RRng;
 use aquarelle_core::rstats::Spline;
-use aquarelle_core::simplex::{Fbm, Simplex, grid};
-use numpy::ndarray::Array2;
+use aquarelle_core::simplex::{Fbm, Simplex, Spec, grid, grids};
+use numpy::ndarray::{Array2, Array3};
 use numpy::{
-    IntoPyArray, PyArray1, PyArray2, PyReadonlyArray1, PyReadonlyArray2, PyUntypedArrayMethods,
+    IntoPyArray, PyArray1, PyArray2, PyArray3, PyReadonlyArray1, PyReadonlyArray2,
+    PyReadonlyArray3, PyUntypedArrayMethods,
 };
 use pyo3::exceptions::{PyMemoryError, PyValueError};
 use pyo3::prelude::*;
@@ -115,6 +119,135 @@ fn simplex_grid<'py>(
     let array = Array2::from_shape_vec((rows, cols), values)
         .map_err(|e| PyValueError::new_err(e.to_string()))?;
     Ok(array.into_pyarray(py))
+}
+
+/// One grid for ``simplex_grids``: ``(rows, cols, seed, frequency, octaves,
+/// lacunarity, gain, normalise)``.
+type GridSpec = (usize, usize, i32, f64, Option<u32>, f64, f64, bool);
+
+/// Grids as ``simplex_grid`` computes each, computed together on at most
+/// ``threads`` threads: by default, as many as the machine offers, up to 8.
+/// With ``normalise``, a grid is divided by its largest absolute value,
+/// unless that is 0. The grids do not depend on the number of threads.
+#[pyfunction]
+#[pyo3(signature = (specs, threads=None))]
+fn simplex_grids<'py>(
+    py: Python<'py>,
+    specs: Vec<GridSpec>,
+    threads: Option<usize>,
+) -> PyResult<Vec<Bound<'py, PyArray2<f64>>>> {
+    let limit = i32::MAX as usize;
+    let mut checked = Vec::with_capacity(specs.len());
+    for (rows, cols, seed, frequency, octaves, lacunarity, gain, normalise) in specs {
+        if rows > limit || cols > limit {
+            return Err(PyValueError::new_err(
+                "rows and cols must be at most 2147483647",
+            ));
+        }
+        let fbm = octaves
+            .map(|o| check_fbm(o, lacunarity, gain))
+            .transpose()?;
+        checked.push(Spec {
+            rows,
+            cols,
+            seed,
+            frequency,
+            fbm,
+            normalise,
+        });
+    }
+    let threads = threads.unwrap_or_else(default_threads);
+    let values = py
+        .detach(|| grids(&checked, threads))
+        .map_err(|e| PyMemoryError::new_err(e.to_string()))?;
+    checked
+        .iter()
+        .zip(values)
+        .map(|(spec, v)| {
+            Array2::from_shape_vec((spec.rows, spec.cols), v)
+                .map(|a| a.into_pyarray(py))
+                .map_err(|e| PyValueError::new_err(e.to_string()))
+        })
+        .collect()
+}
+
+/// Each cell's Euclidean distance, in cells between centres, to the nearest
+/// true cell of each mask: SciPy's ``distance_transform_edt(~mask)``, to the
+/// bit, and infinite everywhere for a mask with no true cell. Computed on
+/// at most ``threads`` threads, by default as many as the machine offers,
+/// up to 8. Masks must be C-contiguous.
+#[pyfunction]
+#[pyo3(signature = (masks, threads=None))]
+fn distance_grids<'py>(
+    py: Python<'py>,
+    masks: Vec<PyReadonlyArray2<'py, bool>>,
+    threads: Option<usize>,
+) -> PyResult<Vec<Bound<'py, PyArray2<f64>>>> {
+    let mut shapes = Vec::with_capacity(masks.len());
+    let mut cells = Vec::with_capacity(masks.len());
+    for mask in &masks {
+        shapes.push((mask.shape()[0], mask.shape()[1]));
+        cells.push(mask.as_slice()?);
+    }
+    let views: Vec<Mask> = cells
+        .iter()
+        .zip(&shapes)
+        .map(|(&cells, &(rows, cols))| Mask { cells, rows, cols })
+        .collect();
+    let threads = threads.unwrap_or_else(default_threads);
+    let values = py
+        .detach(|| distances(&views, threads))
+        .map_err(|e| PyMemoryError::new_err(e.to_string()))?;
+    shapes
+        .iter()
+        .zip(values)
+        .map(|(&shape, v)| {
+            Array2::from_shape_vec(shape, v)
+                .map(|a| a.into_pyarray(py))
+                .map_err(|e| PyValueError::new_err(e.to_string()))
+        })
+        .collect()
+}
+
+/// Straight RGBA images, each ``(rgba, row, col)`` with ``rgba`` of shape
+/// ``(rows, cols, 4)``, laid "over" one another in order on a transparent
+/// grid of ``rows`` by ``cols`` cells, each at its row and column, and
+/// rounded to bytes once. Computed on at most ``threads`` threads, by
+/// default as many as the machine offers, up to 8. Images must be
+/// C-contiguous.
+#[pyfunction]
+#[pyo3(signature = (images, rows, cols, threads=None))]
+fn composite_images<'py>(
+    py: Python<'py>,
+    images: Vec<(PyReadonlyArray3<'py, u8>, usize, usize)>,
+    rows: usize,
+    cols: usize,
+    threads: Option<usize>,
+) -> PyResult<Bound<'py, PyArray3<u8>>> {
+    let mut placed = Vec::with_capacity(images.len());
+    for (rgba, row, col) in &images {
+        let shape = rgba.shape();
+        if shape[2] != 4 {
+            return Err(PyValueError::new_err("images must have 4 channels"));
+        }
+        if row + shape[0] > rows || col + shape[1] > cols {
+            return Err(PyValueError::new_err("images must lie within the grid"));
+        }
+        placed.push(Image {
+            rgba: rgba.as_slice()?,
+            rows: shape[0],
+            cols: shape[1],
+            row: *row,
+            col: *col,
+        });
+    }
+    let threads = threads.unwrap_or_else(default_threads);
+    let values = py
+        .detach(|| over(&placed, rows, cols, threads))
+        .map_err(|e| PyMemoryError::new_err(e.to_string()))?;
+    Array3::from_shape_vec((rows, cols, 4), values)
+        .map(|a| a.into_pyarray(py))
+        .map_err(|e| PyValueError::new_err(e.to_string()))
 }
 
 /// ambient's ``gen_simplex(x, y, frequency, seed)``.
@@ -267,6 +400,9 @@ fn hachure_trace<'py>(
 fn _core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<RRandom>()?;
     m.add_function(wrap_pyfunction!(simplex_grid, m)?)?;
+    m.add_function(wrap_pyfunction!(simplex_grids, m)?)?;
+    m.add_function(wrap_pyfunction!(distance_grids, m)?)?;
+    m.add_function(wrap_pyfunction!(composite_images, m)?)?;
     m.add_function(wrap_pyfunction!(simplex_points, m)?)?;
     m.add_function(wrap_pyfunction!(fmm_spline, m)?)?;
     m.add_function(wrap_pyfunction!(hachure_trace, m)?)?;

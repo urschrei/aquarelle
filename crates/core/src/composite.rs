@@ -1,0 +1,154 @@
+//! RGBA images laid over one another, as Porter and Duff's "over".
+//!
+//! Images are straight (not premultiplied) RGBA bytes, row-major. Each is
+//! laid over those before it, cell by cell, in double precision, and the
+//! result is rounded to bytes once, as R's `rgb()` rounds. The output is
+//! computed in bands of rows on their own, so it does not depend on the
+//! number of threads.
+
+use crate::parallel::{TASK_CELLS, run, threads_for};
+
+/// An image placed on the output grid.
+#[derive(Clone, Copy, Debug)]
+pub struct Image<'a> {
+    /// `rows * cols * 4` bytes of straight RGBA, row-major.
+    pub rgba: &'a [u8],
+    /// Rows of the image.
+    pub rows: usize,
+    /// Columns of the image.
+    pub cols: usize,
+    /// The output row of its first row.
+    pub row: usize,
+    /// The output column of its first column.
+    pub col: usize,
+}
+
+/// Lay `images` over one another, in order, on a transparent grid of
+/// `rows` by `cols` cells, on at most `threads` threads. Returns straight
+/// RGBA bytes; a cell no image covers is transparent black.
+///
+/// # Errors
+///
+/// Fails when the output cannot be allocated.
+///
+/// # Panics
+///
+/// If an image's bytes are not `rows * cols * 4` long, or it does not lie
+/// within the output.
+pub fn over(
+    images: &[Image],
+    rows: usize,
+    cols: usize,
+    threads: usize,
+) -> Result<Vec<u8>, std::collections::TryReserveError> {
+    for image in images {
+        assert_eq!(image.rgba.len(), image.rows * image.cols * 4);
+        assert!(image.row + image.rows <= rows && image.col + image.cols <= cols);
+    }
+    let mut out = Vec::new();
+    out.try_reserve_exact(rows.saturating_mul(cols).saturating_mul(4))?;
+    out.resize(rows * cols * 4, 0);
+    if cols == 0 {
+        return Ok(out);
+    }
+    let height = (TASK_CELLS / cols).max(1);
+    let tasks: Vec<_> = out.chunks_mut(height * cols * 4).enumerate().collect();
+    run(tasks, threads_for(rows * cols, threads), |(k, block)| {
+        band(images, k * height, cols, block);
+    });
+    Ok(out)
+}
+
+/// Lay the images over one another in the rows from `top` that `block`
+/// holds.
+fn band(images: &[Image], top: usize, cols: usize, block: &mut [u8]) {
+    let bottom = top + block.len() / (cols * 4);
+    // Premultiplied colour and opacity.
+    let mut sum = vec![0.0f64; block.len()];
+    for image in images {
+        let (start, stop) = (image.row.max(top), (image.row + image.rows).min(bottom));
+        for r in start..stop {
+            let src = &image.rgba[(r - image.row) * image.cols * 4..][..image.cols * 4];
+            let dst = &mut sum[((r - top) * cols + image.col) * 4..][..image.cols * 4];
+            for (s, d) in src.chunks_exact(4).zip(dst.chunks_exact_mut(4)) {
+                let a = f64::from(s[3]) / 255.0;
+                let keep = 1.0 - a;
+                for c in 0..3 {
+                    d[c] = f64::from(s[c]) / 255.0 * a + d[c] * keep;
+                }
+                d[3] = a + d[3] * keep;
+            }
+        }
+    }
+    for (s, d) in sum.chunks_exact(4).zip(block.chunks_exact_mut(4)) {
+        let a = s[3];
+        for c in 0..3 {
+            d[c] = if a > 0.0 { byte(s[c] / a) } else { 0 };
+        }
+        d[3] = byte(a);
+    }
+}
+
+/// A value in [0, 1] as a byte, rounded half up, as R's `rgb()`; values
+/// rounding error took past either end are clamped.
+fn byte(v: f64) -> u8 {
+    (255.0 * v.clamp(0.0, 1.0) + 0.5).floor() as u8
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn image(rgba: &[u8], rows: usize, cols: usize, row: usize, col: usize) -> Image<'_> {
+        Image {
+            rgba,
+            rows,
+            cols,
+            row,
+            col,
+        }
+    }
+
+    #[test]
+    fn opaque_images_cover_those_below() {
+        let red = [255, 0, 0, 255].repeat(4);
+        let blue = [0, 0, 255, 255].repeat(2);
+        let images = [image(&red, 2, 2, 0, 0), image(&blue, 1, 2, 1, 1)];
+        let out = over(&images, 2, 3, 1).unwrap();
+        #[rustfmt::skip]
+        let want = [
+            255, 0, 0, 255,  255, 0, 0, 255,  0, 0, 0, 0,
+            255, 0, 0, 255,  0, 0, 255, 255,  0, 0, 255, 255,
+        ];
+        assert_eq!(out, want);
+    }
+
+    #[test]
+    fn half_over_half_is_three_quarters() {
+        let white = [255, 255, 255, 128];
+        let black = [0, 0, 0, 128];
+        let out = over(
+            &[image(&white, 1, 1, 0, 0), image(&black, 1, 1, 0, 0)],
+            1,
+            1,
+            1,
+        )
+        .unwrap();
+        let a1 = 128.0 / 255.0;
+        let alpha: f64 = a1 + a1 * (1.0 - a1);
+        assert_eq!(out[3], byte(alpha));
+        // White below a half-transparent black: grey.
+        assert_eq!(out[0], byte(a1 * (1.0 - a1) / alpha));
+    }
+
+    #[test]
+    fn threads_do_not_change_the_result() {
+        let a: Vec<u8> = (0..300 * 200 * 4).map(|k| (k * 7 % 251) as u8).collect();
+        let b: Vec<u8> = (0..100 * 150 * 4).map(|k| (k * 13 % 253) as u8).collect();
+        let images = [image(&a, 300, 200, 0, 10), image(&b, 100, 150, 120, 0)];
+        assert_eq!(
+            over(&images, 300, 210, 1).unwrap(),
+            over(&images, 300, 210, 6).unwrap()
+        );
+    }
+}
