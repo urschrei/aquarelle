@@ -8,26 +8,118 @@ use std::collections::TryReserveError;
 /// filled together by the even-odd rule. Rings may repeat their first point.
 pub type Feature = Vec<Vec<(f64, f64)>>;
 
+/// C's `static_cast<int>(f)` as x86-64 computes it: truncation, and
+/// `i32::MIN` when the result does not fit (C leaves that case undefined).
+fn c_int(f: f64) -> i32 {
+    let t = f.trunc();
+    if (-2_147_483_648.0..=2_147_483_647.0).contains(&t) {
+        t as i32
+    } else {
+        i32::MIN
+    }
+}
+
+/// Whether a ring runs clockwise, by GDAL's `OGRLineString::isClockwise()`
+/// (y up). The ring repeats its first point at its end.
+///
+/// GDAL turns at the lowest, rightmost vertex; where that is ambiguous (a
+/// repeated vertex, or a neighbour within 1e-5 on both axes) or the turn is
+/// straight, it falls back to the sign of the shoelace sum.
+pub fn is_clockwise(ring: &[(f64, f64)]) -> bool {
+    const EPSILON: f64 = 1e-5;
+    let n = ring.len();
+    if n < 2 {
+        return true;
+    }
+    let near =
+        |a: (f64, f64), b: (f64, f64)| (a.0 - b.0).abs() < EPSILON && (a.1 - b.1).abs() < EPSILON;
+    let mut fallback = false;
+    let mut v = 0;
+    for i in 1..n - 1 {
+        let (p, q) = (ring[i], ring[v]);
+        if p.1 < q.1 || (p.1 == q.1 && p.0 > q.0) {
+            v = i;
+            fallback = false;
+        } else if p.1 == q.1 && p.0 == q.0 {
+            fallback = true;
+        }
+    }
+    let prev = if v == 0 { n - 2 } else { v - 1 };
+    let next = if v + 1 >= n - 1 { 0 } else { v + 1 };
+    let (pv, pp, pn) = (ring[v], ring[prev], ring[next]);
+    fallback |= near(pp, pv) || near(pn, pv);
+    let (dx0, dy0) = (pp.0 - pv.0, pp.1 - pv.1);
+    let (dx1, dy1) = (pn.0 - pv.0, pn.1 - pv.1);
+    let cross = dx1 * dy0 - dx0 * dy1;
+    if !fallback {
+        if cross > 0.0 {
+            return false;
+        } else if cross < 0.0 {
+            return true;
+        }
+    }
+    let mut sum = ring[0].0 * (ring[1].1 - ring[n - 1].1);
+    for i in 1..n - 1 {
+        sum += ring[i].0 * (ring[i + 1].1 - ring[i - 1].1);
+    }
+    sum += ring[n - 1].0 * (ring[0].1 - ring[n - 2].1);
+    sum < 0.0
+}
+
+/// A ring in map coordinates (y up) as GDAL hands it to the scanline
+/// filler: turned clockwise, as `GDALCollectRingsFromGeometry()` turns
+/// every ring, then mapped to pixel/line space by `(x - xmin) / xres` and
+/// `(ymax - y) / yres`, computed as GDAL's inverse geotransform does.
+pub fn to_pixels(
+    ring: &[(f64, f64)],
+    xmin: f64,
+    ymax: f64,
+    xres: f64,
+    yres: f64,
+) -> Vec<(f64, f64)> {
+    let map = |&(x, y): &(f64, f64)| {
+        (
+            -xmin / xres + x * (1.0 / xres),
+            -ymax / -yres + y * (1.0 / -yres),
+        )
+    };
+    if is_clockwise(ring) {
+        ring.iter().map(map).collect()
+    } else {
+        ring.iter().rev().map(map).collect()
+    }
+}
+
 /// Fill one feature into `mask` (row-major, `rows` x `cols`).
 ///
 /// A cell is filled when its centre lies inside the feature. On each row,
 /// the centre line `y + 0.5` meets the rings' edges at sorted crossings, and
 /// cells from `floor(x1 + 0.5)` up to but not including `floor(x2 + 0.5)`
-/// are filled between each pair of crossings.
+/// are filled between each pair of crossings. Like GDAL, the first and last
+/// rows and the crossings are cast to C `int`s, which on x86-64 turns values
+/// beyond its range into `i32::MIN`. The order of each ring's points
+/// matters where an edge lies along a centre line: see [`to_pixels`].
 pub fn fill_feature(mask: &mut [bool], rows: usize, cols: usize, rings: &[Vec<(f64, f64)>]) {
     debug_assert_eq!(mask.len(), rows * cols);
-    let points = rings.iter().flatten();
-    let (mut ymin, mut ymax) = (f64::INFINITY, f64::NEG_INFINITY);
+    // As GDAL finds them: from the first point, by `<` and `>`.
+    let mut points = rings.iter().flatten();
+    let Some(&(_, y0)) = points.next() else {
+        return;
+    };
+    let (mut ymin, mut ymax) = (y0, y0);
     for &(_, y) in points {
-        ymin = ymin.min(y);
-        ymax = ymax.max(y);
+        if y < ymin {
+            ymin = y;
+        }
+        if y > ymax {
+            ymax = y;
+        }
     }
-    if rows == 0 || cols == 0 || !ymin.is_finite() || !ymax.is_finite() {
+    if rows == 0 || cols == 0 {
         return;
     }
-    // GDAL truncates toward zero here, then clamps to the raster.
-    let first = (ymin as i64).max(0);
-    let last = (ymax as i64).min(rows as i64 - 1);
+    let first = i64::from(c_int(ymin)).max(0);
+    let last = i64::from(c_int(ymax)).min(rows as i64 - 1);
     let maxx = cols as i64 - 1;
     let mut fill = |row: i64, x1: i64, x2: i64| {
         // Fills cells x1..=x2 of `row`, clipped to the raster.
@@ -38,7 +130,7 @@ pub fn fill_feature(mask: &mut [bool], rows: usize, cols: usize, rings: &[Vec<(f
         }
     };
 
-    let mut crossings: Vec<f64> = Vec::new();
+    let mut crossings: Vec<i32> = Vec::new();
     for row in first..=last {
         let dy = row as f64 + 0.5;
         crossings.clear();
@@ -58,8 +150,8 @@ pub fn fill_feature(mask: &mut [bool], rows: usize, cols: usize, rings: &[Vec<(f
                     // A horizontal edge on the centre line. GDAL fills it
                     // when it runs right to left, and skips it otherwise.
                     if x_a > x_b {
-                        let h1 = (x_b + 0.5).floor() as i64;
-                        let h2 = (x_a + 0.5).floor() as i64;
+                        let h1 = i64::from(c_int((x_b + 0.5).floor()));
+                        let h2 = i64::from(c_int((x_a + 0.5).floor()));
                         if h1 <= maxx && h2 > 0 {
                             fill(row, h1, h2 - 1);
                         }
@@ -67,15 +159,15 @@ pub fn fill_feature(mask: &mut [bool], rows: usize, cols: usize, rings: &[Vec<(f
                     continue;
                 };
                 if dy < dy2 && dy >= dy1 {
-                    crossings.push((dy - dy1) * (dx2 - dx1) / (dy2 - dy1) + dx1);
+                    let x = (dy - dy1) * (dx2 - dx1) / (dy2 - dy1) + dx1;
+                    crossings.push(c_int((x + 0.5).floor()));
                 }
             }
         }
-        crossings.sort_by(f64::total_cmp);
+        crossings.sort_unstable();
         for pair in crossings.chunks_exact(2) {
-            let x1 = (pair[0] + 0.5).floor() as i64;
-            let x2 = (pair[1] + 0.5).floor() as i64;
-            if x1 <= maxx && x2 >= 0 {
+            let (x1, x2) = (i64::from(pair[0]), i64::from(pair[1]));
+            if x1 <= maxx && x2 > 0 {
                 fill(row, x1, x2 - 1);
             }
         }
