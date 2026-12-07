@@ -37,9 +37,11 @@ impl Taken {
     fn new(field: &Field, separation: f64) -> Result<Self, TryReserveError> {
         let rows = (field.rows as f64 / separation).ceil() as usize;
         let cols = (field.cols as f64 / separation).ceil() as usize;
+        // Too many blocks to count is too many to allocate.
+        let n = rows.saturating_mul(cols);
         let mut blocks = Vec::new();
-        blocks.try_reserve_exact(rows * cols)?;
-        blocks.resize(rows * cols, false);
+        blocks.try_reserve_exact(n)?;
+        blocks.resize(n, false);
         Ok(Self {
             blocks,
             rows,

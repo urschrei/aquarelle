@@ -18,6 +18,7 @@ from matplotlib.transforms import Bbox
 
 from aquarelle._artist import _seed, as_shapes
 from aquarelle._colour import to_grey
+from aquarelle._core import bilinear_resample
 from aquarelle._hachure import (
     auto_exaggeration,
     check_heights,
@@ -82,46 +83,36 @@ def sample_heights(elevation: Elevation, x: np.ndarray, y: np.ndarray) -> np.nda
     # Positions in source cells; a cell's centre is at i + 0.5.
     px = (x - xmin) / ((xmax - xmin) / cols)
     py = (ymax - y) / ((ymax - ymin) / rows)
-    sx, sy = _kernel_scale(px, axis=1), _kernel_scale(py, axis=0)
-    total = np.zeros(px.shape)
-    weight = np.zeros(px.shape)
-    known = ~np.isnan(z)
-    ix, iy = np.floor(px - 0.5), np.floor(py - 0.5)
-    dx, dy = px - 0.5 - ix, py - 0.5 - iy
-    radius_x, radius_y = int(np.ceil(1 / sx)), int(np.ceil(1 / sy))
-    for j in range(1 - radius_y, radius_y + 1):
-        wy = np.maximum(1 - np.abs(j - dy) * sy, 0)
-        row = iy + j
-        for i in range(1 - radius_x, radius_x + 1):
-            wx = np.maximum(1 - np.abs(i - dx) * sx, 0)
-            col = ix + i
-            ok = (row >= 0) & (row < rows) & (col >= 0) & (col < cols)
-            r = np.where(ok, row, 0).astype(np.intp)
-            c = np.where(ok, col, 0).astype(np.intp)
-            ok &= known[r, c]
-            w = np.where(ok, wx * wy, 0.0)
-            total += w * np.where(ok, z[r, c], 0.0)
-            weight += w
-    with np.errstate(invalid="ignore", divide="ignore"):
-        out = np.where(weight > 1e-10, total / weight, np.nan)
-    # GDAL resamples only where the cell under the point has a height.
-    cx, cy = np.floor(px), np.floor(py)
-    inside = (cx >= 0) & (cx < cols) & (cy >= 0) & (cy < rows)
-    under = np.zeros(px.shape, dtype=bool)
-    under[inside] = known[cy[inside].astype(np.intp), cx[inside].astype(np.intp)]
-    return np.where(under, out, np.nan)
+    out = bilinear_resample(
+        np.ascontiguousarray(z),
+        np.ascontiguousarray(px.ravel()),
+        np.ascontiguousarray(py.ravel()),
+        _kernel_scale(px),
+        _kernel_scale(py),
+    )
+    return out.reshape(px.shape)
 
 
-def _kernel_scale(p: np.ndarray, axis: int) -> float:
-    """Return GDAL's kernel scale along an axis of the target grid: 1 where
-    target cells are no larger than source cells, otherwise their ratio."""
-    if p.ndim != 2 or p.shape[axis] < 2:
+def _kernel_scale(p: np.ndarray) -> float:
+    """Return the kernel scale along one axis of the source: 1 where target
+    cells span no more than a source cell, otherwise the reciprocal of their
+    span.
+
+    A cell spans its steps to its neighbours in both directions of the
+    target grid, as its footprint does when the grids are not aligned. A
+    grid with one row or column has no step across it.
+    """
+    span = 0.0
+    if p.ndim == 2:
+        for axis in (0, 1):
+            if p.shape[axis] > 1:
+                step = np.abs(np.diff(p, axis=axis))
+                step = step[np.isfinite(step)]
+                if len(step):
+                    span += float(np.median(step))
+    if span <= 1:
         return 1.0
-    step = np.abs(np.diff(p, axis=axis))
-    step = step[np.isfinite(step)]
-    if len(step) == 0:
-        return 1.0
-    return float(min(1.0, 1 / max(np.median(step), 1e-12)))
+    return max(1 / span, np.finfo(np.float64).tiny)
 
 
 def _pyproj():
@@ -177,8 +168,13 @@ def hachure_strokes(heights: np.ndarray, cell: float, scale: float, s: dict) -> 
     exaggeration = s["exaggeration"]
     if exaggeration == "auto":
         exaggeration = auto_exaggeration(heights, cell_size, s["steep_slope"])
+    with np.errstate(over="ignore"):
+        heights = heights * exaggeration
+    if np.isinf(heights).any():
+        msg = f"heights times an exaggeration of {exaggeration:g} are too large"
+        raise ValueError(msg)
     lines = hachure_lines(
-        heights * exaggeration,
+        heights,
         cell_size,
         separation=2,
         min_slope=s["min_slope"],
@@ -370,8 +366,11 @@ class Hachure(Artist):
         )
         xy = to_data.transform(np.column_stack([u.ravel(), v.ravel()]))
         ex, ey = self._to_elevation()(xy[:, 0], xy[:, 1])
-        heights = sample_heights(self._elevation, np.asarray(ex), np.asarray(ey))
-        heights = heights.reshape(rows, cols)
+        heights = sample_heights(
+            self._elevation,
+            np.reshape(ex, (rows, cols)),
+            np.reshape(ey, (rows, cols)),
+        )
         to_unit = ax.transData + ax.transAxes.inverted()
         if self._mask is not None:
             mask = shapely.transform(self._mask, to_unit.transform)
@@ -392,6 +391,10 @@ class Hachure(Artist):
     def draw(self, renderer) -> None:
         """Trace the lines for the axes' current size, then draw them."""
         if not self.get_visible() or self.axes is None:
+            return
+        # Axes with no area have no room for lines.
+        if not (self.axes.bbox.width > 0 and self.axes.bbox.height > 0):
+            self.stale = False
             return
         key = self._cache_key(renderer)
         if self._cache[0] != key:

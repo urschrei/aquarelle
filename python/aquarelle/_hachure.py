@@ -9,11 +9,15 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 import numpy as np
-from scipy.ndimage import correlate
+from scipy.ndimage import correlate1d
 
 from aquarelle._core import hachure_trace
 from aquarelle._paint import check_number, session
 from aquarelle._rstats import seq_by
+
+
+#: The most steps a line may take: R's largest integer.
+_INT_MAX = 2**31 - 1
 
 
 @dataclass(frozen=True)
@@ -132,15 +136,16 @@ def hachure_lines(
     check_number("min_slope", min_slope, high=90)
     check_number("min_length", min_length)
     check_number("step", step, open_low=True)
-    if int(max_steps) != max_steps or max_steps < 0:
-        msg = "max_steps must be a non-negative integer"
+    if not (0 <= max_steps <= _INT_MAX and int(max_steps) == max_steps):
+        msg = f"max_steps must be an integer from 0 to {_INT_MAX}"
         raise ValueError(msg)
     field = slope_field(z, cell_size)
     slope = field.slope.copy()
     slope[slope < min_slope] = np.nan
     field = SlopeField(slope, field.dx, field.dy)
     x, y = hachure_seeds(z, field, separation, session(seed))
-    min_steps = max(1, int(np.ceil(min_length / step)))
+    # No line takes more than max_steps steps.
+    min_steps = int(min(max(1.0, np.ceil(min_length / step)), max_steps + 1))
     parts = hachure_trace(
         np.ascontiguousarray(field.slope),
         np.ascontiguousarray(field.dx),
@@ -191,18 +196,27 @@ def smooth_heights(z: np.ndarray, sigma: float) -> np.ndarray:
     known = ~np.isnan(z)
     if sigma <= 0 or not known.any():
         return z
-    # Cells further than the grid's size cannot reach one another.
-    radius = max(1, int(np.ceil(min(3 * sigma, max(z.shape)))))
+    # The weights exp(-(u_i + u_j) / 2) are a product of a weight for the row
+    # and one for the column, so the blur runs along each axis in turn.
+    filled = np.where(known, z, 0.0)
+    count = known.astype(np.float64)
+    for axis in (0, 1):
+        weights = _gaussian(sigma, z.shape[axis])
+        filled = correlate1d(filled, weights, axis=axis, mode="constant")
+        count = correlate1d(count, weights, axis=axis, mode="constant")
+    with np.errstate(invalid="ignore", divide="ignore"):
+        out = filled / count
+    out[~known] = np.nan
+    return out
+
+
+def _gaussian(sigma: float, n: int) -> np.ndarray:
+    """Return Gaussian weights of ``sigma`` cells out to three sigma, or to
+    the furthest of ``n`` cells, beyond which none can reach."""
+    radius = max(0, min(int(np.ceil(3 * sigma)), n - 1))
     offsets = np.arange(-radius, radius + 1)
     with np.errstate(divide="ignore", invalid="ignore", over="ignore"):
         # In R, 2 * sigma^2 underflows to 0 for a tiny sigma, and the blur is NaN.
         u = (offsets / sigma) ** 2
     u[radius] = 0
-    weights = np.exp(-(u[:, None] + u[None, :]) / 2)
-    filled = np.where(known, z, 0.0)
-    with np.errstate(invalid="ignore", divide="ignore"):
-        out = correlate(filled, weights, mode="constant") / correlate(
-            known.astype(np.float64), weights, mode="constant"
-        )
-    out[~known] = np.nan
-    return out
+    return np.exp(-u / 2)

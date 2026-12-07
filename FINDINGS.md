@@ -219,4 +219,41 @@ product and sums (16, 25) and the long-double cases left open in 31.
 42. Not emulated: R stops with "wrong sign in 'by'" when the grid is
    smaller than `separation`; here there are no seeds. Infinite heights,
    which make R stop on a NaN position, are refused.
-
+43. Review: the artist passed its grid to the sampler flattened, so the
+   kernel never widened and every height was picked, not averaged: on a DEM
+   ten times finer than the page, heights differed from the widened kernel
+   by up to 67 m. The parity fixture upsamples, so it missed this. Fixed:
+   the grid arrives 2-D; `test_the_artist_samples_its_grid_whole`.
+44. Review: the widened kernel cost one NumPy pass over the grid per tap,
+   (2 x ratio)^2 passes, so minutes at a ratio of 100, and a target with
+   cells 1e15 source cells wide never finished. Moved the kernel to Rust
+   (`resample.rs`), clipped its taps to the raster and shared points among
+   threads: 0.3 s at a ratio of 20 on a 480 x 480 grid. The NumPy loop
+   stays in the tests as the reference (`test_the_kernel_sums_its_taps`).
+45. Review, not emulated: GDAL takes the kernel's scale from the source
+   window of each chunk, cut off at the raster's edges, keeps the four-tap
+   formula while both scales are at least 0.95, and resamples a raster one
+   cell thick by nearest neighbour. Each differs from terra (up to 6 m on
+   20 m noise with Matplotlib's margins). aquarelle uses the ratio of the
+   cells' sizes everywhere, measured across the footprint of a cell when
+   the grids are turned (`test_a_turned_cell_spans_its_footprint`). The
+   reproducibility page says so.
+46. Review: `hachure_trace` panicked when `separation` made more blocks
+   than a `usize` counts (`10 / 2^32`): the product wrapped. Fixed: it
+   saturates, and the allocation fails as `MemoryError`.
+47. Review: axes with no area raised `LinAlgError` (zero size) or refused
+   a negative cell size at draw time. Fixed: they draw nothing, as
+   Matplotlib's own artists do.
+48. Review: `smoothing=10` on a 4 x 3 inch figure ran out of memory in a
+   dense 241 x 241 correlation, and `smoothing=5` took 11 s. The Gaussian's
+   weights are a product of a row's and a column's, so the blur now runs
+   along each axis in turn (`test_smoothing_is_the_whole_gaussian_blur`).
+   Where three sigma exceeds the grid, R stops with an error; here the
+   kernel covers the whole grid, as it does in R up to that point.
+49. Review: `min_length=1e300` raised `OverflowError`; R draws no lines.
+   Fixed: the step count is capped at `max_steps + 1`. `max_steps` must be
+   an R integer (R cannot allocate more), and an exaggeration that makes
+   heights overflow is refused with a message that says so.
+50. Review, kept: a constant elevation with `exaggeration="auto"` draws
+   lines on smoothing's rounding error, exaggerated by about 1e15, as R
+   does; `linewidth` is sorted, as R sorts it.

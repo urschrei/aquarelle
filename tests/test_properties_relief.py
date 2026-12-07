@@ -1,11 +1,12 @@
 """Properties of elevation sampling (Hypothesis)."""
 
 import numpy as np
+import pytest
 from hypothesis import given
 from hypothesis import strategies as st
 from hypothesis.extra.numpy import arrays
 
-from aquarelle._relief import Elevation, sample_heights
+from aquarelle._relief import Elevation, _kernel_scale, sample_heights
 
 
 @st.composite
@@ -92,3 +93,66 @@ def test_heights_are_means_of_the_heights_in_reach(grid, data):
         lo, hi = np.nanmin(near), np.nanmax(near)
         tol = 1e-9 * (1 + abs(lo) + abs(hi))
         assert lo - tol <= got[i, j] <= hi + tol
+
+
+def reference_heights(elevation, x, y, sx, sy):
+    """Sample as NumPy loops over the kernel's taps, for comparison."""
+    z = elevation.heights
+    rows, cols = z.shape
+    xmin, ymin, xmax, ymax = elevation.bounds
+    px = (x - xmin) / ((xmax - xmin) / cols)
+    py = (ymax - y) / ((ymax - ymin) / rows)
+    total, weight = np.zeros(px.shape), np.zeros(px.shape)
+    known = ~np.isnan(z)
+    ix, iy = np.floor(px - 0.5), np.floor(py - 0.5)
+    dx, dy = px - 0.5 - ix, py - 0.5 - iy
+    rx, ry = int(np.ceil(1 / sx)), int(np.ceil(1 / sy))
+    for j in range(1 - ry, ry + 1):
+        wy = np.maximum(1 - np.abs(j - dy) * sy, 0)
+        for i in range(1 - rx, rx + 1):
+            wx = np.maximum(1 - np.abs(i - dx) * sx, 0)
+            row, col = iy + j, ix + i
+            ok = (row >= 0) & (row < rows) & (col >= 0) & (col < cols)
+            r = np.where(ok, row, 0).astype(np.intp)
+            c = np.where(ok, col, 0).astype(np.intp)
+            ok &= known[r, c]
+            w = np.where(ok, wx * wy, 0.0)
+            total += w * np.where(ok, z[r, c], 0.0)
+            weight += w
+    with np.errstate(invalid="ignore", divide="ignore"):
+        out = np.where(weight > 1e-10, total / weight, np.nan)
+    cx, cy, inside = source_cell(elevation.bounds, z.shape, x, y)
+    under = np.zeros(x.shape, dtype=bool)
+    under[inside] = known[cy[inside].astype(int), cx[inside].astype(int)]
+    return np.where(under, out, np.nan)
+
+
+@given(grids(coarsest=12), st.data())
+def test_the_kernel_sums_its_taps(grid, data):
+    shape, bounds, x, y = grid
+    z = data.draw(
+        arrays(np.float64, shape, elements=st.floats(-1e3, 1e3) | st.just(np.nan))
+    )
+    elevation = Elevation(z, bounds)
+    got = sample_heights(elevation, x, y)
+    res_x = (bounds[2] - bounds[0]) / shape[1]
+    res_y = (bounds[3] - bounds[1]) / shape[0]
+    sx, sy = (
+        _kernel_scale((x - bounds[0]) / res_x),
+        _kernel_scale((bounds[3] - y) / res_y),
+    )
+    want = reference_heights(elevation, x, y, sx, sy)
+    np.testing.assert_allclose(got, want, rtol=1e-13, atol=1e-10)
+
+
+@given(st.floats(0.1, 100), st.floats(0, 2 * np.pi))
+def test_a_turned_cell_spans_its_footprint(step, angle):
+    # Cells of a grid turned by `angle` span the width of their footprint
+    # along each axis of the source.
+    u, v = np.meshgrid(np.arange(4) * step, np.arange(3) * step)
+    px = u * np.cos(angle) - v * np.sin(angle)
+    py = u * np.sin(angle) + v * np.cos(angle)
+    span_x = step * (abs(np.cos(angle)) + abs(np.sin(angle)))
+    span_y = step * (abs(np.sin(angle)) + abs(np.cos(angle)))
+    assert _kernel_scale(px) == pytest.approx(min(1, 1 / span_x), rel=1e-9)
+    assert _kernel_scale(py) == pytest.approx(min(1, 1 / span_y), rel=1e-9)
