@@ -168,3 +168,14 @@ product and sums (16, 25) and the long-double cases left open in 31.
    `[[0, 1], [1, 1]]`, reach 0.5): cells exactly at reach were not reached.
    SciPy's `distance_upper_bound` is strict; R's test is `<=`. Fixed: the
    bound is the next float above reach.
+34. Speed: `shapely.contains_xy` costs about 130 ns a cell centre with
+   GEOS 3.14's prepared point locator, which shapely builds itself for a
+   single geometry; aquarelle's own `prepare` call was redundant. Tested
+   cell by cell, rasterising the map's 2.5 million cells took 0.28 s, where
+   the GDAL-style scanline it replaced took 0.01 s. Fixed: a NumPy
+   scanline fills each row between edge crossings, and GEOS decides every
+   centre within rounding error of an edge, on a vertex or on a
+   horizontal edge, so masks equal `contains_xy`'s. Clare rasterises in
+   26 ms instead of 278 ms. A Hypothesis test snaps vertices to half-cell
+   steps, so that centres fall on edges, vertices and horizontal edges;
+   it fails if any of the three tie rules is removed.

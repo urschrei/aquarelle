@@ -141,7 +141,8 @@ def _polygons(geoms) -> np.ndarray:
 def rasterise(geoms: np.ndarray, frame: Frame) -> np.ndarray:
     """Mark the cells of ``frame`` whose centres lie inside any of ``geoms``.
 
-    A centre on a shape's boundary is outside it.
+    A centre on a shape's boundary is outside it, as for
+    :func:`shapely.contains_xy`, which decides every centre near an edge.
     """
     out = np.zeros(frame.shape, dtype=bool)
     x = frame.xmin + (np.arange(frame.cols) + 0.5) * frame.cell
@@ -152,11 +153,70 @@ def rasterise(geoms: np.ndarray, frame: Frame) -> np.ndarray:
         rows = np.flatnonzero((y > y0) & (y < y1))
         if len(cols) == 0 or len(rows) == 0:
             continue
-        shapely.prepare(geom)
-        xx, yy = np.meshgrid(x[cols], y[rows])
         block = (slice(rows[0], rows[-1] + 1), slice(cols[0], cols[-1] + 1))
-        out[block] |= shapely.contains_xy(geom, xx, yy)
+        out[block] |= _scanline(geom, x[block[1]], y[block[0]])
     return out
+
+
+def _scanline(geom, x: np.ndarray, y: np.ndarray) -> np.ndarray:
+    """Mark the centres ``(x[c], y[r])`` inside ``geom``; ``x`` rises and ``y`` falls.
+
+    Counts, for each row, the edges a ray to the right of each centre
+    crosses, with the half-open rule: an edge crosses a row if one end lies
+    above the centre and the other does not. The count is exact except where
+    a centre lies on, or within rounding error of, the boundary; GEOS
+    decides those centres.
+    """
+    coords, ring = shapely.get_coordinates(
+        shapely.get_rings(shapely.get_parts(geom)), return_index=True
+    )
+    scale = max(np.abs(coords).max(), np.abs(x).max(), np.abs(y).max())
+    if scale > 1e150:
+        # The crossings could overflow: leave every centre to GEOS.
+        xx, yy = np.meshgrid(x, y)
+        return shapely.contains_xy(geom, xx, yy)
+    same = ring[:-1] == ring[1:]
+    a, b = coords[:-1][same], coords[1:][same]
+    # Rows whose centre lies in [min(y0, y1), max(y0, y1)); -y rises.
+    lo, hi = np.minimum(a[:, 1], b[:, 1]), np.maximum(a[:, 1], b[:, 1])
+    start = np.searchsorted(-y, -hi, side="right")
+    n = np.searchsorted(-y, -lo, side="right") - start
+    edge = np.repeat(np.arange(len(a)), n)
+    row = np.arange(n.sum()) - np.repeat(np.cumsum(n) - n - start, n)
+    (x0, y0), (x1, y1), yc = a[edge].T, b[edge].T, y[row]
+    xs = x0 + (yc - y0) * (x1 - x0) / (y1 - y0)
+    # The crossing lies right of centres [0, k).
+    k = np.searchsorted(x, xs)
+    rows, cols = len(y), len(x)
+    flips = np.zeros((rows, cols + 1), dtype=np.int8)
+    np.add.at(flips, (row, 0), 1)
+    np.add.at(flips, (row, k), 1)
+    inside = (np.cumsum(flips, axis=1, dtype=np.int8)[:, :cols] & 1).astype(bool)
+    # The error in a crossing is a few units in the last place of ``scale``.
+    tol = scale * 2.0**-40
+    near = [_runs(row, xs - tol, xs + tol, x)]
+    # Vertices and horizontal edges on a row of centres: the half-open rule
+    # skips them, but a centre on them is on the boundary.
+    on = np.searchsorted(-y, -coords[:, 1])
+    hit = on < rows
+    hit[hit] = y[on[hit]] == coords[hit, 1]
+    near.append(_runs(on[hit], coords[hit, 0] - tol, coords[hit, 0] + tol, x))
+    flat = (a[:, 1] == b[:, 1]) & np.isin(a[:, 1], y)
+    xa, xb = np.minimum(a[flat, 0], b[flat, 0]), np.maximum(a[flat, 0], b[flat, 0])
+    near.append(_runs(np.searchsorted(-y, -a[flat, 1]), xa - tol, xb + tol, x))
+    r, c = np.unique(np.concatenate(near, axis=1), axis=1)
+    inside[r, c] = shapely.contains_xy(geom, x[c], y[r])
+    return inside
+
+
+def _runs(rows: np.ndarray, x0: np.ndarray, x1: np.ndarray, x: np.ndarray):
+    """Return the ``(row, col)`` pairs of centres with ``x0 <= x[col] <= x1`` in each row."""
+    start = np.searchsorted(x, x0, side="left")
+    n = np.searchsorted(x, x1, side="right") - start
+    k = np.repeat(np.arange(len(rows)), n)
+    return np.stack(
+        [rows[k], np.arange(n.sum()) - np.repeat(np.cumsum(n) - n - start, n)]
+    )
 
 
 def distance_field(mask: np.ndarray) -> np.ndarray:
