@@ -52,4 +52,4 @@ By default, later shapes are painted over earlier ones. ``blend="multiply"`` mix
 Paint in grey
 -------------
 
-``monochrome=True`` swaps each colour for a grey of the same lightness, for print.
+``monochrome=True`` swaps each colour for a grey of the same lightness, for print output.

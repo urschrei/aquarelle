@@ -75,4 +75,4 @@ Paint with a dry brush
        seed=7,
    )
 
-The thin passages fall at random, so on a chart they don't reflect the data. Use them with care.
+The thin passages fall at random, so on a chart they don't reflect the data. You should use them with care.

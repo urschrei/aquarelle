@@ -1,12 +1,12 @@
 Paint your first map
 ====================
 
-In this tutorial you'll paint the Aran Islands, wash the sea around them, and put the result on paper. You'll need aquarelle and geopandas installed.
+In this tutorial you'll paint the Aran Islands, wash the sea around them, before drawing the result on "paper". You'll need aquarelle and geopandas installed.
 
 Load the islands
 ----------------
 
-aquarelle comes with a small map of the Aran Islands (Oileáin Árann), at the mouth of Galway Bay, and the coast of County Clare beside them. Read it with geopandas, and project it to Irish Transverse Mercator so that distances are metres:
+aquarelle comes with a small map of the Aran Islands (Oileáin Árann), at the mouth of Galway Bay, and the coast of County Clare beside them. Read it with geopandas, then project it to Irish Transverse Mercator so that distances are metres:
 
 .. plot::
    :context: reset
@@ -36,7 +36,7 @@ Paint them
    aquarelle.fill(ax, islands, color="#B9794F", seed=1929)
    ax.set_aspect("equal")
 
-The paint pools, strays a little from each coast, and gathers in a rim. Each island is painted with its own noise, and the ``seed`` fixes it: run this again and you'll get the same picture.
+The paint pools, strays a little from each coast, and gathers in a rim. Each island is painted with its own noise. Using ``seed`` fixes that noise, allowing it to be reproduced exactly.
 
 Wash the sea
 ------------
@@ -57,7 +57,7 @@ Wash the sea
 Outline the coasts
 ------------------
 
-:func:`aquarelle.brush` paints lines as brush strokes. Each line is one stroke, which swells and narrows along its length and tapers at its ends. Polygons aren't lines, so pass the islands' outlines, their ``boundary``:
+:func:`aquarelle.brush` paints lines as brush strokes. Each line is a single stroke which swells and narrows along its length and tapers at its ends. Note that Polygons ar not lines, so pass the islands' outlines, their ``boundary``:
 
 .. plot::
    :context: close-figs
@@ -68,7 +68,7 @@ Outline the coasts
    aquarelle.brush(ax, islands.boundary, color="#6B4A33", width=0.5, seed=1929)
    ax.set_aspect("equal")
 
-``width`` is in millimetres too. Strokes sit above fills, as Matplotlib's lines do.
+``width`` is in millimetres too. Strokes sit **above** fills, as Matplotlib's lines do.
 
 Put it on paper
 ---------------
