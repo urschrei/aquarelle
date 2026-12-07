@@ -369,3 +369,55 @@ product and sums (16, 25) and the long-double cases left open in 31.
 75. Review, kept: points and bars are painted one unit at a time, 4-5 ms
    each, as ggwatercolor paints each feature. Ten thousand points take
    about 40 s.
+
+### Python's conventions, not ggplot2's
+
+The charts had taken ggplot2's statistics as their defaults. Users choose
+Matplotlib for its conventions, so where Matplotlib (or seaborn, for
+densities) has the function, aquarelle's now means the same, and its shapes
+come from Matplotlib or SciPy rather than from ports of R.
+
+76. Hachures kept their lines after a FuncScale's functions were swapped
+    with the same limits: the cache was keyed on the limits and the scale's
+    name. Fixed: it is keyed on the cells' centres in data coordinates,
+    which follow every change of transform, as paint's cache is.
+77. `bar()` and `barh()` counted positions given no heights, stacked bars
+    at one position, and were 0.9 of the smallest gap wide, as ggplot2's
+    `geom_bar()` and `geom_col()`. Now they are Matplotlib's: heights are
+    required, bars overlap at 0 unless `bottom` says otherwise, are 0.8
+    wide, and take `align`. Counting is one line of pandas or NumPy.
+78. `fill_between()` sorted by x and joined across missing values, as
+    ggwatercolor's ribbons. Now its outline is Matplotlib's own, from
+    `Axes.fill_between()` on scratch axes: in the order given, a gap at a
+    missing value, with `where`, `interpolate` and `step`. `fill_betweenx()`
+    is new.
+79. `stackplot()` stacked as ggplot2's `stat_align()` and
+    `position_stack()`: areas interpolated at each other's positions,
+    values below 0 stacked downwards, the first area on top (55, 61).
+    Now it is Matplotlib's `stackplot()`, called for its outlines: the
+    first area at the bottom, and `baseline`. Our ports of `stat_align()`
+    and `position_stack()` are gone, with their fixtures.
+80. `density()` was R's binned FFT `density()` over the range of the
+    sample (60, 74). Now it is seaborn's `kdeplot()`, by SciPy's
+    `gaussian_kde`: `bw_method` (Scott's rule by default), `bw_adjust`,
+    `gridsize`, `cut` and `clip`. R's rules stay as `bw_method="nrd0"` and
+    `"nrd"`; with `cut=0` and `gridsize=512` the curve is ggplot2's, to a
+    thousandth of the peak. `old_coords` is gone, with the FFT.
+81. `smooth()` fitted loess by default, which needs an optional extra, and
+    painted nothing for fewer than two distinct x. Now `method="lm"` is the
+    default, as seaborn's `regplot()` fits, on 100 points, and fewer than
+    two distinct x is an error, as for `density()`.
+82. `line()` sorted by x and joined across missing values, as
+    `geom_line()`. Now it runs in the order given and breaks at a missing
+    value, as `ax.plot()`.
+83. Charts painted ggwatercolor's fixed colours. Now they take the axes'
+    next colour, as Matplotlib's functions do. The map layer (`fill`,
+    `wash`, `brush`, `hachure`) keeps its fixed pigments, as geopandas
+    keeps one default colour.
+84. `test_stacked_areas_tile_without_overlap` and
+    `test_areas_measure_their_integrals`: Matplotlib's outlines cross or
+    touch themselves where an area falls to nothing, which GEOS refuses to
+    union. They are made valid as they come in. GEOS's `structure` method
+    lost a lobe of area 0.5 beside a spike 1e-174 wide (it reads inside
+    from the rings' orientation); the `linework` method keeps every lobe,
+    and the lines left by collapsed edges are dropped.

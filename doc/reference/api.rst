@@ -30,6 +30,8 @@ Each chart function takes the axes first, then positions as arrays, Series or co
 
 .. autofunction:: aquarelle.fill_between
 
+.. autofunction:: aquarelle.fill_betweenx
+
 .. autofunction:: aquarelle.stackplot
 
 .. autofunction:: aquarelle.density

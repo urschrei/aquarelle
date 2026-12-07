@@ -53,52 +53,71 @@ def test_a_missing_column_is_named(ax):
         aq.scatter(ax, "x", "z", data=pd.DataFrame({"x": X, "y": Y}))
 
 
-def test_bars_count_categories(ax):
-    bars = aq.bar(ax, ["b", "a", "b", "c", "b"])
-    heights = {round(b[0]): b[3] for b in shapely.bounds(bars._shapes)}
-    # Categories are numbered in order of appearance, as by ax.bar().
-    assert heights == {0: 3, 1: 1, 2: 1}
-    assert ax.get_ylim()[0] == 0
-
-
-def test_bars_are_nine_tenths_of_the_gap_wide(ax):
-    bars = aq.bar(ax, [0.0, 0.5, 2.0], [1, 2, 3])
-    widths = np.diff(shapely.bounds(bars._shapes)[:, [0, 2]]).ravel()
-    np.testing.assert_allclose(widths, 0.45)
-    bars = aq.bar(ax, [0.0, 0.5], [1, 2], width=[0.1, 0.2], bottom=1)
-    np.testing.assert_allclose(
-        shapely.bounds(bars._shapes)[:, [1, 3]], [[1, 2], [1, 3]]
+def bounds_of(rectangles):
+    """Return Matplotlib's bars as shapely's bounds."""
+    return np.array(
+        [
+            [
+                r.get_x(),
+                r.get_y(),
+                r.get_x() + r.get_width(),
+                r.get_y() + r.get_height(),
+            ]
+            for r in rectangles
+        ]
     )
 
 
-def test_counted_bars_count_zero_among_the_gaps(ax):
-    # As geom_bar(): positions 2 and 3, with 0, are 1 apart at least.
-    bars = aq.bar(ax, [2.0, 3.0, 3.0])
-    widths = np.diff(shapely.bounds(bars._shapes)[:, [0, 2]]).ravel()
-    np.testing.assert_allclose(widths, 0.9)
-    bars = aq.bar(ax, [0.25, 3.0, 3.0])
-    widths = np.diff(shapely.bounds(bars._shapes)[:, [0, 2]]).ravel()
-    np.testing.assert_allclose(widths, 0.225)
+@pytest.mark.parametrize(
+    "kwargs",
+    [
+        {},
+        {"width": [0.1, 0.2, 0.3, 0.4], "bottom": 1},
+        {"width": -0.5, "align": "edge"},
+        {"bottom": [0, 2, 0, 1]},
+    ],
+)
+def test_bars_are_matplotlibs(ax, kwargs):
+    # Bars at one position overlap, as Matplotlib's do.
+    x, height = [1.0, 1.0, 2.5, 4.0], [2.0, 3.0, -1.0, 4.0]
+    bars = aq.bar(ax, x, height, **kwargs)
+    want = bounds_of(ax.bar(x, height, **kwargs))
+    np.testing.assert_allclose(
+        np.sort(shapely.bounds(bars._shapes), axis=1), np.sort(want, axis=1)
+    )
+    sideways = aq.barh(
+        ax,
+        x,
+        height,
+        **{
+            {"width": "height", "bottom": "left"}.get(k, k): v
+            for k, v in kwargs.items()
+        },
+    )
+    np.testing.assert_allclose(
+        np.sort(shapely.bounds(sideways._shapes), axis=1),
+        np.sort(want[:, [1, 0, 3, 2]], axis=1),
+    )
 
 
-def test_bars_on_categories_are_nine_tenths_wide(ax):
+def test_bars_take_the_axes_next_colour(ax):
+    first = aq.bar(ax, [1], [1])
+    ax.bar([1], [1])
+    third = aq.bar(ax, [1], [1])
+    assert first._colours == ["#1f77b4"]
+    assert third._colours == ["#2ca02c"]
+
+
+def test_bars_refuse_an_unknown_alignment(ax):
+    with pytest.raises(ValueError, match="align must be"):
+        aq.bar(ax, [1], [1], align="left")
+
+
+def test_bars_on_categories_are_eight_tenths_wide(ax):
     aq.bar(ax, ["a", "b", "c"], [1, 2, 3])
     bars = aq.bar(ax, ["a", "c"], [1, 2])
     widths = np.diff(shapely.bounds(bars._shapes)[:, [0, 2]]).ravel()
-    np.testing.assert_allclose(widths, 0.9)
-
-
-def test_bars_at_one_position_stack(ax):
-    bars = aq.bar(ax, [1, 1, 2, 1, 1], [2, -1, 3, 1, -2])
-    np.testing.assert_allclose(
-        shapely.bounds(bars._shapes)[:, [1, 3]],
-        [[0, 2], [-1, 0], [0, 3], [2, 3], [-3, -1]],
-    )
-    # Unless told where they start, as by Matplotlib.
-    bars = aq.bar(ax, [1, 1], [2, 1], bottom=0)
-    np.testing.assert_allclose(
-        shapely.bounds(bars._shapes)[:, [1, 3]], [[0, 2], [0, 1]]
-    )
+    np.testing.assert_allclose(widths, 0.8)
 
 
 def test_bar_lengths_and_widths_take_units(ax):
@@ -133,7 +152,7 @@ def test_missing_categories_are_dropped(ax):
 def test_barh_lies_along_x(ax):
     bars = aq.barh(ax, [1, 2], [3, -1])
     np.testing.assert_allclose(
-        shapely.bounds(bars._shapes), [[0, 0.55, 3, 1.45], [-1, 1.55, 0, 2.45]]
+        shapely.bounds(bars._shapes), [[0, 0.6, 3, 1.4], [-1, 1.6, 0, 2.4]]
     )
     assert 0 in bars.sticky_edges.x
 
@@ -143,35 +162,65 @@ def test_bars_with_missing_values_are_not_painted(ax):
     assert len(bars._shapes) == 2
 
 
-def test_fill_between_takes_single_values_and_drops_gaps(ax):
-    x = np.array([3, 1, 2, np.nan, 4.0])
-    area = aq.fill_between(ax, x, [1, 2, 3, 4, np.nan], 0)
-    # Sorted by x, with incomplete rows dropped.
-    assert area._shapes[0].area == pytest.approx(0.5 * (2 + 3) + 0.5 * (3 + 1))
-    with pytest.raises(ValueError, match="one value or 5"):
-        aq.fill_between(ax, x, [1, 2])
+def matplotlibs(collection):
+    """Return the area of a Matplotlib fill, as shapely sees it."""
+    return shapely.union_all(
+        shapely.make_valid(
+            [shapely.Polygon(p.vertices) for p in collection.get_paths()]
+        )
+    )
 
 
-def outline(area):
-    """Return an area's upper and lower edges, each sorted by x."""
-    ring = shapely.get_coordinates(area)[:-1]
-    half = len(ring) // 2
-    return ring[:half], ring[half:][::-1]
+@pytest.mark.parametrize(
+    "kwargs",
+    [
+        {},
+        {"where": [True, True, False, True, True, True], "interpolate": True},
+        {"step": "mid"},
+    ],
+)
+def test_fill_between_is_matplotlibs(ax, kwargs):
+    x = np.array([0, 1, 2, 3, 4, 5.0])
+    y1 = np.array([1, -1, 2, np.nan, 3, 1.0])
+    area = aq.fill_between(ax, x, y1, 0.5, **kwargs)._shapes[0]
+    want = matplotlibs(ax.fill_between(x, y1, 0.5, **kwargs))
+    assert area.equals(want)
+    # A missing value leaves a gap.
+    assert len(shapely.get_parts(area)) >= 2
+    sideways = aq.fill_betweenx(ax, x, y1, 0.5, **kwargs)._shapes[0]
+    assert sideways.equals(matplotlibs(ax.fill_betweenx(x, y1, 0.5, **kwargs)))
 
 
-def test_stackplot_stacks_as_ggplot2(ax):
-    x = np.arange(4.0)
-    a, b = np.array([1, 2, 1, 2.0]), np.array([1, 1, np.nan, 3.0])
-    areas = aq.stackplot(ax, x, a, b, labels=["a", "b"], seed=10)
-    first, second = areas._shapes
-    # The first area is on top; the gap in b is interpolated across.
-    b_filled = np.array([1, 1, 2, 3.0])
-    top, bottom = outline(first)
-    np.testing.assert_allclose(np.interp(x, *top.T), a + b_filled)
-    np.testing.assert_allclose(np.interp(x, *bottom.T), b_filled)
-    top, bottom = outline(second)
-    np.testing.assert_allclose(np.interp(x, *top.T), b_filled)
-    np.testing.assert_allclose(bottom[:, 1], 0)
+def test_fill_between_keeps_the_order_given(ax):
+    # A curve that doubles back, as Matplotlib fills it: not sorted by x.
+    t = np.linspace(0, 2 * np.pi, 50)
+    area = aq.fill_between(ax, np.cos(t), np.sin(t), 0)._shapes[0]
+    want = matplotlibs(ax.fill_between(np.cos(t), np.sin(t), 0))
+    assert area.equals(want)
+    with pytest.raises(ValueError, match="one value or 50"):
+        aq.fill_between(ax, t, [1, 2])
+
+
+@pytest.mark.parametrize("baseline", ["zero", "sym", "wiggle", "weighted_wiggle"])
+def test_stackplot_is_matplotlibs(ax, baseline):
+    x = np.arange(5.0)
+    ys = np.array([[1, 2, 1, 2, 1], [1, 1, np.nan, 3, 2], [2, 0, 1, 1, 3.0]])
+    areas = aq.stackplot(ax, x, *ys, baseline=baseline)
+    want = ax.stackplot(x, *ys, baseline=baseline)
+    for got, collection in zip(areas._shapes, want, strict=True):
+        assert got.equals(matplotlibs(collection))
+    # A 2-D array is a series per row, as for Matplotlib.
+    rows = aq.stackplot(ax, x, ys, baseline=baseline)
+    assert all(a.equals(b) for a, b in zip(rows._shapes, areas._shapes, strict=True))
+
+
+def test_stackplot_puts_the_first_area_at_the_bottom(ax):
+    areas = aq.stackplot(
+        ax, [0, 1, 2], [1, 1, 1], [2, 2, 2], labels=["a", "b"], seed=10
+    )
+    np.testing.assert_allclose(
+        shapely.bounds(areas._shapes), [[0, 0, 2, 1], [0, 1, 2, 3]]
+    )
     # One layer, with an entry per area, whose keys share its seed.
     assert areas.seed == 10
     legend = ax.legend()
@@ -180,26 +229,6 @@ def test_stackplot_stacks_as_ggplot2(ax):
     colours = [k._colours[0] for k in legend.legend_handles]
     assert colours == areas._colours
     render(ax.figure)
-
-
-def test_stackplot_stacks_below_zero_downwards(ax):
-    x = np.array([0.0, 1, 2])
-    areas = aq.stackplot(ax, x, [1, -1, -2.0], [1, 1, 1.0], reverse=True)
-    first, second = areas._shapes
-    # Below 0, the first area hangs from 0, and the second does not rest on
-    # it; above 0, with reverse, the first is innermost.
-    assert first.bounds[1] == pytest.approx(-2) and second.bounds[1] >= 0
-    assert outline(second)[1][0, 1] == pytest.approx(1)
-    # The first crosses 0 at x = 0.5, where its outline meets 0.
-    assert np.isclose(shapely.get_coordinates(first), [0.5, 0]).all(axis=1).any()
-
-
-def test_stackplot_pads_areas_within_their_own_range(ax):
-    areas = aq.stackplot(ax, [0.0, 1, 2, 3], [1, 1, np.nan, np.nan], [1, 1, 1, 1.0])
-    short, long = areas._shapes
-    assert short.bounds[2] == pytest.approx(1, abs=0.01)
-    assert long.bounds[0] == pytest.approx(0, abs=0.01)
-    assert long.bounds[2] == pytest.approx(3, abs=0.01)
 
 
 def test_stackplot_takes_one_colour_or_label(ax):
@@ -217,14 +246,30 @@ def test_stackplot_takes_one_colour_or_label(ax):
 @pytest.mark.parametrize(("scale", "total"), [("density", 1), ("count", 200)])
 def test_density_areas_integrate_to_their_scale(ax, scale, total):
     x = np.random.default_rng(0).normal(size=200)
-    area = aq.density(ax, x, scale=scale, n=2048)
-    # The range of the sample holds nearly all of the density.
-    assert area._shapes[0].area == pytest.approx(total, rel=0.03)
+    area = aq.density(ax, x, scale=scale, gridsize=2048)
+    # Three bandwidths past the values hold nearly all of the density.
+    assert area._shapes[0].area == pytest.approx(total, rel=1e-3)
+
+
+def test_density_is_scipys_as_seaborn_takes_it(ax):
+    from scipy import stats  # noqa: PLC0415 (only here)
+
+    x = np.random.default_rng(2).normal(size=50)
+    area = aq.density(ax, x, bw_adjust=0.5, gridsize=64)._shapes[0]
+    estimate = stats.gaussian_kde(x)
+    estimate.set_bandwidth(estimate.factor * 0.5)
+    bw = np.sqrt(estimate.covariance[0, 0])
+    grid = np.linspace(x.min() - 3 * bw, x.max() + 3 * bw, 64)
+    top = shapely.get_coordinates(area)[: len(grid)]
+    np.testing.assert_allclose(top, np.column_stack([grid, estimate(grid)]))
+    # Clipped, it runs no further than asked.
+    area = aq.density(ax, x, clip=(0, None), cut=0)._shapes[0]
+    assert area.bounds[0] >= 0
 
 
 def test_scaled_density_peaks_at_one(ax):
     x = np.random.default_rng(1).gamma(2, size=100)
-    area = aq.density(ax, x, scale="scaled", orientation="horizontal")
+    area = aq.density(ax, x, scale="scaled", orientation="horizontal", cut=0)
     x0, y0, x1, y1 = area._shapes[0].bounds
     assert (x0, x1) == (0, pytest.approx(1))
     assert (y0, y1) == pytest.approx((x.min(), x.max()))
@@ -234,16 +279,17 @@ def test_scaled_density_peaks_at_one(ax):
 @pytest.mark.parametrize(
     ("kwargs", "error", "match"),
     [
-        ({"x": [1.0]}, ValueError, "at least 2"),
-        ({"x": X, "n": 10.0}, TypeError, "whole number"),
-        ({"x": X, "n": 0}, ValueError, "at least 1"),
+        ({"x": [1.0]}, ValueError, "two different values"),
+        ({"x": [2.0, 2.0]}, ValueError, "two different values"),
+        ({"x": X, "gridsize": 10.0}, TypeError, "whole number"),
+        ({"x": X, "gridsize": 1}, ValueError, "at least 2"),
         ({"x": X, "weights": [1, 1, 1, 1, 1, np.nan]}, ValueError, "finite"),
         ({"x": X, "weights": [1, 1, 1, 1, 1, -1]}, ValueError, "negative"),
         ({"x": X, "weights": np.zeros(6)}, ValueError, "all be zero"),
         ({"x": X, "scale": "area"}, ValueError, "scale must be"),
-        ({"x": X, "bw": "silverman"}, ValueError, "bw must be"),
-        ({"x": X, "bw": -1}, ValueError, "positive"),
-        ({"x": X, "bw": 1e-200, "adjust": 1e-200}, ValueError, "too small"),
+        ({"x": X, "bw_method": "sj"}, ValueError, "bw_method must be"),
+        ({"x": X, "bw_adjust": 0}, ValueError, "positive"),
+        ({"x": X, "cut": -1}, ValueError, "at least 0"),
         ({"x": X, "weights": [1, 2]}, ValueError, "length of x"),
         ({"x": X, "orientation": "up"}, ValueError, "orientation"),
     ],
@@ -260,11 +306,13 @@ def test_density_drops_missing_values_with_their_weights(ax):
     assert shapely.equals_exact(area._shapes[0], want._shapes[0])
 
 
-def test_line_runs_in_order_of_x(ax):
-    stroke = aq.line(ax, [3, 1, np.nan, 2], [0, 1, 5, 2])
-    np.testing.assert_array_equal(
-        shapely.get_coordinates(stroke._shapes[0]), [[1, 1], [2, 2], [3, 0]]
-    )
+def test_line_runs_in_the_order_given_and_breaks_at_gaps(ax):
+    stroke = aq.line(ax, [3, 1, 2, np.nan, 4, 5, np.nan, 6], [0, 1, 2, 5, 1, 1, 0, 0])
+    parts = [shapely.get_coordinates(p) for p in stroke._shapes]
+    # As ax.plot(): a lone point between gaps draws nothing.
+    np.testing.assert_array_equal(parts[0], [[3, 0], [1, 1], [2, 2]])
+    np.testing.assert_array_equal(parts[1], [[4, 1], [5, 1]])
+    assert len(parts) == 2
 
 
 def test_dates_go_through_matplotlibs_units(ax):
@@ -292,15 +340,16 @@ def test_smooth_lm_band_holds_the_line(ax):
 
 
 def test_smooth_is_evaluated_at_n_points_on_any_x(ax):
-    # Positions reach ggplot2's statistics as doubles, integers too.
-    smooth = aq.smooth(ax, np.array([1, 2, 2, 4, 7]), [1, 2, 3, 3, 5], method="lm")
+    smooth = aq.smooth(ax, np.array([1, 2, 2, 4, 7]), [1, 2, 3, 3, 5])
     line = shapely.get_coordinates(smooth._shapes[1])
-    np.testing.assert_allclose(line[:, 0], np.linspace(1, 7, 80))
+    np.testing.assert_allclose(line[:, 0], np.linspace(1, 7, 100))
 
 
-def test_smooth_of_one_distinct_x_paints_nothing(ax):
-    assert len(aq.smooth(ax, [2.0, 2.0, 2.0], [1, 2, 3], method="lm")._shapes) == 0
-    assert len(aq.smooth(ax, [1.0], [1.0], method="lm")._shapes) == 0
+def test_smooth_of_one_distinct_x_is_refused(ax):
+    with pytest.raises(ValueError, match="two different x"):
+        aq.smooth(ax, [2.0, 2.0, 2.0], [1, 2, 3])
+    with pytest.raises(ValueError, match="two different x"):
+        aq.smooth(ax, [1.0], [1.0])
 
 
 def test_lm_of_x_that_barely_varies_is_the_mean(ax):
@@ -311,7 +360,7 @@ def test_lm_of_x_that_barely_varies_is_the_mean(ax):
 
 
 def test_smooth_key_shows_the_band_it_was_asked_for(ax):
-    # Two points: an lm line with no band, but se = True, as ggplot2's key.
+    # Two points: an lm line with no band, but se = True, so the key has one.
     smooth = aq.smooth(ax, [1.0, 2.0], [1.0, 2.0], method="lm", label="fit")
     assert not smooth._has_band
     key = smooth._legend_key(10, 5)
@@ -322,7 +371,7 @@ def test_smooth_key_shows_the_band_it_was_asked_for(ax):
 def test_loess_without_scikit_misc_says_what_to_do(ax, monkeypatch):
     monkeypatch.setitem(sys.modules, "skmisc.loess", None)
     with pytest.raises(ImportError, match=r"aquarelle\[smooth\]"):
-        aq.smooth(ax, X, Y)
+        aq.smooth(ax, X, Y, method="loess")
 
 
 @pytest.mark.parametrize(
@@ -343,7 +392,7 @@ def test_smooth_refuses_bad_input(ax, kwargs, error, match):
 def test_loess_refuses_a_span_too_small_to_fit(ax):
     pytest.importorskip("skmisc")
     with pytest.raises(ValueError, match="span is too small for 6 points"):
-        aq.smooth(ax, X, Y, span=0.1)
+        aq.smooth(ax, X, Y, method="loess", span=0.1)
 
 
 def test_loess_warns_and_leaves_out_a_band_it_cannot_estimate(ax):
@@ -351,7 +400,7 @@ def test_loess_warns_and_leaves_out_a_band_it_cannot_estimate(ax):
     x = np.array([1.0, 1, 1, 2, 2, 2, 3, 3, 3, 4])
     y = np.sin(x) + np.arange(10) / 10
     with pytest.warns(aq.LoessWarning):
-        smooth = aq.smooth(ax, x, y)
+        smooth = aq.smooth(ax, x, y, method="loess")
     assert len(smooth._shapes) == 1
 
 

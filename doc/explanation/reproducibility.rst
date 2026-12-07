@@ -35,13 +35,10 @@ Hachures are traced as ggwatercolor traces them: from the same heights, a seed g
 * The ground under a millimetre of the page is measured on the WGS 84 ellipsoid. sf measures on a sphere, about 0.3% shorter across a parallel in Ireland. With ``exaggeration="auto"`` the difference cancels
 * A cell of unknown height has no slope. In ggwatercolor it can take one from its neighbours, so a line can cross a gap one cell wide in a mask
 
-The statistics of charts are computed as ggplot2 computes them, with these differences:
+Charts are Matplotlib's, not ggplot2's: where Matplotlib has a function of the same name, aquarelle's means the same, and its shapes come from Matplotlib; densities are seaborn's, computed by SciPy. Only the paint is ggwatercolor's. Some statistics can still be drawn as ggplot2 draws them:
 
-* Bandwidths are R's ``bw.nrd0()`` and ``bw.nrd()``, and the density is R's ``density()``: the sample binned onto a grid and convolved with the kernel by FFT, on the grid R uses from 4.4. With ``old_coords=True`` (:func:`~aquarelle.density`'s, as R's ``old.coords = TRUE``), the grid of R 4.3 and before, it matches R 4.3 to rounding; the two grids differ by about a thousandth of the peak
+* With ``bw_method="nrd0"`` (or ``"nrd"``), ``cut=0`` and ``gridsize=512``, :func:`~aquarelle.density` draws ggplot2's curve. The bandwidths are R's ``bw.nrd0()`` and ``bw.nrd()`` to rounding. R bins the sample before it smooths it, and SciPy does not, so the densities agree to about a thousandth of the peak
 * Straight lines and their bands match R's ``lm()`` and ``predict()`` to rounding. Loess is R's own Fortran, through scikit-misc, and matches as closely
-* ggplot2 fits a generalised additive model to 1000 points or more; aquarelle fits loess unless asked for ``method="lm"``
-* A bar's width follows ggplot2 4's ``resolution()``, which ignores gaps under about 1.5e-8, so bars that close overlap, as they do in R
-* Bars and areas stack as ``position_stack()`` stacks them, and areas are aligned as ``stat_align()`` aligns them; both match ggplot2's ``layer_data()`` to rounding
 * Where loess warns, R carries on and computes a band from the warned fit; scikit-misc refuses, and aquarelle leaves the band out
 
 How this is checked

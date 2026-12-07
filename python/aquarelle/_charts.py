@@ -3,15 +3,20 @@
 Each function takes the axes first, as :func:`~aquarelle.fill` does, then
 positions as arrays, Series, or column names of ``data`` (any data frame
 narwhals reads, such as pandas or polars, or a dict). Categories and dates
-go through Matplotlib's units, as they do for ``ax.bar()``. Lengths on the
-page are in mm, and the defaults are ggwatercolor's.
+go through Matplotlib's units, as they do for ``ax.bar()``.
+
+Where Matplotlib has a function of the same name, a call means what it
+means there, and the shapes are Matplotlib's own; densities are seaborn's.
+What is the medium's own: lengths on the page are in mm, and paint has a
+typical opacity rather than none.
 """
 
 from __future__ import annotations
 
 import numpy as np
 import shapely
-from matplotlib.category import StrCategoryConverter
+from matplotlib import cbook
+from matplotlib.figure import Figure
 
 from aquarelle import _stats
 from aquarelle._artist import Brush, Paint, Painted, _add
@@ -34,13 +39,10 @@ def _xy(ax, x, y, data, *, names=("x", "y")) -> tuple[np.ndarray, np.ndarray]:
 
 
 def _ribbon(x, lo, hi, *, along: str = "x") -> shapely.Polygon:
-    """Return the outline between ``lo`` and ``hi`` over ``x``, as
-    ggwatercolor's ``ribbon_vertices()``: incomplete rows dropped, ``x``
-    sorted."""
+    """Return the outline between ``lo`` and ``hi`` over ``x``, which is
+    sorted; rows with a missing value are dropped."""
     keep = np.isfinite(x) & np.isfinite(lo) & np.isfinite(hi)
     x, lo, hi = x[keep], lo[keep], hi[keep]
-    order = np.argsort(x, kind="stable")
-    x, lo, hi = x[order], lo[order], hi[order]
     if len(x) < 2:
         return shapely.Polygon()
     ring = np.column_stack([np.r_[x, x[::-1]], np.r_[hi, lo[::-1]]])
@@ -76,81 +78,73 @@ def _from_data(value, data, name: str):
     return value
 
 
-def _categorical(ax, axis: str) -> bool:
-    """Whether ``axis`` of ``ax`` holds categories."""
-    which = ax.xaxis if axis == "x" else ax.yaxis
-    return isinstance(which.get_converter(), StrCategoryConverter)
+def _next_fill_colour(ax, color):
+    """``color``, or the next of the axes' colours, as Matplotlib's fills
+    take it."""
+    return ax._get_patches_for_fill.get_next_color() if color is None else color
+
+
+def _next_line_colour(ax, color):
+    """``color``, or the next of the axes' colours, as Matplotlib's lines
+    take it."""
+    return ax._get_lines.get_next_color() if color is None else color
 
 
 def bar(
     ax,
     x,
-    height=None,
-    *,
-    data=None,
-    width=None,
+    height,
+    width=0.8,
     bottom=None,
-    color="#B9794F",
+    *,
+    align: str = "center",
+    data=None,
+    color=None,
     alpha=0.5,
     **kwargs,
 ) -> Paint:
-    """Paint vertical bars on ``ax``, as ggwatercolor's ``geom_col_watercolor()``.
+    """Paint vertical bars on ``ax``, as :meth:`matplotlib.axes.Axes.bar`.
 
     :param x: positions of the bars
-    :param height: heights, or ``None`` to count how often each ``x`` occurs,
-        as ``geom_bar()`` does
-    :param data: a data frame whose columns ``x`` and ``height`` name
-    :param width: widths in data units. By default, 0.9 times the smallest
-        gap between positions (counting 0 as a position for counts, as
-        ``geom_bar()`` does), or 0.9 on an axis of categories.
-    :param bottom: where the bars start, one value or one per bar. By
-        default, bars at the same position are stacked from 0 in the order
-        given, those below 0 downwards, as ggplot2 stacks them.
+    :param height: heights
+    :param width: widths in data units, one value or one per bar
+    :param bottom: where the bars start, one value or one per bar; 0 by
+        default. To stack bars, start each at the top of those below.
+    :param align: ``"center"`` to centre the bars on ``x``, or ``"edge"``
+        to start them there (and end them there, with a negative width)
+    :param data: a data frame whose columns the other arguments may name
     :param color: one colour, or one per bar, or a column of ``data``
-        holding colours
+        holding colours; the axes' next colour by default
     :param alpha: typical opacity, one value or one per bar, or a column of
         ``data``
     :param kwargs: the arguments of :class:`~aquarelle.Paint`, and
         ``label`` for a legend
     """
-    return _bars(ax, x, height, data, width, bottom, color, alpha, "x", kwargs)
+    return _bars(ax, x, height, data, width, bottom, align, color, alpha, "x", kwargs)
 
 
 def barh(
     ax,
     y,
-    width=None,
-    *,
-    data=None,
-    height=None,
+    width,
+    height=0.8,
     left=None,
-    color="#B9794F",
+    *,
+    align: str = "center",
+    data=None,
+    color=None,
     alpha=0.5,
     **kwargs,
 ) -> Paint:
-    """Paint horizontal bars on ``ax``; see :func:`bar`.
+    """Paint horizontal bars on ``ax``, as :meth:`matplotlib.axes.Axes.barh`;
+    see :func:`bar`.
 
     :param y: positions of the bars
-    :param width: lengths, or ``None`` to count how often each ``y`` occurs
-    :param height: thicknesses in data units, by default as :func:`bar`'s
-        widths
-    :param left: where the bars start; by default, stacked from 0
+    :param width: lengths
+    :param height: thicknesses in data units
+    :param left: where the bars start; 0 by default
     """
-    return _bars(ax, y, width, data, height, left, color, alpha, "y", kwargs)
-
-
-def _stacked(at: np.ndarray, length: np.ndarray) -> np.ndarray:
-    """Return where each bar starts when bars at the same position are
-    stacked in order, those below 0 downwards, as ``position_stack()``."""
-    base = np.zeros(len(at))
-    ok = np.flatnonzero(np.isfinite(at) & np.isfinite(length))
-    _, inverse, counts = np.unique(at[ok], return_inverse=True, return_counts=True)
-    tops: dict[tuple[float, bool], float] = {}
-    for i in ok[counts[inverse] > 1]:
-        key = (at[i], bool(length[i] < 0))
-        base[i] = tops.get(key, 0.0)
-        tops[key] = base[i] + length[i]
-    return base
+    return _bars(ax, y, width, data, height, left, align, color, alpha, "y", kwargs)
 
 
 def _boxes(lo, base, hi, end, along: str, steps: int) -> np.ndarray:
@@ -168,64 +162,133 @@ def _boxes(lo, base, hi, end, along: str, steps: int) -> np.ndarray:
     return shapely.polygons(np.concatenate([ring, ring[:, :1]], axis=1))
 
 
-def _bars(ax, at, length, data, thickness, base, color, alpha, along, kwargs):
+def _bars(ax, at, length, data, thickness, base, align, color, alpha, along, kwargs):
+    if align not in ("center", "edge"):
+        msg = f"align must be 'center' or 'edge', not {align!r}"
+        raise ValueError(msg)
     across = "y" if along == "x" else "x"
     raw_at = column(at, data, along)
     at = positions(ax, raw_at, along)
-    # A position and its float, from which widths with units are measured.
-    first = np.flatnonzero(np.isfinite(at))[:1]
-    start, converted_start = raw_at[first], at[first]
-    counted = length is None
-    if counted:
-        at, counts = _stats.counts(at)
-        length = counts.astype(np.float64)
     n = len(at)
-    stack = base is None
-    raw_base = np.zeros(1) if stack else column(base, data, "bottom")
+    raw_base = np.zeros(1) if base is None else column(base, data, "bottom")
     base = _broadcast(positions(ax, raw_base, across), n, "bottom")
-    if not counted:
-        raw_length = column(length, data, "height")
-        if len(raw_length) != n:
-            msg = f"positions and lengths must have the same length, not {n} and {len(raw_length)}"
-            raise ValueError(msg)
-        length = lengths(ax, raw_length, raw_base, base, across)
-    if stack:
-        base = _stacked(at, length)
-    if thickness is None:
-        if _categorical(ax, along):
-            thickness = 0.9
-        else:
-            thickness = 0.9 * _stats.resolution(at, zero=counted)
-    else:
-        thickness = lengths(ax, thickness, start, converted_start, along)
-    thickness = _broadcast(thickness, n, "width")
-    lo, hi = at - thickness / 2, at + thickness / 2
+    raw_length = column(length, data, "height" if along == "x" else "width")
+    if len(raw_length) == 1:
+        raw_length = np.repeat(raw_length, n)
+    if len(raw_length) != n:
+        msg = f"positions and lengths must have the same length, not {n} and {len(raw_length)}"
+        raise ValueError(msg)
+    length = lengths(ax, raw_length, raw_base, base, across)
+    thickness = _broadcast(
+        lengths(ax, column(thickness, data, "width"), raw_at, at, along), n, "width"
+    )
+    lo = at - thickness / 2 if align == "center" else at
+    hi = lo + thickness
     end = base + length
     # Bars with a missing position or length are not drawn.
     good = np.isfinite(np.column_stack([lo, hi, base, end])).all(axis=1)
     boxes = np.full(n, shapely.Polygon(), dtype=object)
     steps = 1 if ax.transData.is_separable else _CURVED_STEPS
     boxes[good] = _boxes(lo[good], base[good], hi[good], end[good], along, steps)
-    color, alpha = _from_data(color, data, "color"), _from_data(alpha, data, "alpha")
+    color = _next_fill_colour(ax, _from_data(color, data, "color"))
+    alpha = _from_data(alpha, data, "alpha")
     return _on(ax, Paint(boxes, color, alpha, **kwargs), across, base)
 
 
+def _matplotlibs(method: str, *args, **kwargs) -> list[shapely.MultiPolygon]:
+    """Return the areas Matplotlib's ``Axes.<method>`` fills, one per
+    collection it makes, in data coordinates.
+
+    The shapes are Matplotlib's own: its handling of ``where``,
+    ``interpolate``, ``step``, missing values and stacking. Where an outline
+    crosses or touches itself, as where an area falls to nothing, it is made
+    valid, as Matplotlib fills it.
+    """
+    scratch = Figure().add_subplot()
+    result = getattr(scratch, method)(*args, **kwargs)
+    collections = result if isinstance(result, list) else [result]
+    areas = []
+    for c in collections:
+        rings = [
+            shapely.Polygon(p.vertices) for p in c.get_paths() if len(p.vertices) >= 4
+        ]
+        # GEOS's linework method keeps every lobe, however thin; edges that
+        # collapse to lines are left out.
+        parts = shapely.get_parts(shapely.get_parts(shapely.make_valid(rings)))
+        polygons = parts[shapely.get_type_id(parts) == shapely.GeometryType.POLYGON]
+        areas.append(shapely.MultiPolygon(list(polygons)))
+    return areas
+
+
+def _between(
+    ax, t_axis, t, f1, f2, where, interpolate, step, data, color, alpha, kwargs
+):
+    f_axis = "y" if t_axis == "x" else "x"
+    t = positions(ax, column(t, data, t_axis), t_axis)
+    f1, f2 = (
+        _broadcast(positions(ax, column(f, data, name), f_axis), len(t), name)
+        for f, name in ((f1, f"{f_axis}1"), (f2, f"{f_axis}2"))
+    )
+    if where is not None:
+        where = column(where, data, "where").astype(bool)
+    method = "fill_between" if t_axis == "x" else "fill_betweenx"
+    (area,) = _matplotlibs(
+        method, t, f1, f2, where=where, interpolate=interpolate, step=step
+    )
+    color = _next_fill_colour(ax, color)
+    return _add(ax, Paint([area], color, alpha, **kwargs))
+
+
 def fill_between(
-    ax, x, y1, y2=0, *, data=None, color="#B9794F", alpha=0.5, **kwargs
+    ax,
+    x,
+    y1,
+    y2=0,
+    where=None,
+    interpolate: bool = False,
+    step=None,
+    *,
+    data=None,
+    color=None,
+    alpha=0.5,
+    **kwargs,
 ) -> Paint:
-    """Paint the area between ``y1`` and ``y2`` over ``x``, as ggwatercolor
-    paints ribbons. Points with a missing value are dropped.
+    """Paint the area between ``y1`` and ``y2`` over ``x``, as
+    :meth:`matplotlib.axes.Axes.fill_between`: missing values leave gaps.
 
     :param x, y1, y2: arrays, or column names of ``data``; ``y1`` and
         ``y2`` may be one value
+    :param where: paint only where this is true
+    :param interpolate: with ``where``, run the area to where ``y1`` and
+        ``y2`` cross
+    :param step: ``"pre"``, ``"post"`` or ``"mid"`` to paint steps
+    :param color: the axes' next colour by default
     :param kwargs: the arguments of :class:`~aquarelle.Paint`
     """
-    x = positions(ax, column(x, data, "x"), "x")
-    y1, y2 = (
-        _broadcast(positions(ax, column(y, data, name), "y"), len(x), name)
-        for y, name in ((y1, "y1"), (y2, "y2"))
+    return _between(
+        ax, "x", x, y1, y2, where, interpolate, step, data, color, alpha, kwargs
     )
-    return _add(ax, Paint([_ribbon(x, y2, y1)], color, alpha, **kwargs))
+
+
+def fill_betweenx(
+    ax,
+    y,
+    x1,
+    x2=0,
+    where=None,
+    interpolate: bool = False,
+    step=None,
+    *,
+    data=None,
+    color=None,
+    alpha=0.5,
+    **kwargs,
+) -> Paint:
+    """Paint the area between ``x1`` and ``x2`` over ``y``, as
+    :meth:`matplotlib.axes.Axes.fill_betweenx`; see :func:`fill_between`."""
+    return _between(
+        ax, "y", y, x1, x2, where, interpolate, step, data, color, alpha, kwargs
+    )
 
 
 def _one_or_each(values, n: int, name: str) -> list:
@@ -245,41 +308,38 @@ def stackplot(
     ax,
     x,
     *ys,
-    data=None,
-    colors=None,
     labels=(),
+    colors=None,
+    baseline: str = "zero",
+    data=None,
     alpha=0.5,
-    reverse: bool = False,
     **kwargs,
 ) -> Paint:
-    """Paint areas stacked on each other over ``x``, as ggwatercolor's
-    ``geom_area_watercolor()`` does by default.
+    """Paint areas stacked on each other over ``x``, as
+    :meth:`matplotlib.axes.Axes.stackplot`: the first area at the bottom.
 
-    As ggplot2 stacks areas, each is interpolated at the others' positions
-    and where any crosses 0, within its own range; values above 0 are
-    stacked upwards from 0 and those below downwards; and the first area is
-    outermost. Points with a missing value are dropped.
-
-    :param ys: one series per area
-    :param colors: one colour, or one per area; Matplotlib's cycle by default
+    :param ys: one series per area, or a 2-D array of them, one per row
     :param labels: a legend label per area, from the first
+    :param colors: one colour, or one per area; the axes' next colours by
+        default
+    :param baseline: ``"zero"``, ``"sym"``, ``"wiggle"`` or
+        ``"weighted_wiggle"``, as Matplotlib's
     :param alpha: typical opacity, one value or one per area
-    :param reverse: stack the first area innermost, as Matplotlib does
     :param kwargs: the arguments of :class:`~aquarelle.Paint`. The areas
         are painted together, area ``i`` (from 1) with
-        ``unit_seed(seed, i)``, as one layer of ggwatercolor paints its
-        groups.
+        ``unit_seed(seed, i)``.
     """
     x = positions(ax, column(x, data, "x"), "x")
-    k = len(ys)
     series = []
     for i, values in enumerate(ys):
-        y = positions(ax, column(values, data, f"ys[{i}]"), "y")
-        if len(y) != len(x):
-            msg = f"each series must have the length of x, {len(x)}, not {len(y)}"
-            raise ValueError(msg)
-        keep = np.isfinite(x) & np.isfinite(y)
-        series.append((x[keep], y[keep]))
+        rows = np.asarray(values) if np.ndim(values) == 2 else [values]
+        for row in rows:
+            y = positions(ax, column(row, data, f"ys[{i}]"), "y")
+            if len(y) != len(x):
+                msg = f"each series must have the length of x, {len(x)}, not {len(y)}"
+                raise ValueError(msg)
+            series.append(y)
+    k = len(series)
     if colors is None:
         colors = [ax._get_lines.get_next_color() for _ in range(k)]
     colors = _one_or_each(colors, k, "colors")
@@ -288,14 +348,13 @@ def stackplot(
     if len(labels) > k:
         msg = f"labels has {len(labels)} labels for {k} areas"
         raise ValueError(msg)
-    areas = _stats.stack_areas(_stats.align_areas(series), reverse=reverse)
-    shapes = [shapely.Polygon() if a is None else _ribbon(*a) for a in areas]
+    shapes = _matplotlibs("stackplot", x, *series, baseline=baseline) if k else []
     painted = Paint(shapes, colors, alphas, **kwargs)
     keys = [
         Painted(painted, label=label, color=colors[i], alpha=alphas[i])
         for i, label in enumerate(labels)
     ]
-    return _on(ax, painted, "y", [0], keys)
+    return _on(ax, painted, "y", [0] if baseline == "zero" else [], keys)
 
 
 def density(
@@ -304,34 +363,39 @@ def density(
     *,
     data=None,
     weights=None,
-    bw="nrd0",
-    adjust: float = 1,
-    n: int = 512,
+    bw_method="scott",
+    bw_adjust: float = 1,
+    gridsize: int = 200,
+    cut: float = 3,
+    clip=None,
     scale: str = "density",
-    color="#B9794F",
-    alpha=0.5,
     orientation: str = "vertical",
-    old_coords: bool = False,
+    color=None,
+    alpha=0.5,
     **kwargs,
 ) -> Paint:
     """Paint a Gaussian kernel density estimate of ``x`` as an area, as
-    ggwatercolor's ``geom_density_watercolor()``, computed as R's
-    ``density()``.
+    seaborn's ``kdeplot(fill=True)`` computes it, by SciPy's
+    :class:`~scipy.stats.gaussian_kde`.
 
-    :param x: the sample; missing values are dropped
+    :param x: the sample; missing values are dropped, with their weights
     :param weights: a weight per value, or ``None`` for equal weights; they
-        must be finite and not negative, and are scaled to sum to 1
-    :param bw: a bandwidth, or the rule that picks one: ``"nrd0"``
-        (Silverman's, R's default) or ``"nrd"`` (Scott's)
-    :param adjust: a multiple of the bandwidth
-    :param n: how many points the estimate is evaluated at, across the
-        range of ``x``
+        must be finite and not negative
+    :param bw_method: the bandwidth, as SciPy's: ``"scott"``,
+        ``"silverman"``, a multiple of the sample's standard deviation, or
+        a function of the estimate; or one of R's rules, ``"nrd0"`` or
+        ``"nrd"``
+    :param bw_adjust: a multiple of the bandwidth
+    :param gridsize: how many points the estimate is evaluated at
+    :param cut: how many bandwidths past the extreme values the estimate
+        runs; with ``cut=0``, ``gridsize=512`` and ``bw_method="nrd0"``,
+        the curve is ggplot2's
+    :param clip: the lowest and highest values the estimate may run to
     :param scale: ``"density"``; ``"count"``, the density times the number
         of values; or ``"scaled"``, the density over its maximum
     :param orientation: ``"vertical"`` for a density over x, or
         ``"horizontal"`` for one over y
-    :param old_coords: use the grid of R's ``density()`` before R 4.4,
-        as R's ``old.coords = TRUE`` does
+    :param color: the axes' next colour by default
     :param kwargs: the arguments of :class:`~aquarelle.Paint`
     """
     if orientation not in ("vertical", "horizontal"):
@@ -349,40 +413,42 @@ def density(
         if len(w) != len(values):
             msg = f"weights must have the length of x, {len(values)}, not {len(w)}"
             raise ValueError(msg)
-        # Values that are missing go with their weights, as in ggplot2.
-        w = _stats.check_weights(w[keep])
+        w = w[keep]
     values = values[keep]
-    if len(values) < 2:
-        msg = "density needs at least 2 values"
-        raise ValueError(msg)
     grid, d = _stats.kde(
-        values, w, bw=bw, adjust=adjust, n=n, old_coords=bool(old_coords)
+        values,
+        w,
+        bw_method=bw_method,
+        bw_adjust=bw_adjust,
+        gridsize=gridsize,
+        cut=cut,
+        clip=clip,
     )
     if scale == "count":
         d = d * len(values)
     elif scale == "scaled":
         d = d / d.max()
     band = _ribbon(grid, np.zeros_like(d), d, along=along)
+    color = _next_fill_colour(ax, color)
     return _on(
         ax, Paint([band], color, alpha, **kwargs), "y" if along == "x" else "x", 0
     )
 
 
-def line(
-    ax, x, y, *, data=None, color="#4E9DB5", alpha=0.7, width=1.2, **kwargs
-) -> Brush:
-    """Paint a line through the points in order of ``x`` as one brush
-    stroke, as ggwatercolor's ``geom_line_watercolor()``. Points with a
-    missing value are dropped.
+def line(ax, x, y, *, data=None, color=None, alpha=0.7, width=1.2, **kwargs) -> Brush:
+    """Paint a line through the points in the order given, as
+    :meth:`matplotlib.axes.Axes.plot` draws one: a missing value breaks it,
+    and each unbroken run is a brush stroke.
 
+    :param color: the axes' next colour by default
     :param width: typical width of the stroke in mm
     :param kwargs: the arguments of :class:`~aquarelle.Brush`
     """
     x, y = _xy(ax, x, y, data)
-    keep = np.isfinite(x) & np.isfinite(y)
-    order = np.argsort(x[keep], kind="stable")
-    path = np.column_stack([x[keep][order], y[keep][order]])
-    return _add(ax, Brush([path], color, alpha, width=width, **kwargs))
+    runs = cbook.contiguous_regions(np.isfinite(x) & np.isfinite(y))
+    paths = [np.column_stack([x[a:b], y[a:b]]) for a, b in runs if b - a >= 2]
+    color = _next_line_colour(ax, color)
+    return _add(ax, Brush(paths, color, alpha, width=width, **kwargs))
 
 
 def scatter(
@@ -392,17 +458,17 @@ def scatter(
     *,
     data=None,
     size=POINT_SIZE,
-    color="#B9794F",
+    color=None,
     alpha=0.55,
     **kwargs,
 ) -> Dots:
-    """Paint points as discs ``size`` mm across, as ggwatercolor's
-    ``geom_point_watercolor()``.
+    """Paint points as discs ``size`` mm across.
 
     :param size: diameter in mm, one value or one per point, or a column
         of ``data``
     :param color: one colour, or one per point, or a column of ``data``
-        holding colours
+        holding colours; the axes' next colour by default, as
+        :meth:`matplotlib.axes.Axes.scatter`
     :param alpha: typical opacity, one value or one per point, or a column
         of ``data``
     :param kwargs: the arguments of :class:`Dots`
@@ -413,7 +479,8 @@ def scatter(
             msg = f"size {size!r} names a column, but there is no data"
             raise ValueError(msg)
         size = np.asarray(column(size, data, "size"), dtype=np.float64)
-    color, alpha = _from_data(color, data, "color"), _from_data(alpha, data, "alpha")
+    color = _next_fill_colour(ax, _from_data(color, data, "color"))
+    alpha = _from_data(alpha, data, "alpha")
     return _add(ax, Dots(x, y, color, alpha, size=size, **kwargs))
 
 
@@ -423,30 +490,29 @@ def smooth(
     y,
     *,
     data=None,
-    method: str = "loess",
+    method: str = "lm",
     se: bool = True,
     level: float = 0.95,
     span: float = 0.75,
-    n: int = 80,
-    color="#4E9DB5",
+    n: int = 100,
+    color=None,
     alpha=0.3,
     **kwargs,
 ) -> Smooth:
-    """Paint a smoothed line through the points, over its confidence band,
-    as ggwatercolor's ``geom_smooth_watercolor()``. Points with a missing
-    value are dropped; with fewer than two distinct ``x``, as in ggplot2,
-    nothing is painted.
+    """Paint a fitted line through the points, over its confidence band.
+    Points with a missing value are dropped.
 
-    :param method: ``"loess"``, local regression as R's ``loess()`` (which
-        needs scikit-misc: ``pip install aquarelle[smooth]``), or ``"lm"``,
-        a straight line by least squares. ggplot2 uses a GAM for 1000 or
-        more points; this uses loess unless told otherwise.
+    :param method: ``"lm"``, a straight line by least squares, as seaborn's
+        ``regplot()`` fits; or ``"loess"``, local regression as R's
+        ``loess()``, which needs scikit-misc
+        (``pip install aquarelle[smooth]``)
     :param se: paint the confidence band
     :param level: confidence level of the band, between 0 and 1
     :param span: the share of the points each local fit uses, for loess
     :param n: how many points the line is evaluated at, across the range of
         ``x``
-    :param color: colour of the line and band
+    :param color: colour of the line and band; the axes' next colour by
+        default
     :param alpha: typical opacity of the band
     :param kwargs: the arguments of :class:`Smooth`
     """
@@ -460,13 +526,16 @@ def smooth(
     x, y = _xy(ax, x, y, data)
     keep = np.isfinite(x) & np.isfinite(y)
     x, y = x[keep], y[keep]
-    line, band = np.empty((0, 2)), None
-    if len(np.unique(x)) >= 2:
-        options = {"se": se, "level": level}
-        if method == "loess":
-            options["span"] = span
-        fit = _stats.METHODS[method](x, y, _stats.smooth_grid(x, n), **options)
-        line = np.column_stack([fit.x, fit.y])
-        if se and fit.ymin is not None:
-            band = _ribbon(fit.x, fit.ymin, fit.ymax)
+    if len(np.unique(x)) < 2:
+        msg = "smooth needs at least two different x"
+        raise ValueError(msg)
+    options = {"se": se, "level": level}
+    if method == "loess":
+        options["span"] = span
+    fit = _stats.METHODS[method](x, y, _stats.smooth_grid(x, n), **options)
+    line = np.column_stack([fit.x, fit.y])
+    band = None
+    if se and fit.ymin is not None:
+        band = _ribbon(fit.x, fit.ymin, fit.ymax)
+    color = _next_line_colour(ax, color)
     return _add(ax, Smooth(line, band, color, alpha, se=se, **kwargs))

@@ -51,7 +51,7 @@ Add a trend
 
    fig, ax = plt.subplots(figsize=(6, 4))
    aquarelle.scatter(ax, "height", "weight", data=plants, seed=1)
-   aquarelle.smooth(ax, "height", "weight", data=plants, seed=1)
+   aquarelle.smooth(ax, "height", "weight", data=plants, method="loess", seed=1)
 
 Name the layers
 ---------------
@@ -64,7 +64,7 @@ Give each layer a ``label``, and ``ax.legend()`` draws a key for it, painted as 
 
    fig, ax = plt.subplots(figsize=(6, 4))
    aquarelle.scatter(ax, "height", "weight", data=plants, label="plants", seed=1)
-   aquarelle.smooth(ax, "height", "weight", data=plants, label="loess", seed=1)
+   aquarelle.smooth(ax, "height", "weight", data=plants, method="loess", label="loess", seed=1)
    ax.set(xlabel="Height (cm)", ylabel="Weight (g)")
    ax.legend()
 
@@ -81,7 +81,7 @@ Put it on paper
        fig, ax = plt.subplots(figsize=(6, 4))
        aquarelle.add_paper(fig, "warm", texture=0.3)
        aquarelle.scatter(ax, "height", "weight", data=plants, label="plants", seed=1)
-       aquarelle.smooth(ax, "height", "weight", data=plants, label="loess", seed=1)
+       aquarelle.smooth(ax, "height", "weight", data=plants, method="loess", label="loess", seed=1)
        ax.set(xlabel="Height (cm)", ylabel="Weight (g)")
        ax.legend()
 
