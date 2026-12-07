@@ -35,6 +35,13 @@ Hachures are traced as ggwatercolor traces them: from the same heights, a seed g
 * The ground under a millimetre of the page is measured on the WGS 84 ellipsoid. sf measures on a sphere, about 0.3% shorter across a parallel in Ireland. With ``exaggeration="auto"`` the difference cancels
 * A cell of unknown height has no slope. In ggwatercolor it can take one from its neighbours, so a line can cross a gap one cell wide in a mask
 
+The statistics of charts are computed as ggplot2 computes them, with these differences:
+
+* Bandwidths are R's ``bw.nrd0()`` and ``bw.nrd()``, exactly. The density is then exact, where R's ``density()`` bins the sample onto a grid and convolves by FFT; the two differ by about a thousandth of the peak
+* Straight lines and their bands match R's ``lm()`` and ``predict()`` to rounding. Loess is R's own Fortran, through scikit-misc, and matches as closely
+* ggplot2 fits a generalised additive model to 1000 points or more; aquarelle fits loess unless asked for ``method="lm"``
+* A bar's width follows ggplot2 4's ``resolution()``, which ignores gaps under about 1.5e-8, so bars that close overlap, as they do in R
+
 How this is checked
 -------------------
 

@@ -19,6 +19,31 @@ Brush strokes
 
 .. autoclass:: aquarelle.Brush
 
+Charts
+------
+
+Each chart function takes the axes first, then positions as arrays, Series or column names of ``data``.
+
+.. autofunction:: aquarelle.bar
+
+.. autofunction:: aquarelle.barh
+
+.. autofunction:: aquarelle.fill_between
+
+.. autofunction:: aquarelle.stackplot
+
+.. autofunction:: aquarelle.density
+
+.. autofunction:: aquarelle.line
+
+.. autofunction:: aquarelle.scatter
+
+.. autofunction:: aquarelle.smooth
+
+.. autoclass:: aquarelle.Dots
+
+.. autoclass:: aquarelle.Smooth
+
 Hachures
 --------
 

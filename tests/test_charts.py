@@ -6,8 +6,6 @@ import sys
 import matplotlib as mpl
 import matplotlib.pyplot as plt
 import numpy as np
-import pandas as pd
-import polars as pl
 import pytest
 import shapely
 from matplotlib.patches import Rectangle
@@ -39,15 +37,9 @@ def render(fig):
     return plt.imread(buf)
 
 
-FRAMES = [
-    pd.DataFrame,
-    pl.DataFrame,
-]
-
-
-@pytest.mark.parametrize("frame", FRAMES)
-def test_columns_of_data_frames_are_arrays(frame):
-    data = frame({"x": X, "y": Y})
+@pytest.mark.parametrize("library", ["pandas", "polars"])
+def test_columns_of_data_frames_are_arrays(library):
+    data = pytest.importorskip(library).DataFrame({"x": X, "y": Y})
     a = aq.scatter(plt.subplots()[1], "x", "y", data=data, seed=1)
     b = aq.scatter(plt.subplots()[1], X, Y, seed=1)
     c = aq.scatter(plt.subplots()[1], data["x"], data["y"], seed=1)
@@ -56,6 +48,7 @@ def test_columns_of_data_frames_are_arrays(frame):
 
 
 def test_a_missing_column_is_named(ax):
+    pd = pytest.importorskip("pandas")
     with pytest.raises(KeyError, match="no column 'z'"):
         aq.scatter(ax, "x", "z", data=pd.DataFrame({"x": X, "y": Y}))
 
@@ -157,13 +150,14 @@ def test_line_runs_in_order_of_x(ax):
 
 
 def test_dates_go_through_matplotlibs_units(ax):
-    days = pd.date_range("2025-01-01", periods=5)
+    days = np.arange("2025-01-01", "2025-01-06", dtype="datetime64[D]")
     aq.line(ax, days, np.arange(5), seed=1)
     assert "Date" in type(ax.xaxis.get_major_locator()).__name__
     render(ax.figure)
 
 
 def test_scatter_takes_sizes_and_colours_from_columns(ax):
+    pd = pytest.importorskip("pandas")
     data = pd.DataFrame({"x": X, "y": Y, "s": np.arange(1.0, 7), "c": ["red"] * 6})
     dots = aq.scatter(ax, "x", "y", data=data, size="s", color="c")
     np.testing.assert_allclose(dots._radii, np.arange(1, 7) / 2)

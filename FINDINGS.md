@@ -257,3 +257,29 @@ product and sums (16, 25) and the long-double cases left open in 31.
 50. Review, kept: a constant elevation with `exaggeration="auto"` draws
    lines on smoothing's rounding error, exaggerated by about 1e15, as R
    does; `linewidth` is sorted, as R sorts it.
+51. `test_bandwidths_scale_with_the_data` (a sample of zeros, and one of
+   `[0, 1.4e-234]`): R's `bw.nrd0()` falls back to 1 where the sd and IQR
+   are 0, and a variance that small underflows to 0, so neither scales.
+   R's fallbacks (the sd, then `|x[1]|`) do not shift with the data
+   either. Bug in the test: it now scales exact multiples of 1/64 by
+   powers of 2, and does not shift.
+52. `test_resolution_is_the_smallest_gap` and `test_bars_cover_their_heights`
+   (`x = [0, 2.2e-16]`): ggplot2 4's `resolution()` ignores gaps under
+   `sqrt(eps)`, which the first version did not. Fixed to follow it; bars
+   closer than that overlap, as in R, and the bar property draws
+   positions on a grid of 1/64.
+53. `test_densities_are_positive_and_hold_at_most_one` (a bandwidth under
+   the smallest normal double): the density's peak overflowed to inf.
+   Fixed: such a bandwidth is refused with a message that says so. The
+   same property integrated a kernel narrower than the grid's step to
+   1.03; bug in the test, which now integrates only grids fine enough.
+54. `test_equal_weights_are_no_weights`: densities of 1e-323 differ by one
+   subnormal step when weights are scaled. Bug in the test (no absolute
+   tolerance).
+55. Parity, density: R's `density()` bins the sample onto 512 points and
+   convolves by FFT; aquarelle computes the sum exactly. They differ by up
+   to about 1e-3 of the peak (`DENSITY_RTOL`). Bandwidths, `lm()` bands
+   and loess (R's own Fortran, through scikit-misc) match to rounding.
+56. Not emulated: ggplot2 fits a GAM (mgcv) to 1000 points or more. There
+   is no port of mgcv's penalised regression splines; aquarelle fits loess
+   unless asked for `method="lm"`, and says so in the docs.
