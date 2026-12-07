@@ -6,6 +6,7 @@ After ggwatercolor's ``theme_paper()`` and ``element_paper()``.
 from __future__ import annotations
 
 import numpy as np
+from cycler import cycler
 from matplotlib.artist import Artist, allow_rasterization
 from matplotlib.colors import to_hex, to_rgb
 from matplotlib.image import BboxImage
@@ -20,6 +21,12 @@ PAPERS = {"neutral": "#F4F3ED", "warm": "#F4F1E4"}
 
 #: The default ink: text and lines.
 INK = "#4A3B2E"
+
+#: The colours of :func:`paper_style`'s cycle: burnt sienna, cerulean, yellow
+#: ochre (ggwatercolor's), indigo, violet and viridian. Every pair stays
+#: distinct, and distinct from the ink, under simulated protanopia,
+#: deuteranopia and tritanopia.
+PIGMENTS = ("#B9794F", "#4E9DB5", "#D9B25A", "#253171", "#7259A8", "#28706B")
 
 
 def paper_colour(paper: str) -> str:
@@ -120,7 +127,8 @@ def paper_style(paper: str = "neutral", ink: str = INK, base_size: float = 11) -
 
     Use with :func:`matplotlib.pyplot.style.context` or
     :func:`matplotlib.pyplot.style.use`. The paper fills the figure; the axes
-    have no background or frame, light grid lines and no tick marks.
+    have no background or frame, light grid lines and no tick marks, and
+    layers take their colours in turn from :data:`PIGMENTS`.
     """
     paper = to_hex(to_rgb(paper_colour(paper)))
     ink = to_hex(to_rgb(ink))
@@ -145,6 +153,7 @@ def paper_style(paper: str = "neutral", ink: str = INK, base_size: float = 11) -
         "ytick.minor.size": 0,
         "legend.frameon": False,
         "font.size": base_size,
+        "axes.prop_cycle": cycler(color=PIGMENTS),
     }
 
 

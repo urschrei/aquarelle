@@ -203,6 +203,12 @@ def test_paper_style_is_valid():
         fig, ax = plt.subplots()
         assert ax.get_facecolor()[3] == 0
         assert mpl.colors.to_hex(fig.get_facecolor()) == "#f4f3ed"
+        # Layers take the pigments in turn.
+        bars = [aquarelle.bar(ax, [i], [1], seed=1) for i in range(7)]
+        colours = [mpl.colors.to_hex(bar._colours[0]) for bar in bars]
+        pigments = [mpl.colors.to_hex(c) for c in aquarelle.PIGMENTS]
+        assert colours == [*pigments, pigments[0]]
+        plt.close(fig)
 
 
 def test_aran_islands_load():
