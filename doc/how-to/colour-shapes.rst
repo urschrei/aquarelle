@@ -27,10 +27,12 @@ Map a column to colours with a dictionary:
 .. plot::
    :context: close-figs
    :include-source:
+   :scale: 50
+   :align: center
 
    provinces = {"Connacht": "#B9794F", "Leinster": "#4E9DB5", "Munster": "#D9B25A", "Ulster": "#7259A8"}
 
-   fig, ax = plt.subplots(figsize=(7, 4.5))
+   fig, ax = plt.subplots(figsize=(3.5, 4.5), layout="compressed")
    aquarelle.fill(ax, counties, color=counties["province"].map(provinces), seed=1)
    counties.boundary.plot(ax=ax, color="#5E4A36", linewidth=0.3)
    ax.set_axis_off()
@@ -45,6 +47,8 @@ Map a column of numbers to colours with a colormap and a norm, as Matplotlib doe
 .. plot::
    :context: close-figs
    :include-source:
+   :scale: 50
+   :align: center
 
    from matplotlib.colors import LogNorm
 
@@ -52,7 +56,7 @@ Map a column of numbers to colours with a colormap and a norm, as Matplotlib doe
    norm = LogNorm(density.min(), density.max())
    cmap = plt.get_cmap("YlOrBr")
 
-   fig, ax = plt.subplots(figsize=(7, 4.5))
+   fig, ax = plt.subplots(figsize=(4.3, 4.5), layout="compressed")
    aquarelle.fill(ax, republic, color=cmap(norm(density)), alpha=0.8, seed=2)
    aquarelle.fill(ax, north, color="#B8B2A7", alpha=0.4, seed=2)
    counties.boundary.plot(ax=ax, color="#5E4A36", linewidth=0.3)
@@ -93,8 +97,10 @@ Paint in grey
 .. plot::
    :context: close-figs
    :include-source:
+   :scale: 50
+   :align: center
 
-   fig, ax = plt.subplots(figsize=(7, 4.5))
+   fig, ax = plt.subplots(figsize=(3.5, 4.5), layout="compressed")
    aquarelle.fill(ax, republic, color=cmap(norm(density)), alpha=0.8, monochrome=True, seed=2)
    counties.boundary.plot(ax=ax, color="#5E4A36", linewidth=0.3)
    ax.set_axis_off()

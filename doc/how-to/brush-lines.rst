@@ -10,6 +10,8 @@ Pass LineStrings, MultiLineStrings or a GeoSeries of them; each part of a MultiL
 
 .. plot::
    :include-source:
+   :scale: 50
+   :align: center
 
    import geopandas as gpd
    import matplotlib.pyplot as plt
@@ -23,7 +25,7 @@ Pass LineStrings, MultiLineStrings or a GeoSeries of them; each part of a MultiL
    lakes = water[water["kind"] == "lake"]
    rivers = water[water["kind"] == "river"]
 
-   fig, ax = plt.subplots(figsize=(7, 4.5))
+   fig, ax = plt.subplots(figsize=(3.5, 4.5), layout="compressed")
    aquarelle.fill(ax, island, color="#D9B25A", alpha=0.3, seed=1)
    aquarelle.fill(ax, lakes, color="#4E9DB5", alpha=0.7, seed=1)
    aquarelle.brush(ax, rivers, width=(rivers["name"] == "Shannon") * 0.6 + 0.8, seed=1)
