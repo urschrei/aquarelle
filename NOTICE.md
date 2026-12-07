@@ -59,3 +59,27 @@ Islands and Landmask layers of the National 250k Map of Ireland, licensed
 under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). It has
 been clipped to the Aran Islands and the Clare coast beside them, and
 simplified to about 15 m.
+
+`python/aquarelle/data/aran-elevation.i16.gz` is produced using Copernicus
+WorldDEM™-90 © DLR e.V. 2010-2014 and © Airbus Defence and Space GmbH
+2014-2018 provided under COPERNICUS by the European Union and ESA; all
+rights reserved.
+
+It is a crop of two tiles of the Copernicus DEM GLO-90
+(`Copernicus_DSM_COG_30_N52_00_W010_00_DEM` and
+`Copernicus_DSM_COG_30_N53_00_W010_00_DEM`), with heights rounded to whole
+metres and cells off the land of `aran.geojson` set missing, made by
+`scripts/aran-elevation.R`. It is distributed under the terms of the
+[licence for the Copernicus WorldDEM™-90](https://dataspace.copernicus.eu/explore-data/data-collections/copernicus-contributing-missions/collections-description/COP-DEM),
+not under the Blue Oak Model License. Anyone who distributes it, changed or
+not, is bound by that licence's obligations, which include this notice and
+the following:
+
+The organisations in charge of the Copernicus programme by law or by
+delegation do not incur any liability for any use of the Copernicus
+WorldDEM™-90.
+
+Neither the European Union, ESA, DLR nor Airbus Defence and Space endorses
+aquarelle. Copernicus is a trade mark of the European Union; WorldDEM™ is a
+trade mark of Airbus Defence and Space GmbH.
+
