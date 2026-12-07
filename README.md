@@ -10,9 +10,13 @@ aquarelle is a port of Kieran Healy's R package [ggwatercolor](https://github.co
 
 <sub>Heights produced using Copernicus WorldDEM™-90 © DLR e.V. 2010-2014 and © Airbus Defence and Space GmbH 2014-2018 provided under COPERNICUS by the European Union and ESA; all rights reserved. Coastlines © Tailte Éireann, CC BY 4.0.</sub>
 
-| Paint | Brush strokes | Hachures |
-| --- | --- | --- |
-| ![Two overlapping discs in brown and blue paint, mixed where they overlap.](https://raw.githubusercontent.com/urschrei/aquarelle/main/doc/images/paint.png) | ![Three sine curves painted with a brush in green, brown and blue.](https://raw.githubusercontent.com/urschrei/aquarelle/main/doc/images/brush.png) | ![Hachures on an island with two hills, lit from the north-west.](https://raw.githubusercontent.com/urschrei/aquarelle/main/doc/images/hachures.png) |
+| Paint | Brush strokes |
+| --- | --- |
+| ![The counties of Ireland painted in four colours, one for each province, with thin outlines.](https://raw.githubusercontent.com/urschrei/aquarelle/main/doc/images/paint.png) | ![Ireland painted pale ochre, with its lakes in blue paint and its larger rivers as blue brush strokes.](https://raw.githubusercontent.com/urschrei/aquarelle/main/doc/images/brush.png) |
+| **Hachures** | **Charts** |
+| ![Two maps of Ireland with a coastal wash: on the left no hachures, on the right hachures on the mountains with exaggerated heights.](https://raw.githubusercontent.com/urschrei/aquarelle/main/doc/images/hachures.png) | ![A scatter plot of highway fuel economy against engine displacement, with painted points and a straight-line trend for each drive train.](https://raw.githubusercontent.com/urschrei/aquarelle/main/doc/images/chart.png) |
+
+<sub>Shapes of Ireland from Natural Earth; car data from ggplot2's `mpg` (US EPA).</sub>
 
 ## Installation
 
@@ -66,4 +70,4 @@ CI runs all these checks on each pull request. To regenerate the R fixtures, see
 
 ## Licence
 
-The code is under the [Blue Oak Model License 1.0.0](https://github.com/urschrei/aquarelle/blob/main/LICENSE.md). The example map and heights are under their own licences: see [NOTICE.md](https://github.com/urschrei/aquarelle/blob/main/NOTICE.md), which also lists the works aquarelle adapts.
+The code is under the [Blue Oak Model License 1.0.0](https://github.com/urschrei/aquarelle/blob/main/LICENSE.md). The example data are under their own licences: see [NOTICE.md](https://github.com/urschrei/aquarelle/blob/main/NOTICE.md), which also lists the works aquarelle adapts.
