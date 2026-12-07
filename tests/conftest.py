@@ -10,9 +10,10 @@ import numpy as np
 import pytest
 from hypothesis import settings
 
-# Thousands of cases per property; CI raises the count further.
-settings.register_profile("default", max_examples=1000, deadline=None)
-settings.register_profile("ci", max_examples=5000, deadline=None)
+# Hundreds of cases per property on every run; the nightly workflow searches
+# thousands (HYPOTHESIS_PROFILE=thorough).
+settings.register_profile("default", max_examples=200, deadline=None)
+settings.register_profile("thorough", max_examples=5000, deadline=None, print_blob=True)
 settings.load_profile(os.environ.get("HYPOTHESIS_PROFILE", "default"))
 
 FIXTURES = Path(__file__).parent / "fixtures" / "r"

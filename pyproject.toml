@@ -40,6 +40,7 @@ geo = ["geopandas>=1.1", "pyproj>=3.7"]
 [dependency-groups]
 dev = [
     "pytest>=9.0",
+    "pytest-xdist>=3.8",
     "hypothesis>=6.150",
     "maturin>=1.16,<2",
     "geopandas>=1.1",

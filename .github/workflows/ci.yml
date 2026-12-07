@@ -50,9 +50,7 @@ jobs:
           python-version: ${{ matrix.python-version }}
           enable-cache: true
       - run: uv sync --locked
-      - run: uv run pytest
-        env:
-          HYPOTHESIS_PROFILE: ci
+      - run: uv run pytest -n auto
 
   docs:
     name: Docs
