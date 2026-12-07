@@ -47,11 +47,12 @@ impl RRandom {
         n: usize,
         min: f64,
         max: f64,
-    ) -> Bound<'py, PyArray1<f64>> {
-        (0..n)
-            .map(|_| self.inner.runif(min, max))
-            .collect::<Vec<_>>()
-            .into_pyarray(py)
+    ) -> PyResult<Bound<'py, PyArray1<f64>>> {
+        let mut out = Vec::new();
+        out.try_reserve_exact(n)
+            .map_err(|e| PyMemoryError::new_err(e.to_string()))?;
+        out.extend((0..n).map(|_| self.inner.runif(min, max)));
+        Ok(out.into_pyarray(py))
     }
 
     /// One draw of ``sample.int(n, 1)``.
@@ -345,7 +346,9 @@ fn fmm_spline<'py>(
     if !x.windows(2).all(|w| w[0] < w[1]) {
         return Err(PyValueError::new_err("x must be strictly increasing"));
     }
-    let values = py.detach(|| Spline::fmm(x, y).eval(xout));
+    let values = py
+        .detach(|| Spline::fmm(x, y)?.eval(xout))
+        .map_err(|e| PyMemoryError::new_err(e.to_string()))?;
     Ok(values.into_pyarray(py))
 }
 
@@ -405,18 +408,13 @@ fn stroke_field<'py>(
             FieldError::Alloc(e) => PyMemoryError::new_err(e.to_string()),
         })?;
     let dim = (field.rows, field.cols);
-    let pick = |f: fn(&(f64, f64, f64)) -> f64| -> PyResult<Array2<f64>> {
-        let v: Vec<f64> = field
-            .cells
-            .iter()
-            .map(|c| c.as_ref().map_or(f64::NAN, f))
-            .collect();
+    let grid = |v: Vec<f64>| {
         Array2::from_shape_vec(dim, v).map_err(|e| PyValueError::new_err(e.to_string()))
     };
     Ok((
-        pick(|c| c.0)?.into_pyarray(py),
-        pick(|c| c.1)?.into_pyarray(py),
-        pick(|c| c.2)?.into_pyarray(py),
+        grid(field.d)?.into_pyarray(py),
+        grid(field.s)?.into_pyarray(py),
+        grid(field.u)?.into_pyarray(py),
         field.xmin,
         field.ymin,
     ))

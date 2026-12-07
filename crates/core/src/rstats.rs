@@ -7,6 +7,8 @@
 //! evaluation keeps the last interval in the cases described at
 //! [`Spline::eval`].
 
+use std::collections::TryReserveError;
+
 /// A cubic spline through knots `x` (strictly increasing) and values `y`.
 ///
 /// Between `x[i]` and `x[i + 1]` the spline is
@@ -24,27 +26,31 @@ impl Spline {
     /// Fit the spline, with FMM's end conditions: the third derivative at
     /// each end matches that of a cubic through the four nearest knots.
     ///
+    /// # Errors
+    ///
+    /// If the coefficients cannot be allocated.
+    ///
     /// # Panics
     ///
     /// If `x` and `y` differ in length.
     #[allow(clippy::many_single_char_names)]
-    pub fn fmm(x: &[f64], y: &[f64]) -> Self {
+    pub fn fmm(x: &[f64], y: &[f64]) -> Result<Self, TryReserveError> {
         assert_eq!(x.len(), y.len(), "x and y must have the same length");
         let n = x.len();
-        let (mut b, mut c, mut d) = (vec![0.0; n], vec![0.0; n], vec![0.0; n]);
+        let (mut b, mut c, mut d) = (filled(n, 0.0)?, filled(n, 0.0)?, filled(n, 0.0)?);
         if n == 2 {
             b[0] = (y[1] - y[0]) / (x[1] - x[0]);
             b[1] = b[0];
         } else if n > 2 {
             fmm_coefficients(x, y, &mut b, &mut c, &mut d);
         }
-        Self {
-            x: x.to_vec(),
-            y: y.to_vec(),
+        Ok(Self {
+            x: copied(x)?,
+            y: copied(y)?,
             b,
             c,
             d,
-        }
+        })
     }
 
     /// Evaluate at each of `u`, in order.
@@ -54,37 +60,56 @@ impl Spline {
     /// depend on the points before it. As in R, the search starts afresh for
     /// each call, and the last interval is kept for any point beyond it.
     /// Beyond the knots the end cubics are extended.
-    pub fn eval(&self, u: &[f64]) -> Vec<f64> {
+    ///
+    /// # Errors
+    ///
+    /// If the result cannot be allocated.
+    pub fn eval(&self, u: &[f64]) -> Result<Vec<f64>, TryReserveError> {
         let n = self.x.len();
         if n == 0 {
-            return vec![f64::NAN; u.len()];
+            return filled(u.len(), f64::NAN);
         }
         let (x, y, b, c, d) = (&self.x, &self.y, &self.b, &self.c, &self.d);
         let last = n - 1;
         let mut i = 0usize;
-        u.iter()
-            .map(|&ul| {
-                if ul < x[i] || (i < last && x[i + 1] < ul) {
-                    // Bisect for the last knot at or below ul.
-                    i = 0;
-                    let mut j = n;
-                    loop {
-                        let k = (i + j) / 2;
-                        if ul < x[k] {
-                            j = k;
-                        } else {
-                            i = k;
-                        }
-                        if j <= i + 1 {
-                            break;
-                        }
+        let mut out = Vec::new();
+        out.try_reserve_exact(u.len())?;
+        out.extend(u.iter().map(|&ul| {
+            if ul < x[i] || (i < last && x[i + 1] < ul) {
+                // Bisect for the last knot at or below ul.
+                i = 0;
+                let mut j = n;
+                loop {
+                    let k = (i + j) / 2;
+                    if ul < x[k] {
+                        j = k;
+                    } else {
+                        i = k;
+                    }
+                    if j <= i + 1 {
+                        break;
                     }
                 }
-                let dx = ul - x[i];
-                y[i] + dx * (b[i] + dx * (c[i] + dx * d[i]))
-            })
-            .collect()
+            }
+            let dx = ul - x[i];
+            y[i] + dx * (b[i] + dx * (c[i] + dx * d[i]))
+        }));
+        Ok(out)
     }
+}
+
+fn filled(n: usize, value: f64) -> Result<Vec<f64>, TryReserveError> {
+    let mut v = Vec::new();
+    v.try_reserve_exact(n)?;
+    v.resize(n, value);
+    Ok(v)
+}
+
+fn copied(values: &[f64]) -> Result<Vec<f64>, TryReserveError> {
+    let mut v = Vec::new();
+    v.try_reserve_exact(values.len())?;
+    v.extend_from_slice(values);
+    Ok(v)
 }
 
 /// SPLINE's coefficients, for three or more knots.

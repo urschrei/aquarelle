@@ -593,9 +593,9 @@ fn knots(tc: &TestCase, min: usize) -> (Vec<f64>, Vec<f64>) {
 #[hegel::test(test_cases = 1000)]
 fn spline_passes_through_its_knots(tc: TestCase) {
     let (x, y) = knots(&tc, 1);
-    let spline = Spline::fmm(&x, &y);
+    let spline = Spline::fmm(&x, &y).unwrap();
     for (k, (xi, yi)) in x.iter().zip(&y).enumerate() {
-        let got = spline.eval(&[*xi])[0];
+        let got = spline.eval(&[*xi]).unwrap()[0];
         if k == 1 {
             let scale = 1.0 + y.iter().fold(0.0_f64, |m, v| m.max(v.abs()));
             assert!((got - yi).abs() <= 1e-9 * scale);
@@ -615,13 +615,13 @@ fn spline_reproduces_cubics(tc: TestCase) {
         .collect();
     let f = |t: f64| c[0] + t * (c[1] + t * (c[2] + t * c[3]));
     let y: Vec<f64> = x.iter().map(|&t| f(t)).collect();
-    let spline = Spline::fmm(&x, &y);
+    let spline = Spline::fmm(&x, &y).unwrap();
     let t = tc.draw(
         gs::floats::<f64>()
             .min_value(x[0])
             .max_value(x[x.len() - 1]),
     );
-    let got = spline.eval(&[t])[0];
+    let got = spline.eval(&[t]).unwrap()[0];
     let scale = 1.0 + y.iter().fold(0.0_f64, |m, v| m.max(v.abs())) + f(t).abs();
     assert!((got - f(t)).abs() <= 1e-6 * scale, "{got} vs {}", f(t));
 }
@@ -631,7 +631,7 @@ fn spline_reproduces_cubics(tc: TestCase) {
 #[hegel::test(test_cases = 1000)]
 fn spline_eval_is_pointwise_between_knots(tc: TestCase) {
     let (x, y) = knots(&tc, 2);
-    let spline = Spline::fmm(&x, &y);
+    let spline = Spline::fmm(&x, &y).unwrap();
     let u: Vec<f64> = (0..8)
         .map(|_| {
             tc.draw(
@@ -642,9 +642,12 @@ fn spline_eval_is_pointwise_between_knots(tc: TestCase) {
         })
         .collect();
     tc.assume(u.iter().all(|v| !x.contains(v)));
-    let together = spline.eval(&u);
+    let together = spline.eval(&u).unwrap();
     for (k, v) in u.iter().enumerate() {
-        assert_eq!(spline.eval(&[*v])[0].to_bits(), together[k].to_bits());
+        assert_eq!(
+            spline.eval(&[*v]).unwrap()[0].to_bits(),
+            together[k].to_bits()
+        );
     }
 }
 
@@ -690,7 +693,7 @@ fn stroke_field_finds_the_nearest_point(tc: TestCase) {
                 })
                 .filter(|o| o.0 <= reach)
                 .collect();
-            match f.cells[row * f.cols + col] {
+            match f.cell(row * f.cols + col) {
                 None => assert!(offers.is_empty(), "cell ({row}, {col}) missed"),
                 Some((d, s, u)) => {
                     let best = offers.iter().map(|o| o.0).fold(f64::INFINITY, f64::min);

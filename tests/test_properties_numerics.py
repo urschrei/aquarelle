@@ -11,6 +11,7 @@ from aquarelle import _rstats
 from aquarelle._rstats import (
     approx,
     long_double_add,
+    long_double_product,
     long_double_cumsum,
     r_mean,
     seq_by,
@@ -89,3 +90,8 @@ def test_seq_by_refuses_wrong_sign(start):
     assume(start != 0)
     with pytest.raises(ValueError, match="sign"):
         seq_by(0.0, start, -start)
+
+
+def test_long_double_product_overflows_to_infinity():
+    assert exact(long_double_product, 1e200, 1e200) == math.inf
+    assert exact(long_double_product, -1e200, 1e200) == -math.inf
