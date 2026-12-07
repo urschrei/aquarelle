@@ -141,12 +141,13 @@ def test_auto_limits_from_helper():
     plt.close(fig)
 
 
-def test_crs_needs_pyproj(monkeypatch):
+@pytest.mark.parametrize("crs", [None, "EPSG:4326"])
+def test_crs_needs_pyproj(monkeypatch, crs):
+    # Refused when the layer is made, not when the figure is drawn.
     monkeypatch.setitem(sys.modules, "pyproj", None)
     z = np.zeros((3, 3))
-    artist = Hachure(Elevation(z, (0, 0, 3, 3), "EPSG:2157"), crs="EPSG:4326")
     with pytest.raises(ImportError, match=r"aquarelle\[geo\]"):
-        artist.get_datalim()
+        Hachure(Elevation(z, (0, 0, 3, 3), "EPSG:2157"), crs=crs)
 
 
 @pytest.mark.parametrize(

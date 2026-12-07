@@ -284,6 +284,9 @@ class Hachure(Artist):
         check_number("light_strength", light_strength, high=1)
         check_number("smoothing", smoothing)
         check_number("min_length", min_length)
+        if crs is not None or elevation.crs is not None:
+            # Fail here, not when the figure is drawn.
+            _pyproj()
         self._elevation = elevation
         self._crs = crs
         colour = to_hex(color)

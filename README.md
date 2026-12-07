@@ -22,7 +22,9 @@ aquarelle is a port of Kieran Healy's R package [ggwatercolor](https://github.co
 
 `uv add aquarelle` **or** `pip install aquarelle`
 
-For loess smooths, add the `smooth` extra: `pip install aquarelle[smooth]`.
+For maps in a coordinate reference system, and GeoPandas, add the `geo` extra: `pip install aquarelle[geo]`. For loess smooths, add the `smooth` extra: `pip install aquarelle[smooth]`.
+
+Documentation: <https://aquarelle.readthedocs.io>
 
 ## Development
 
