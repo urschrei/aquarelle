@@ -31,6 +31,7 @@ version = "0.1.0"
 source = { editable = "." }
 dependencies = [
     { name = "matplotlib" },
+    { name = "narwhals" },
     { name = "numpy", version = "2.4.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.12'" },
     { name = "numpy", version = "2.5.5", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.12'" },
     { name = "scipy", version = "1.17.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.12'" },
@@ -44,16 +45,22 @@ geo = [
     { name = "pyproj", version = "3.7.2", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.12'" },
     { name = "pyproj", version = "3.8.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.12'" },
 ]
+smooth = [
+    { name = "scikit-misc" },
+]
 
 [package.dev-dependencies]
 dev = [
     { name = "geopandas" },
     { name = "hypothesis" },
     { name = "maturin" },
+    { name = "pandas" },
+    { name = "polars" },
     { name = "pyproj", version = "3.7.2", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.12'" },
     { name = "pyproj", version = "3.8.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.12'" },
     { name = "pytest" },
     { name = "pytest-xdist" },
+    { name = "scikit-misc" },
 ]
 doc = [
     { name = "geopandas" },
@@ -67,21 +74,26 @@ doc = [
 requires-dist = [
     { name = "geopandas", marker = "extra == 'geo'", specifier = ">=1.1" },
     { name = "matplotlib", specifier = ">=3.10" },
+    { name = "narwhals", specifier = ">=2.0" },
     { name = "numpy", specifier = ">=2.1" },
     { name = "pyproj", marker = "extra == 'geo'", specifier = ">=3.7" },
+    { name = "scikit-misc", marker = "extra == 'smooth'", specifier = ">=0.5" },
     { name = "scipy", specifier = ">=1.14" },
     { name = "shapely", specifier = ">=2.1" },
 ]
-provides-extras = ["geo"]
+provides-extras = ["geo", "smooth"]
 
 [package.metadata.requires-dev]
 dev = [
     { name = "geopandas", specifier = ">=1.1" },
     { name = "hypothesis", specifier = ">=6.150" },
     { name = "maturin", specifier = ">=1.16,<2" },
+    { name = "pandas", specifier = ">=2.2" },
+    { name = "polars", specifier = ">=1.20" },
     { name = "pyproj", specifier = ">=3.7" },
     { name = "pytest", specifier = ">=9.0" },
     { name = "pytest-xdist", specifier = ">=3.8" },
+    { name = "scikit-misc", specifier = ">=0.5" },
 ]
 doc = [
     { name = "geopandas", specifier = ">=1.1" },
@@ -1044,6 +1056,15 @@ wheels = [
 ]
 
 [[package]]
+name = "narwhals"
+version = "2.30.0"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/21/bd/32c2662552830d075410d310abde00955c1ade094f51e01ad250e15bc42f/narwhals-2.30.0.tar.gz", hash = "sha256:ccd50c05e38f94ced64b2b0835c606d91f28d08b186dbec35e0a43a11a091dd5", size = 796850, upload-time = "2026-11-30T14:49:55.254Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/44/ba/8a0631253bf37ddfa3b5723bc1d8f955e77b31ed62ed92698137cc0325ac/narwhals-2.30.0-py3-none-any.whl", hash = "sha256:b46b33de7b34d75af41bfcb1e1c4cebf9f0426e2c5d1a72a88e57adae9ffefba", size = 510243, upload-time = "2026-11-30T14:49:53.301Z" },
+]
+
+[[package]]
 name = "numpy"
 version = "2.4.6"
 source = { registry = "https://pypi.org/simple" }
@@ -1391,6 +1412,34 @@ wheels = [
 ]
 
 [[package]]
+name = "polars"
+version = "2.2.0"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "polars-runtime-32" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/83/a3/69b118378276da546b6721b6b41a35c5a3de87f39c75779e4ef289f1aa56/polars-2.2.0.tar.gz", hash = "sha256:fce26202b9b6c3b6f4139dccef29ed46303d9461d30d9dab9965cc552e44c8b1", size = 925113, upload-time = "2026-11-24T18:18:26.64Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/03/bd/f7e92f928be51649fb5ab5b230a5a1ff86c43402836b8989d16c6491fe75/polars-2.2.0-py3-none-any.whl", hash = "sha256:892770de126ceb0233e7dee9084c69bd49dd3c8939f90c4a53eb7b5dc735d60f", size = 1031193, upload-time = "2026-11-24T18:15:56.74Z" },
+]
+
+[[package]]
+name = "polars-runtime-32"
+version = "2.2.0"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/ab/28/bd0d5105c29fc0531bbaa2f12e079beed0af6a6499ca2a813c22d81b4da8/polars_runtime_32-2.2.0.tar.gz", hash = "sha256:cdc981fc9b4b046b5abf1fd79b5f09e41ecdcdf3017d394fedcc77c7567e2e41", size = 4426825, upload-time = "2026-11-24T18:18:27.86Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/08/a2/e324c50dc6946cdc0545df232a5e074ebfb4e892b54f2bc54f4be92dd30a/polars_runtime_32-2.2.0-cp311-abi3-macosx_10_12_x86_64.whl", hash = "sha256:f5ab0b343284506a11b01b77b70324772f65547e48043f272bb93aba83911559", size = 50759576, upload-time = "2026-11-24T18:15:59.757Z" },
+    { url = "https://files.pythonhosted.org/packages/43/29/e8c98673ab4a88fedf7bca8b45d937bb01998e25c9b160b4e242d6c6a395/polars_runtime_32-2.2.0-cp311-abi3-macosx_11_0_arm64.whl", hash = "sha256:d4a718a61f58fe852c7770c7a706966d1830518dcb57aac9527eb7fa33924684", size = 45552326, upload-time = "2026-11-24T18:16:02.948Z" },
+    { url = "https://files.pythonhosted.org/packages/53/f9/539a01f4088bb874ac2288e9252d05b841c7c41ba2e40c160cbf56f54b66/polars_runtime_32-2.2.0-cp311-abi3-manylinux_2_17_aarch64.manylinux2014_aarch64.whl", hash = "sha256:ea23b6151a3b87e575f5ede4cddbc2068d5a08ad371fbe3025ea9445389c8d74", size = 47778772, upload-time = "2026-11-24T18:16:05.931Z" },
+    { url = "https://files.pythonhosted.org/packages/ef/f8/45a4df9586584f0ed5e5f06b684e7b1e83fa1e38eb1b67efd73647c07f66/polars_runtime_32-2.2.0-cp311-abi3-manylinux_2_17_x86_64.manylinux2014_x86_64.whl", hash = "sha256:4e5aea725db862ebbaf7f54511d0b2a89b40c8e8fcf6b4ba8cd61331579c9ba9", size = 52143061, upload-time = "2026-11-24T18:16:08.85Z" },
+    { url = "https://files.pythonhosted.org/packages/01/f0/e6452e4b7ccb25e7a63b39c7be631285c1d2ad0d6fdd60e38881bd2ef42c/polars_runtime_32-2.2.0-cp311-abi3-musllinux_1_2_aarch64.whl", hash = "sha256:28755e0890786cfa762141a8a927ac332bd236f599950012b414a7e1c35692b9", size = 47942625, upload-time = "2026-11-24T18:16:12.091Z" },
+    { url = "https://files.pythonhosted.org/packages/45/1e/6f8d85c61a7e98b12a595107acbd61a24d9ad743d9d0aab28ef55bb0c06a/polars_runtime_32-2.2.0-cp311-abi3-musllinux_1_2_x86_64.whl", hash = "sha256:42252974155821799b161cb9e5166f1764375343cff3d5fbe2212643d0debb8a", size = 52216657, upload-time = "2026-11-24T18:16:15.039Z" },
+    { url = "https://files.pythonhosted.org/packages/98/b0/46ba9b0a91334c88d4e5d5108daccaeda1e77726ca11f31357191d7aae69/polars_runtime_32-2.2.0-cp311-abi3-win_amd64.whl", hash = "sha256:3f2d5e0a7d9e03aef11d382b36dc94246ab481b183ec3607a5d92c587f58dacf", size = 51306423, upload-time = "2026-11-24T18:16:18.099Z" },
+    { url = "https://files.pythonhosted.org/packages/87/41/67a04da817ce2cfe3cda95c7c3b8b654f01e80bb345905238bff85a6bce9/polars_runtime_32-2.2.0-cp311-abi3-win_arm64.whl", hash = "sha256:4f8ec9b7d419ffbba06226aa127444a8a2e9c9c9aeb6a5fb6d1a00c4f19744fe", size = 45845426, upload-time = "2026-11-24T18:16:57.896Z" },
+]
+
+[[package]]
 name = "pygments"
 version = "2.21.0"
 source = { registry = "https://pypi.org/simple" }
@@ -1643,6 +1692,38 @@ source = { registry = "https://pypi.org/simple" }
 sdist = { url = "https://files.pythonhosted.org/packages/ae/f9/41dc953bbeb056c17d5f7a519f50fdf010bd0553be2d630bc69d1e022703/roman_numerals-4.1.0.tar.gz", hash = "sha256:1af8b147eb1405d5839e78aeb93131690495fe9da5c91856cb33ad55a7f1e5b2", size = 9077, upload-time = "2025-12-17T18:25:34.381Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/04/54/6f679c435d28e0a568d8e8a7c0a93a09010818634c3c3907fc98d8983770/roman_numerals-4.1.0-py3-none-any.whl", hash = "sha256:647ba99caddc2cc1e55a51e4360689115551bf4476d90e8162cf8c345fe233c7", size = 7676, upload-time = "2025-12-17T18:25:33.098Z" },
+]
+
+[[package]]
+name = "scikit-misc"
+version = "0.5.3"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "numpy", version = "2.4.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.12'" },
+    { name = "numpy", version = "2.5.5", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.12'" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/8b/29/c82e425df0eccad26583225c2fc44470dfb5f731e111d37794a92aa8df93/scikit_misc-0.5.3.tar.gz", hash = "sha256:ae1bd75c9f903295dd4e90af8d28d09d31a5e6432909f89927da231b3fbcc1e1", size = 400214, upload-time = "2026-10-05T13:58:49.337Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/c4/15/2e2e6282a0c7c45d495a5ad2f957f55f471e521bbd19f2676de09f5010bc/scikit_misc-0.5.3-cp311-cp311-macosx_11_0_arm64.whl", hash = "sha256:046c5e95ff7e0589a1b27fc96f223315389be4f48b26c25c8d30f9669d6abba5", size = 160770, upload-time = "2026-10-05T13:58:21.291Z" },
+    { url = "https://files.pythonhosted.org/packages/02/d0/5d0cba1325ea6534d0c6919e6ee0f2f1f1d3f84d983e702597ce5f9d5031/scikit_misc-0.5.3-cp311-cp311-manylinux_2_24_aarch64.manylinux_2_28_aarch64.whl", hash = "sha256:3763ebd372b1373e86ec7507e08a18c3f3f2e307641bbec5aac40f10099ca65c", size = 181344, upload-time = "2026-10-05T13:58:22.574Z" },
+    { url = "https://files.pythonhosted.org/packages/9a/fa/ddc4fc7b4c2715db75e6c5a757091a1019c7a4d844caa08ae780ce7ec09f/scikit_misc-0.5.3-cp311-cp311-manylinux_2_24_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:768198b9c729b4eebc8aba697502f4c015b1d285d192b49c28e4d29bdbfe2cfd", size = 188228, upload-time = "2026-10-05T13:58:23.844Z" },
+    { url = "https://files.pythonhosted.org/packages/59/98/656f1492d390831f1d96e58e61df19c6797fc768d1e355c47d28a4dc5631/scikit_misc-0.5.3-cp311-cp311-win_amd64.whl", hash = "sha256:cfed56707aac62a1fe2d4ae476da4151dada4e519610bba55c988f7e88846bf6", size = 153249, upload-time = "2026-10-05T13:58:25.058Z" },
+    { url = "https://files.pythonhosted.org/packages/f8/93/2851c7467b831a4b31899fb6d1bdc3ef70c397fd48b6b2ca553d4ffbabe3/scikit_misc-0.5.3-cp312-cp312-macosx_11_0_arm64.whl", hash = "sha256:64a7f19ced9bb8696312b6f19cead5afd7af3f089d8b5cb18c3826539e3e8259", size = 156533, upload-time = "2026-10-05T13:58:26.321Z" },
+    { url = "https://files.pythonhosted.org/packages/1e/6e/e90f6e9e42cf16200c6314fcbfd5e3e44563fcace3a1234ff90ebf574a4b/scikit_misc-0.5.3-cp312-cp312-manylinux_2_24_aarch64.manylinux_2_28_aarch64.whl", hash = "sha256:62efd5d9bebb330b1aac218745bccd060d0441b2fa0b325f7be7661811a35278", size = 178974, upload-time = "2026-10-05T13:58:27.552Z" },
+    { url = "https://files.pythonhosted.org/packages/ec/52/3ba0bb75fe3d9a6d2edbe82463dfbc05f5f665ffa28fb4f123083a673071/scikit_misc-0.5.3-cp312-cp312-manylinux_2_24_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:1861b2fa1619dd6645154cdb7d9696d71f0a0e7ef8f5201f1e7bacf21507c858", size = 184263, upload-time = "2026-10-05T13:58:28.901Z" },
+    { url = "https://files.pythonhosted.org/packages/22/1a/02500336853d92ae5543d1b5884afdadefa9116c3da5fe926f44588de29b/scikit_misc-0.5.3-cp312-cp312-win_amd64.whl", hash = "sha256:c5b9e36ea639c87c033ae0981b358925d24119401163ddfb83676dd9465623c0", size = 152810, upload-time = "2026-10-05T13:58:30.104Z" },
+    { url = "https://files.pythonhosted.org/packages/eb/b4/9856a1a44660303b41145458a1ee1845e2a40400ed15cbe1679fa76ce5bf/scikit_misc-0.5.3-cp313-cp313-macosx_11_0_arm64.whl", hash = "sha256:0d8fc10e3cc3f6f021aa2e94c9b2a85cb9ab375a69e62928a66662e7398b6d69", size = 156302, upload-time = "2026-10-05T13:58:31.31Z" },
+    { url = "https://files.pythonhosted.org/packages/82/76/988340a871bb96a4a5e5d7e99be195747f3be9f04ffbed80b839f3e69981/scikit_misc-0.5.3-cp313-cp313-manylinux_2_24_aarch64.manylinux_2_28_aarch64.whl", hash = "sha256:1bd1a907f5a91ab5f69c847d0777092e08afd6041b1480065638a1b44458378a", size = 178082, upload-time = "2026-10-05T13:58:32.657Z" },
+    { url = "https://files.pythonhosted.org/packages/c2/e9/fd490dce621b6777856abb26084f4b870f3cc0ae4abd15d75617e07ae49d/scikit_misc-0.5.3-cp313-cp313-manylinux_2_24_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:a98c7507c40436419c5f743adceb155d500cc555e05048a59acea7874e700912", size = 183439, upload-time = "2026-10-05T13:58:34.028Z" },
+    { url = "https://files.pythonhosted.org/packages/47/b0/545e775110cf6884790c5fc6ae41dd2ff3a4f721427471a6b6ad7810e307/scikit_misc-0.5.3-cp313-cp313-win_amd64.whl", hash = "sha256:e4e9959f86247c4cafbf8faa87bd4d724643314f9b05624508919ac5cb83555e", size = 152534, upload-time = "2026-10-05T13:58:35.31Z" },
+    { url = "https://files.pythonhosted.org/packages/39/65/cf5ca47c5b58f2ca18bfb3d1c9f16b167ed9e4112c3eea0607b45ac9e22c/scikit_misc-0.5.3-cp314-cp314-macosx_11_0_arm64.whl", hash = "sha256:226d2a1c860faf1659ea6994da216199c9006cebf85f06f8b08675053ea52a86", size = 157724, upload-time = "2026-10-05T13:58:36.588Z" },
+    { url = "https://files.pythonhosted.org/packages/f0/5e/c064fab88f4ebd78384612872f719923cb592d7005585805e23da20ce4f0/scikit_misc-0.5.3-cp314-cp314-manylinux_2_24_aarch64.manylinux_2_28_aarch64.whl", hash = "sha256:1cd429f4da5911468d69cdd5115cae0fde9728441dffb278c245b843279e19fd", size = 179158, upload-time = "2026-10-05T13:58:37.82Z" },
+    { url = "https://files.pythonhosted.org/packages/45/3c/b9034bf92e1af05475bf6b186b22efaf551a9993364b141aab89ca9c3357/scikit_misc-0.5.3-cp314-cp314-manylinux_2_24_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:61b8f9146084e94d29b549ffcb3e6f447cee5f9bef0da32dd3c39ffccdaa2f69", size = 184141, upload-time = "2026-10-05T13:58:39.316Z" },
+    { url = "https://files.pythonhosted.org/packages/d5/43/aa20909f1a8a5bb73435d530ec8bd70031ab13b50dbfe786dd975e0d6afe/scikit_misc-0.5.3-cp314-cp314-pyemscripten_2026_0_wasm32.whl", hash = "sha256:c41abc77852aaaf0ba8afaca360c0f1068735c4381dfb0b870af2b96e59b59dc", size = 95549, upload-time = "2026-10-05T13:58:40.611Z" },
+    { url = "https://files.pythonhosted.org/packages/bf/d1/e7330421da5f9692192a5a41e8fb5ea251573042f3019ec2ad376f0b6320/scikit_misc-0.5.3-cp314-cp314-win_amd64.whl", hash = "sha256:010830bcffffebd20e09e380505fd985d2306592219bc82345279ab2522246c7", size = 156474, upload-time = "2026-10-05T13:58:41.775Z" },
+    { url = "https://files.pythonhosted.org/packages/00/06/216ae2ec4fa77129861042f4020fa7b49798c6b1efa8a2d5e9e662bbd6dc/scikit_misc-0.5.3-cp315-cp315-macosx_11_0_arm64.whl", hash = "sha256:bc4476bb78a2b7f9017039d933fcf1832e5e5a4fc07bec0df7d55efbe9f3f299", size = 157564, upload-time = "2026-10-15T17:41:49.96Z" },
+    { url = "https://files.pythonhosted.org/packages/5f/34/4d089c961c8842260ca18b0fc9556788262c1a79e69637529ce7d57b1728/scikit_misc-0.5.3-cp315-cp315-manylinux_2_24_aarch64.manylinux_2_28_aarch64.whl", hash = "sha256:24ee9481393258071af6f6a0b57a945dadc8ab9c8fa3463a8cc67c2ef1bbf686", size = 179232, upload-time = "2026-10-15T17:41:51.504Z" },
+    { url = "https://files.pythonhosted.org/packages/c8/7b/62f9f7848e66b1f0492771002b19286329310b67feae9ab8b330b1b79759/scikit_misc-0.5.3-cp315-cp315-manylinux_2_24_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:7f6b9055bd59aa59d98bc36b55b0c6bdbe71e79829f427f8190cbfe96713d207", size = 184275, upload-time = "2026-10-15T17:41:53.14Z" },
 ]
 
 [[package]]

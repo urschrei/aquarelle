@@ -1,6 +1,18 @@
 """Watercolour maps and charts for Matplotlib."""
 
+from aquarelle import _legend  # noqa: F401 (registers the legend keys)
 from aquarelle._artist import Brush, Paint, Wash, brush, fill, wash
+from aquarelle._charts import (
+    bar,
+    barh,
+    density,
+    fill_between,
+    line,
+    scatter,
+    smooth,
+    stackplot,
+)
+from aquarelle._marks import Dots, Smooth
 from aquarelle._paper import Paper, add_paper, paper_style
 from aquarelle._raster import ResolutionWarning
 from aquarelle._relief import Elevation, Hachure, hachure
@@ -9,16 +21,26 @@ __version__ = "0.1.0"
 
 __all__ = [
     "Brush",
+    "Dots",
     "Elevation",
     "Hachure",
     "Paint",
     "Paper",
     "ResolutionWarning",
+    "Smooth",
     "Wash",
     "add_paper",
+    "bar",
+    "barh",
     "brush",
+    "density",
     "fill",
+    "fill_between",
     "hachure",
+    "line",
     "paper_style",
+    "scatter",
+    "smooth",
+    "stackplot",
     "wash",
 ]

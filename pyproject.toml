@@ -6,6 +6,7 @@ readme = "README.md"
 requires-python = ">=3.11"
 dependencies = [
     "matplotlib>=3.10",
+    "narwhals>=2.0",
     "numpy>=2.1",
     "scipy>=1.14",
     "shapely>=2.1",
@@ -36,6 +37,7 @@ Tracker = "https://github.com/urschrei/aquarelle/issues"
 
 [project.optional-dependencies]
 geo = ["geopandas>=1.1", "pyproj>=3.7"]
+smooth = ["scikit-misc>=0.5"]
 
 [dependency-groups]
 dev = [
@@ -45,6 +47,9 @@ dev = [
     "maturin>=1.16,<2",
     "geopandas>=1.1",
     "pyproj>=3.7",
+    "pandas>=2.2",
+    "polars>=1.20",
+    "scikit-misc>=0.5",
 ]
 doc = [
     "sphinx>=9.0",
