@@ -145,6 +145,8 @@ class Smooth(_PageArtist):
     :param stroke_alpha: typical opacity of the line
     :param width: width of the line
     :param fill: colour of the band
+    :param se: whether the legend key shows the band, as ggplot2's key for
+        a smooth with ``se = TRUE``; by default, whether there is a band
     :param kwargs: the band's paint, as for :class:`Paint`, and ``blend``,
         ``monochrome``, ``granulation``, ``grain_size``, ``dpi``,
         ``max_cells`` and ``seed``, which the line shares
@@ -162,6 +164,7 @@ class Smooth(_PageArtist):
         stroke_alpha: float = 0.7,
         width: float = 1.2,
         fill=None,
+        se: bool | None = None,
         blend: str = "over",
         monochrome: bool = False,
         pooling: float = 0.25,
@@ -213,6 +216,9 @@ class Smooth(_PageArtist):
             **kwargs,
         )
         self._has_band = not shapely.is_empty(band)
+        self._key_band = self._has_band if se is None else bool(se)
+        self._band_style = (_colours(fill, 1)[0], float(alpha))
+        self._stroke_style = (_colours(color, 1)[0], float(stroke_alpha))
 
     def _parts(self) -> tuple[list[int], list[int]]:
         """Return the indices of the band and the stroke among the shapes."""
@@ -267,22 +273,21 @@ class Smooth(_PageArtist):
 
     def _legend_key(self, width: float, height: float) -> Smooth:
         """Return a key for a legend box: a stroke across it, over the band's
-        square if there is a band."""
+        square if the key shows the band."""
         inset = 0.08
         band = None
-        if self._has_band:
+        if self._key_band:
             band = shapely.box(
                 inset * width, inset * height, (1 - inset) * width, (1 - inset) * height
             )
-        band_i, stroke_i = self._parts()
-        colour = self._colours[stroke_i[0]] if stroke_i else self._colours[-1]
-        fill = self._colours[band_i[0]] if band_i else colour
+        colour, stroke_alpha = self._stroke_style
+        fill, band_alpha = self._band_style
         return Smooth(
             [[0.1 * width, height / 2], [0.9 * width, height / 2]],
             band,
             colour,
-            self._alphas[band_i[0]] if band_i else 0.3,
-            stroke_alpha=self._alphas[stroke_i[0]] if stroke_i else 0.7,
+            band_alpha,
+            stroke_alpha=stroke_alpha,
             width=self._width,
             fill=fill,
             blend="over",
