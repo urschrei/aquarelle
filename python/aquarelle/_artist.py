@@ -612,6 +612,8 @@ class _PageArtist(Artist):
             return
         if self._fitted is not None and self._box is None:
             _watch(self.axes)
+            # The axes' limits are settled before their artists are drawn.
+            _OUTGROWN.pop(self.axes, None)
         panel_mm, bbox, per_mm = self._page(renderer)
         # Axes with no area have no room for paint.
         if not (bbox.width > 0 and bbox.height > 0):
@@ -1349,6 +1351,9 @@ def fit_limits(ax, artist: Artist) -> None:
 _WATCHED: weakref.WeakKeyDictionary = weakref.WeakKeyDictionary()
 #: Axes being given room now.
 _FITTING: set[int] = set()
+#: For each axis of the axes whose data limits grew to make room, the limits
+#: before, until the axes are next drawn.
+_OUTGROWN: weakref.WeakKeyDictionary = weakref.WeakKeyDictionary()
 
 
 def _watch(ax) -> None:
@@ -1388,13 +1393,15 @@ def _data_interval(ax, i: int) -> tuple[float, float] | None:
     return (min(ends), max(ends)) if ends else None
 
 
-def _is_autoscaled(ax, i: int) -> bool:
+def _is_autoscaled(ax, i: int, data: tuple[float, float] | None = None) -> bool:
     """Return whether the view along axis ``i`` is what Matplotlib's
     autoscaling gives: so not limits set some other way, such as by the
-    user or by ``adjustable="datalim"``."""
+    user or by ``adjustable="datalim"``. With ``data``, what it gives for
+    those data limits."""
     if not (ax.get_autoscalex_on(), ax.get_autoscaley_on())[i]:
         return False
-    data = _data_interval(ax, i)
+    if data is None:
+        data = _data_interval(ax, i)
     if data is None:
         return False
     axis, margin = (ax.xaxis, ax.yaxis)[i], ax.margins()[i]
@@ -1531,7 +1538,16 @@ def _make_room(ax, changed: int) -> None:
         for a in ax.artists
         if isinstance(a, _PageArtist) and a._fitted is not None and a._reach() > 0
     ]
-    if not paint or not _is_autoscaled(ax, changed):
+    if not paint:
+        return
+    if not _is_autoscaled(ax, changed):
+        # ax.autoscale_view() works out the limits of the first axis, then
+        # brings the view up to date, which may make room, then sets them:
+        # limits for the data limits before the room. Ask for them again.
+        before = _OUTGROWN.get(ax, {}).pop(changed, None)
+        if before is not None and _is_autoscaled(ax, changed, before):
+            del _OUTGROWN[ax]
+            ax.autoscale(axis="xy"[changed])
         return
     box = _box_mm(ax)
     alongs = [_along(ax, i, paint) for i in (0, 1)]
@@ -1549,6 +1565,10 @@ def _make_room(ax, changed: int) -> None:
             tolerance = 1e-9 * abs(hi - lo)
             grow[i] = bool(lo < own[0] - tolerance or hi > own[1] + tolerance)
     if any(grow):
+        outgrown = _OUTGROWN.setdefault(ax, {})
+        for i in (0, 1):
+            if grow[i]:
+                outgrown[i] = _data_interval(ax, i)
         ax.update_datalim(points, updatex=grow[0], updatey=grow[1])
         ax.autoscale(enable=None)
 

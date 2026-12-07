@@ -420,6 +420,41 @@ def test_room_outlasts_later_layers(later):
     assert gaps(washed).min() >= REACH
 
 
+@pytest.mark.parametrize(
+    "first",
+    [
+        lambda fig, ax: None,
+        lambda fig, ax: ax.set_aspect("equal"),
+        lambda fig, ax: ax.autoscale(tight=True),
+        lambda fig, ax: (render(fig), ax.margins(0.2)),
+        lambda fig, ax: (render(fig), ax.plot([-3, 6], [-2, 0.5])),
+    ],
+)
+@pytest.mark.parametrize("scaled", [{}, {"scalex": False}, {"scaley": False}])
+def test_room_outlasts_autoscale_view(first, scaled):
+    fig, ax = figure((4, 3))
+    washed = wash(ax, WIDE, seed=1, dpi=20)
+    first(fig, ax)
+    # Matplotlib works the limits out, then brings the view up to date,
+    # which makes the room, then sets the limits it worked out before.
+    ax.autoscale_view(**scaled)
+    limits = (ax.get_xlim(), ax.get_ylim())
+    render(fig)
+    assert gaps(washed).min() >= REACH - 1e-9
+    assert (ax.get_xlim(), ax.get_ylim()) == limits
+
+
+def test_bounds_set_after_autoscale_view_are_kept():
+    fig, ax = figure((4, 3))
+    wash(ax, WIDE, seed=1, dpi=20)
+    ax.autoscale_view()
+    # The limits autoscaling gives without the room, with autoscaling on.
+    ax.set_xbound(-0.2, 4.2)
+    ax.set_ybound(-0.05, 1.05)
+    render(fig)
+    assert ax.get_xlim() == (-0.2, 4.2) and ax.get_ylim() == (-0.05, 1.05)
+
+
 def test_room_reaches_past_other_data():
     fig, ax = figure((4, 3))
     ax.plot([0, 4], [-0.01, 1.01])
