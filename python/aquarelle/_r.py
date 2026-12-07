@@ -13,10 +13,15 @@ import secrets
 
 import numpy as np
 
-from aquarelle._core import RRandom, simplex_grid, simplex_points
+from aquarelle._core import RRandom, simplex_points
+from aquarelle._core import simplex_grids as _simplex_grids
 
 #: R's ``.Machine$integer.max``.
 INTEGER_MAX = 2_147_483_647
+
+#: The most threads noise and distances are computed on; ``None`` for as
+#: many as the machine offers, up to 8. Results do not depend on it.
+THREADS: int | None = None
 
 
 def random_seed() -> int:
@@ -61,11 +66,38 @@ class RSession:
 
         :param fractal: ``"fbm"`` or ``"none"``
         """
+        spec = self.simplex_spec(
+            dims,
+            frequency,
+            fractal=fractal,
+            octaves=octaves,
+            lacunarity=lacunarity,
+            gain=gain,
+        )
+        return simplex_grids([spec])[0]
+
+    def simplex_spec(
+        self,
+        dims: tuple[int, int],
+        frequency: float,
+        *,
+        fractal: str = "fbm",
+        octaves: int = 3,
+        lacunarity: float = 2.0,
+        gain: float = 0.5,
+        normalise: bool = False,
+    ) -> tuple:
+        """Draw the seed of :meth:`noise_simplex` now, and return the grid
+        to compute later with :func:`simplex_grids`.
+
+        :param normalise: divide the grid by its largest absolute value,
+            unless that is 0
+        """
         if fractal not in {"fbm", "none"}:
             msg = f"fractal must be 'fbm' or 'none', not {fractal!r}"
             raise ValueError(msg)
         rows, cols = dims
-        return simplex_grid(
+        return (
             rows,
             cols,
             self.sample_seed(),
@@ -73,7 +105,14 @@ class RSession:
             octaves if fractal == "fbm" else None,
             lacunarity,
             gain,
+            normalise,
         )
+
+
+def simplex_grids(specs: list[tuple]) -> list[np.ndarray]:
+    """Compute grids of noise from :meth:`RSession.simplex_spec`, together,
+    on up to :data:`THREADS` threads."""
+    return _simplex_grids(specs, THREADS)
 
 
 def gen_simplex(

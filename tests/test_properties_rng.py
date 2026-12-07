@@ -6,7 +6,7 @@ from hypothesis import given
 from hypothesis import strategies as st
 from hypothesis.extra.numpy import arrays
 
-from aquarelle._core import RRandom, simplex_grid
+from aquarelle._core import RRandom, simplex_grid, simplex_grids
 from aquarelle._noise import grain_field, normalise, reach_field
 from aquarelle._r import INTEGER_MAX, RSession, gen_simplex, random_seed, unit_seed
 
@@ -183,3 +183,40 @@ def test_gen_simplex_rejects_mismatched_lengths(x, y):
     if x.size != y.size:
         with pytest.raises(ValueError, match="length"):
             gen_simplex(x, y, seed=1)
+
+
+grid_specs = st.lists(
+    st.tuples(
+        st.integers(0, 40),
+        st.integers(0, 40),
+        r_int,
+        st.floats(1e-3, 2.0),
+        st.one_of(st.none(), st.integers(1, 6)),
+        st.booleans(),
+    ),
+    max_size=8,
+)
+
+
+@given(grid_specs, st.integers(1, 9))
+def test_grids_computed_together_are_each_grid(specs, threads):
+    # Grids computed on several threads, a block of rows each, are the grids
+    # computed one by one.
+    specs = [(r, c, seed, f, o, 2.0, 0.5, norm) for r, c, seed, f, o, norm in specs]
+    got = simplex_grids(specs, threads)
+    for (rows, cols, seed, f, octaves, _, _, norm), grid in zip(
+        specs, got, strict=True
+    ):
+        want = simplex_grid(rows, cols, seed, f, octaves)
+        np.testing.assert_array_equal(grid, normalise(want) if norm else want)
+
+
+def test_large_grids_do_not_depend_on_threads():
+    specs = [
+        (700, 300, 7, 0.01, 4, 2.0, 0.5, True),
+        (5, 90_000, -3, 0.2, None, 2.0, 0.5, False),
+    ]
+    one = simplex_grids(specs, 1)
+    for threads in (2, 3, 8):
+        for a, b in zip(one, simplex_grids(specs, threads), strict=True):
+            np.testing.assert_array_equal(a, b)

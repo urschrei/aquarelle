@@ -22,7 +22,7 @@ Exact and close
 The noise is exact: a seed gives the same draws and the same noise fields as in R. Everything built on the noise is close to R's, not identical, because aquarelle uses established libraries where ggwatercolor calls R and GDAL:
 
 * A cell is inside a shape when its centre lies inside it. Each row of cells is filled between the shape's edges, and shapely (GEOS) decides every centre on or within rounding error of an edge, so the result is the same as ``shapely.contains_xy()`` for every cell. ``terra::rasterize()`` uses GDAL's rule, which differs only for a centre that lies exactly on an edge
-* SciPy measures distances to a shape exactly. ``terra::distance()`` uses GDAL's proximity algorithm, which overestimates some distances by up to about a quarter of a cell, so a wash can reach a fraction of a cell further in R
+* Distances to a shape are exact: aquarelle computes them in Rust, to the bit as SciPy's ``distance_transform_edt()`` does. ``terra::distance()`` uses GDAL's proximity algorithm, which overestimates some distances by up to about a quarter of a cell, so a wash can reach a fraction of a cell further in R
 * NumPy computes opacities, and plain double arithmetic sums lengths along a brush stroke, where R sums in a long double
 
 Brush strokes keep R's spline, which is Forsythe, Malcolm and Moler's algorithm, with R's order of arithmetic.
@@ -40,6 +40,16 @@ Charts are Matplotlib's, not ggplot2's: where Matplotlib has a function of the s
 * With ``bw_method="nrd0"`` (or ``"nrd"``), ``cut=0`` and ``gridsize=512``, :func:`~aquarelle.density` draws ggplot2's curve. The bandwidths are R's ``bw.nrd0()`` and ``bw.nrd()`` to rounding. R bins the sample before it smooths it, and SciPy does not, so the densities agree to about a thousandth of the peak
 * Straight lines and their bands match R's ``lm()`` and ``predict()`` to rounding. Loess is R's own Fortran, through scikit-misc, and matches as closely
 * Where loess warns, R carries on and computes a band from the warned fit; scikit-misc refuses, and aquarelle leaves the band out
+
+How layers are drawn
+--------------------
+
+An artist's layers are laid over one another, in order, before Matplotlib resamples them to the figure's pixels: each cell's colour and opacity are computed in double precision and rounded to bytes once. In aquarelle 0.1.0 each layer was resampled on its own, and Matplotlib laid the results over one another. The opacities on the grid are the same either way; only the drawn figure differs, where layers overlap:
+
+* Where the grid is finer than the figure's pixels, as at the default 300 cells to the inch on a 100 dpi screen, a pixel moves by less than a tenth of an 8-bit level on average. At least 98% of pixels move by at most one level, and 99.8% by at most eight. A few pixels on the edges of overlapping marks move further: up to about 60 levels where many marks overlap at one point, as in a scatter plot of coincident points
+* Where the grid is coarser than the pixels, so Matplotlib smooths it, differences are a little larger: in a dense scatter plot at 72 cells to the inch on a 100 dpi screen, about 95% of pixels move by at most one level, 99% by at most eight, and a few by up to about 100
+* Where the grid has exactly one cell to a pixel, as when ``dpi`` is the figure's, Matplotlib copies an image cell for pixel, but rounding in a layer's own placement could tip it into blending neighbouring cells instead. Layers laid over one another are drawn as one image, all cell for pixel, so single pixels on edges can differ by up to about 200 levels from 0.1.0
+* An artist's own ``alpha``, set with ``set_alpha()``, fades the image laid from its layers, not each layer on its own, so where layers overlap the paint is lighter than in 0.1.0. A layer's own opacity, such as ``fill(..., alpha=0.5)``, is unchanged
 
 How this is checked
 -------------------

@@ -5,15 +5,15 @@ All lengths are in cells.
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
 from dataclasses import dataclass
 
 import numpy as np
 
 from aquarelle._colour import colour_bytes
-from aquarelle._noise import grain_field, reach_field
+from aquarelle._noise import fields, grain_spec, reach_spec
 from aquarelle._r import RSession, random_seed
-from aquarelle._raster import Frame, distance_field
+from aquarelle._raster import Frame, distance_fields
 
 
 def clamp(x: np.ndarray, lower: float = 0.0, upper: float = 1.0) -> np.ndarray:
@@ -89,6 +89,45 @@ def paint_alpha(
     """
     mask = check_mask(mask)
     check_number("alpha", alpha, high=1)
+    (opacity,) = paint_alphas(
+        [mask],
+        [alpha],
+        [seed],
+        pooling=pooling,
+        pooling_size=pooling_size,
+        rim=rim,
+        rim_width=rim_width,
+        wobble=wobble,
+        wobble_size=wobble_size,
+        granulation=granulation,
+        grain_size=grain_size,
+    )
+    return opacity
+
+
+#: The most cells of fills computed at once: about 50 bytes each.
+BATCH_CELLS = 1 << 20
+
+
+def paint_alphas(
+    masks: Sequence[np.ndarray],
+    alphas: Sequence[float],
+    seeds: Sequence[int | None],
+    *,
+    pooling: float,
+    pooling_size: float,
+    rim: float,
+    rim_width: float,
+    wobble: float,
+    wobble_size: float,
+    granulation: float,
+    grain_size: float,
+) -> Iterator[np.ndarray]:
+    """Yield :func:`paint_alpha` of each mask, with its own opacity and seed.
+
+    Fills are computed in batches, the noise and distances of a batch
+    together on several threads; the opacities are the same.
+    """
     check_number("pooling", pooling)
     check_number("pooling_size", pooling_size, open_low=True)
     check_number("rim", rim)
@@ -97,15 +136,63 @@ def paint_alpha(
     check_number("wobble_size", wobble_size, open_low=True)
     check_number("granulation", granulation)
     check_number("grain_size", grain_size, open_low=True)
+    look = {
+        "pooling": pooling,
+        "rim": rim,
+        "rim_width": rim_width,
+        "wobble": wobble,
+        "granulation": granulation,
+    }
+    batch, cells = [], 0
+    for unit, alpha, seed in zip(masks, alphas, seeds, strict=True):
+        mask = check_mask(unit)
+        check_number("alpha", alpha, high=1)
+        if batch and cells + mask.size > BATCH_CELLS:
+            yield from _paint_batch(batch, look)
+            batch, cells = [], 0
+        # The draws, in R's order.
+        r = session(seed)
+        noise = [
+            reach_spec(r, mask.shape, wobble_size),
+            reach_spec(r, mask.shape, pooling_size),
+            grain_spec(r, mask.shape, grain_size),
+        ]
+        batch.append((mask, alpha, noise))
+        cells += mask.size
+    yield from _paint_batch(batch, look)
 
-    r = session(seed)
-    edge = reach_field(r, mask.shape, wobble_size)
-    pool = reach_field(r, mask.shape, pooling_size)
-    grain = grain_field(r, mask.shape, grain_size)
 
+def _paint_batch(batch: list, look: dict) -> Iterator[np.ndarray]:
+    """Yield the opacities of fills, each ``(mask, alpha, noise)``."""
+    noise = iter(fields([spec for _, _, specs in batch for spec in specs]))
+    distances = iter(
+        distance_fields([m for mask, _, _ in batch for m in (mask, ~mask)])
+    )
+    for mask, alpha, _ in batch:
+        edge, pool, grain = next(noise), next(noise), next(noise)
+        inside, outside = next(distances), next(distances)
+        yield _paint(inside, outside, edge, pool, grain, alpha=alpha, **look)
+
+
+def _paint(
+    inside: np.ndarray,
+    outside: np.ndarray,
+    edge: np.ndarray,
+    pool: np.ndarray,
+    grain: np.ndarray,
+    *,
+    alpha: float,
+    pooling: float,
+    rim: float,
+    rim_width: float,
+    wobble: float,
+    granulation: float,
+) -> np.ndarray:
+    """Return a fill's opacity from the distances to its mask and to the
+    cells outside it, and its noise."""
     # The signed distance is negative inside the paint; its edge is softened
     # over about two cells, and a rim of pigment fades in from it.
-    signed = distance_field(mask) - distance_field(~mask) + wobble * edge
+    signed = inside - outside + wobble * edge
     coverage = clamp(0.5 - signed / 2)
     body = alpha * (1 + pooling * pool)
     rim_alpha = rim * np.exp(-np.maximum(-signed, 0) / rim_width)

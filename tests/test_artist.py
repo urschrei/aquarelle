@@ -1,6 +1,7 @@
 """Behaviour of the Matplotlib artists."""
 
 import io
+import pickle
 
 import matplotlib as mpl
 import matplotlib.pyplot as plt
@@ -154,6 +155,7 @@ def test_geopandas_input():
         ({"alpha": 2}, "alpha"),
         ({"wobble": -1}, "wobble"),
         ({"dpi": 0}, "dpi"),
+        ({"dpi": "screen"}, "dpi"),
         ({"seed": 0.5}, "seed"),
         ({"seed": 2**31}, "seed"),
     ],
@@ -412,3 +414,111 @@ def test_paint_is_cut_at_the_edge_of_a_cartopy_map():
     assert len(stroke._images(*_page_args(stroke, fig))) == 2
     assert painted.get_datalim(ax.transData).intervalx == pytest.approx((-180, 180))
     render(fig)
+
+
+def _count_images(monkeypatch, cls) -> list:
+    """Record the grid's dpi each time ``cls`` paints."""
+    calls = []
+    original = cls._images
+
+    def counting(self, *args):
+        calls.append(args[3])
+        return original(self, *args)
+
+    monkeypatch.setattr(cls, "_images", counting)
+    return calls
+
+
+def test_threads_do_not_change_paint(monkeypatch):
+    rng = np.random.default_rng(3)
+    images = []
+    for threads in (1, None, 3):
+        monkeypatch.setattr("aquarelle._r.THREADS", threads)
+        fig, ax = figure((4, 3))
+        fill(ax, SHAPES, seed=1, dpi=150)
+        wash(ax, SHAPES, seed=2, dpi=150, direction="both")
+        brush(ax, LINES, seed=3, dpi=150)
+        aquarelle.scatter(ax, rng.uniform(0, 3, 300), rng.uniform(0, 3, 300), seed=4)
+        rng = np.random.default_rng(3)
+        images.append(render(fig))
+    np.testing.assert_array_equal(images[0], images[1])
+    np.testing.assert_array_equal(images[0], images[2])
+
+
+def test_many_layers_are_drawn_as_one_image():
+    fig, ax = figure((4, 3))
+    rng = np.random.default_rng(1)
+    dots = aquarelle.scatter(ax, *rng.normal(size=(2, 400)), seed=1)
+    render(fig)
+    assert len(dots._cache[1]) == 1
+
+
+def test_one_image_draws_as_its_layers_did(monkeypatch):
+    # Laid over one another before Matplotlib resamples them, rather than
+    # after: the same but at the edges of paint over paint.
+    rng = np.random.default_rng(1)
+    x, y = rng.normal(size=(2, 300))
+    images = []
+    for each in (False, True):
+        if each:
+            monkeypatch.setattr("aquarelle._artist.composite", lambda images: images)
+        fig, ax = figure((4, 3))
+        fill(ax, [shapely.box(-2, -2, 0, 0), shapely.box(-0.5, -0.5, 1.5, 1.5)], seed=2)
+        aquarelle.scatter(ax, x, y, seed=1)
+        images.append(render(fig))
+    levels = 255 * np.abs(images[0] - images[1]).max(axis=-1)
+    assert levels.mean() < 0.25
+    assert np.mean(levels < 2.5) > 0.98
+    assert np.mean(levels < 10.5) > 0.998
+
+
+def test_paint_is_kept_for_the_limits_before(monkeypatch):
+    fig, ax = figure()
+    fill(ax, SHAPES, seed=1, dpi=50)
+    calls = _count_images(monkeypatch, Paint)
+    first = render(fig)
+    limits = ax.get_xlim()
+    ax.set_xlim(0, 1)
+    render(fig)
+    ax.set_xlim(limits)
+    np.testing.assert_array_equal(render(fig), first)
+    ax.set_xlim(0, 1)
+    render(fig)
+    assert len(calls) == 2
+    # Only the last two are kept.
+    ax.set_xlim(0, 2)
+    render(fig)
+    ax.set_xlim(limits)
+    render(fig)
+    assert len(calls) == 4
+
+
+def test_paint_at_the_figures_resolution(monkeypatch):
+    fig, ax = figure()
+    painted = fill(ax, SHAPES, seed=1, dpi="figure", label="squares")
+    brush(ax, LINES, seed=1, dpi="figure")
+    ax.legend()
+    calls = _count_images(monkeypatch, Paint)
+    render(fig)
+    render(fig, dpi=150)
+    render(fig)
+    fig.savefig(io.BytesIO(), format="pdf", dpi=100)
+    assert painted._grid_dpi() == 60
+    # Painted on screen, saved at other resolutions, and on screen again in
+    # between, where the screen's paint is kept; the key is painted as its
+    # artist is.
+    assert calls == [60, 60, 150, 150, 100, 100]
+
+
+def test_pickled_paint_leaves_its_images_behind():
+    fig, ax = figure()
+    painted = fill(ax, SHAPES, seed=1, dpi=50)
+    before = render(fig)
+    ax.set_xlim(0, 2)
+    render(fig)
+    ax.autoscale()
+    copy = pickle.loads(pickle.dumps(fig))  # noqa: S301 (our own figure)
+    (again,) = (a for a in copy.axes[0].artists if isinstance(a, Paint))
+    assert again._cache == again._spare == (None, [])
+    assert painted._cache[1]
+    np.testing.assert_array_equal(render(copy), before)

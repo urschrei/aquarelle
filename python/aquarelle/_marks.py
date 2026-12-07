@@ -8,6 +8,8 @@ and ``page_strokes()`` are.
 
 from __future__ import annotations
 
+from typing import Literal
+
 import numpy as np
 import shapely
 
@@ -177,7 +179,7 @@ class Smooth(_PageArtist):
         wobble_size: float = 2.5,
         granulation: float = 0.35,
         grain_size: float = 0.25,
-        dpi: float = 300,
+        dpi: float | Literal["figure"] = 300,
         max_cells: float = MAX_CELLS,
         seed: int | None = None,
         **kwargs,
@@ -241,7 +243,8 @@ class Smooth(_PageArtist):
         )
         return _finite_or_empty(shapes)
 
-    def _images(self, panel_mm, shapes, mask):
+    def _images(self, panel_mm, shapes, mask, dpi=None):
+        dpi = self._grid_dpi() if dpi is None else dpi
         band, stroke = self._parts()
         colours = [self._colour(c) for c in self._colours]
         images = []
@@ -255,7 +258,7 @@ class Smooth(_PageArtist):
                 by="feature",
                 blend=self._blend,
                 seed=self._seed,
-                dpi=self._dpi,
+                dpi=dpi,
                 max_cells=self._max_cells,
             )
         if stroke:
@@ -268,7 +271,7 @@ class Smooth(_PageArtist):
                 by="feature",
                 blend=self._blend,
                 seed=unit_seed(self._seed, 1000),
-                dpi=self._dpi,
+                dpi=dpi,
                 max_cells=self._max_cells,
             )
         return images

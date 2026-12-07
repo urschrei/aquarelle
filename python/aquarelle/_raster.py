@@ -12,7 +12,9 @@ from dataclasses import dataclass
 
 import numpy as np
 import shapely
-from scipy.ndimage import distance_transform_edt
+
+from aquarelle import _r
+from aquarelle._core import distance_grids
 
 MM_PER_INCH = 25.4
 
@@ -126,16 +128,34 @@ def window_frame(
 def _polygons(geoms) -> np.ndarray:
     """Return the non-empty polygons and multipolygons of ``geoms``, or refuse others."""
     geoms = np.asarray(geoms, dtype=object).ravel()
-    missing = shapely.is_missing(geoms)
-    geoms = geoms[~missing]
-    geoms = geoms[~shapely.is_empty(geoms)]
-    if not np.all(np.isin(shapely.get_type_id(geoms), [3, 6])):
+    faults = polygon_faults(geoms)
+    check_faults(faults)
+    return geoms[faults >= 0]
+
+
+def polygon_faults(geoms: np.ndarray) -> np.ndarray:
+    """Return, for each of ``geoms``, -1 if it is missing or empty, 0 for a
+    polygon or multipolygon with finite coordinates, 1 for another kind of
+    shape, and 2 for a polygon with coordinates that are not finite."""
+    faults = np.zeros(len(geoms), dtype=np.int8)
+    faults[shapely.is_missing(geoms) | shapely.is_empty(geoms)] = -1
+    kinds = shapely.get_type_id(geoms)
+    faults[(faults == 0) & ~np.isin(kinds, [3, 6])] = 1
+    coords, owner = shapely.get_coordinates(geoms, return_index=True)
+    infinite = np.zeros(len(geoms), dtype=bool)
+    infinite[owner[~np.isfinite(coords).all(axis=1)]] = True
+    faults[(faults == 0) & infinite] = 2
+    return faults
+
+
+def check_faults(faults: np.ndarray) -> None:
+    """Refuse shapes with any of :func:`polygon_faults`."""
+    if (faults == 1).any():
         msg = "shapes must be polygons or multipolygons"
         raise TypeError(msg)
-    if not np.isfinite(shapely.get_coordinates(geoms)).all():
+    if (faults == 2).any():
         msg = "shapes must have finite coordinates"
         raise ValueError(msg)
-    return geoms
 
 
 def rasterise(geoms: np.ndarray, frame: Frame) -> np.ndarray:
@@ -144,18 +164,34 @@ def rasterise(geoms: np.ndarray, frame: Frame) -> np.ndarray:
     A centre on a shape's boundary is outside it, as for
     :func:`shapely.contains_xy`, which decides every centre near an edge.
     """
+    return cover(_polygons(geoms), frame)
+
+
+def cover(polygons: np.ndarray, frame: Frame) -> np.ndarray:
+    """Mark the cells of ``frame`` whose centres lie inside any of
+    ``polygons``, as :func:`rasterise` does, for polygons it accepts."""
     out = np.zeros(frame.shape, dtype=bool)
     x = frame.xmin + (np.arange(frame.cols) + 0.5) * frame.cell
     y = frame.ymax - (np.arange(frame.rows) + 0.5) * frame.cell
-    for geom in _polygons(geoms):
+    for geom in polygons:
         x0, y0, x1, y1 = geom.bounds
         cols = np.flatnonzero((x > x0) & (x < x1))
         rows = np.flatnonzero((y > y0) & (y < y1))
         if len(cols) == 0 or len(rows) == 0:
             continue
         block = (slice(rows[0], rows[-1] + 1), slice(cols[0], cols[-1] + 1))
-        out[block] |= _scanline(geom, x[block[1]], y[block[0]])
+        if len(rows) * len(cols) <= _SMALL_BLOCK:
+            out[block] |= shapely.contains_xy(
+                geom, x[None, block[1]], y[block[0], None]
+            )
+        else:
+            out[block] |= _scanline(geom, x[block[1]], y[block[0]])
     return out
+
+
+#: The most cells GEOS decides one by one: in blocks this small, as for a
+#: dot, that is quicker than counting crossings, with the same result.
+_SMALL_BLOCK = 4096
 
 
 #: The most edge crossings of rows computed at once.
@@ -252,7 +288,19 @@ def distance_field(mask: np.ndarray) -> np.ndarray:
     Distances are between cell centres: 0 inside the shape, and infinite
     everywhere when the shape is empty.
     """
-    mask = np.asarray(mask, dtype=bool)
-    if not mask.any():
-        return np.full(mask.shape, np.inf)
-    return distance_transform_edt(~mask)
+    return distance_fields([mask])[0]
+
+
+def distance_fields(masks: list[np.ndarray]) -> list[np.ndarray]:
+    """Return :func:`distance_field` of each mask, computed together on
+    several threads.
+
+    The distances are exact, as SciPy's ``distance_transform_edt`` gives
+    them, to the bit.
+    """
+    masks = [np.ascontiguousarray(m, dtype=bool) for m in masks]
+    for m in masks:
+        if m.ndim != 2:
+            msg = "mask must be a 2-D boolean array"
+            raise TypeError(msg)
+    return distance_grids(masks, _r.THREADS)
