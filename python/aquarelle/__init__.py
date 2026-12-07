@@ -3,8 +3,10 @@
 from aquarelle import _legend  # noqa: F401 (registers the legend keys)
 from aquarelle._artist import Brush, Paint, Wash, brush, fill, wash
 from aquarelle._charts import (
+    ContourPaint,
     bar,
     barh,
+    contourf,
     density,
     fill_between,
     fill_betweenx,
@@ -24,6 +26,7 @@ __version__ = "0.1.0"
 __all__ = [
     "PIGMENTS",
     "Brush",
+    "ContourPaint",
     "Dots",
     "Elevation",
     "Hachure",
@@ -37,6 +40,7 @@ __all__ = [
     "bar",
     "barh",
     "brush",
+    "contourf",
     "density",
     "fill",
     "fill_between",

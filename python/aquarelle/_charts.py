@@ -1,4 +1,5 @@
-"""Charts in watercolour: bars, areas, densities, lines, dots and smooths.
+"""Charts in watercolour: bars, areas, contours, densities, lines, dots and
+smooths.
 
 Each function takes the axes first, as :func:`~aquarelle.fill` does, then
 positions as arrays, Series, or column names of ``data`` (any data frame
@@ -13,15 +14,31 @@ typical opacity rather than none.
 
 from __future__ import annotations
 
+from itertools import pairwise
+
 import numpy as np
 import shapely
 from matplotlib import cbook
+from matplotlib.colors import BoundaryNorm, ListedColormap, to_hex, to_rgba
 from matplotlib.figure import Figure
+from matplotlib.path import Path
+from matplotlib.transforms import Bbox
 
 from aquarelle import _stats
-from aquarelle._artist import Brush, Paint, Painted, _add
+from aquarelle._artist import (
+    Brush,
+    Paint,
+    Painted,
+    _add,
+    _colours,
+    _even_odd,
+    _per_shape,
+    as_shapes,
+    data_bounds,
+)
 from aquarelle._data import column, has_column, lengths, positions
 from aquarelle._marks import POINT_SIZE, Dots, Smooth
+from aquarelle._relief import Elevation, axes_crs, reprojection
 
 #: Steps along each side of a bar on axes whose straight lines curve, as
 #: Matplotlib's bars have on polar axes.
@@ -200,29 +217,65 @@ def _bars(ax, at, length, data, thickness, base, align, color, alpha, along, kwa
 _SNAP = 2.0**-40
 
 
-def _valid(rings: list[np.ndarray]) -> shapely.MultiPolygon:
-    """Return the area of ``rings`` as Matplotlib fills them, made valid.
+def _rings(path: Path) -> list[np.ndarray]:
+    """Return the sub-paths of a Matplotlib path, each begun by a MOVETO,
+    with their closing vertices; those of fewer than four are left out."""
+    rings = [path.vertices]
+    if path.codes is not None:
+        starts = np.flatnonzero(path.codes == Path.MOVETO)
+        rings = np.split(path.vertices, starts[starts > 0])
+    return [ring for ring in rings if len(ring) >= 4]
+
+
+def _polygons(geometry) -> list[shapely.Polygon]:
+    """Return the polygons among the parts of ``geometry``, or of an array
+    of geometries; lines and points are left out."""
+    parts = shapely.get_parts(shapely.get_parts(geometry))
+    return list(parts[shapely.get_type_id(parts) == shapely.GeometryType.POLYGON])
+
+
+def _areas(paths: list[list[np.ndarray]]) -> list[shapely.MultiPolygon]:
+    """Return the area of each path, given as its rings, as Matplotlib fills
+    it, made valid.
 
     Matplotlib's outlines cross or touch themselves where an area falls to
     nothing. GEOS makes them valid, but not robustly where coordinates
     differ by many orders of magnitude, so they are first rounded to a fine
-    grid over their extent, each axis on its own scale.
+    grid over the extent of all the paths, each axis on its own scale; paths
+    that share an edge still share it. A path of several rings, as a filled
+    contour is, is filled by the even-odd rule: a ring inside an odd number
+    of others is a hole. Matplotlib's contours and fills don't overlap
+    themselves, so this is how Matplotlib fills them.
     """
+    rings = [r for path in paths for r in path]
     if not rings:
-        return shapely.MultiPolygon()
+        return [shapely.MultiPolygon() for _ in paths]
     points = np.concatenate(rings)
     lo, hi = points.min(axis=0), points.max(axis=0)
     span = np.where(hi > lo, hi - lo, 1.0)
-    snapped = [
-        shapely.Polygon(np.round((r - lo) / span / _SNAP) * _SNAP) for r in rings
-    ]
-    # GEOS's linework method keeps every lobe; edges that collapse to lines
-    # are left out.
-    parts = shapely.get_parts(shapely.get_parts(shapely.make_valid(snapped)))
-    polygons = parts[shapely.get_type_id(parts) == shapely.GeometryType.POLYGON]
-    return shapely.transform(
-        shapely.MultiPolygon(list(polygons)), lambda v: v * span + lo
-    )
+    areas = []
+    for path in paths:
+        snapped = [
+            shapely.Polygon(np.round((r - lo) / span / _SNAP) * _SNAP) for r in path
+        ]
+        # GEOS's linework method keeps every lobe; edges that collapse to
+        # lines are left out.
+        polygons = _polygons(shapely.make_valid(snapped))
+        if len(path) > 1 and polygons:
+            # The lobes' rings, nested by the even-odd rule. Rings that
+            # touch along an edge are made valid again.
+            nested = [
+                shapely.get_coordinates(ring)
+                for ring in shapely.get_rings(np.array(polygons, dtype=object))
+            ]
+            polygons = _even_odd(nested)
+            area = shapely.MultiPolygon(polygons)
+            if not area.is_valid:
+                polygons = _polygons(shapely.make_valid(area, method="structure"))
+        areas.append(
+            shapely.transform(shapely.MultiPolygon(polygons), lambda v: v * span + lo)
+        )
+    return areas
 
 
 def _matplotlibs(method: str, *args, **kwargs) -> list[shapely.MultiPolygon]:
@@ -235,10 +288,11 @@ def _matplotlibs(method: str, *args, **kwargs) -> list[shapely.MultiPolygon]:
     scratch = Figure().add_subplot()
     result = getattr(scratch, method)(*args, **kwargs)
     collections = result if isinstance(result, list) else [result]
-    return [
-        _valid([p.vertices for p in c.get_paths() if len(p.vertices) >= 4])
-        for c in collections
-    ]
+    areas = []
+    for c in collections:
+        parts = _areas([_rings(p) for p in c.get_paths()])
+        areas.append(shapely.MultiPolygon([q for a in parts for q in a.geoms]))
+    return areas
 
 
 def _between(
@@ -376,6 +430,326 @@ def stackplot(
         for i, label in enumerate(labels)
     ]
     return _on(ax, painted, "y", [0] if baseline == "zero" else [], keys)
+
+
+#: Matplotlib's ways of extending filled contours past their levels.
+_EXTENDS = ("neither", "min", "max", "both")
+
+
+class ContourPaint(Paint):
+    """Filled contours, painted when drawn: a band of paint for each
+    interval between levels, as :func:`contourf` returns them.
+
+    A colorbar can be drawn for it, as for Matplotlib's filled contours:
+    ``fig.colorbar(cs)`` shows the bands' colours, at their typical
+    opacity, between the levels. ``cmap`` and ``norm`` are those colours as
+    a :class:`~matplotlib.colors.ListedColormap` and the levels as a
+    :class:`~matplotlib.colors.BoundaryNorm`, the norm a colorbar takes
+    bands from. :meth:`legend_elements` gives a key and a label for each
+    band.
+
+    :param bands: polygons, one per band from the lowest, in data
+        coordinates or in those of ``transform``; a band may be empty
+    :param color: one colour, or one per band
+    :param alpha: typical opacity, one value or one per band
+    :param levels: the levels between the bands, increasing
+    :param extend: as Matplotlib's: ``"neither"``; ``"min"`` for a first
+        band below the lowest level; ``"max"`` for a last band above the
+        highest; or ``"both"``
+    :param kwargs: the arguments of :class:`Paint`
+    """
+
+    def __init__(
+        self, bands, color, alpha=0.5, *, levels, extend: str = "neither", **kwargs
+    ) -> None:
+        if extend not in _EXTENDS:
+            msg = f"extend must be one of {_EXTENDS}, not {extend!r}"
+            raise ValueError(msg)
+        levels = np.asarray(levels, dtype=np.float64)
+        if (
+            levels.ndim != 1
+            or len(levels) < 2
+            or not np.isfinite(levels).all()
+            or (np.diff(levels) <= 0).any()
+        ):
+            msg = "levels must be two or more finite numbers, increasing"
+            raise ValueError(msg)
+        bands = as_shapes(bands)
+        n = len(levels) - 1 + (extend in ("min", "both")) + (extend in ("max", "both"))
+        if len(bands) != n:
+            msg = f"{len(levels)} levels with extend={extend!r} bound {n} bands, not {len(bands)}"
+            raise ValueError(msg)
+        super().__init__(bands, color, alpha, **kwargs)
+        colours = _colours(color, n)
+        alphas = [float(a) for a in _per_shape(alpha, n, "alpha")]
+        self._levels, self._extend = levels, extend
+        self._keys = list(zip(colours, alphas, strict=True))
+        shown = [
+            to_rgba(c, a)
+            for c, a in zip(map(self._colour, colours), alphas, strict=True)
+        ]
+        self._cmap = ListedColormap(shown).with_extremes(under=shown[0], over=shown[-1])
+        self._norm = BoundaryNorm(levels, n, extend=extend)
+        # What Matplotlib's colorbars take from a mappable.
+        self.callbacks = cbook.CallbackRegistry(signals=["changed"])
+        self.colorbar = None
+        # The extent of the grid, which the axes' limits fit, as
+        # Matplotlib's; the bands' own if None.
+        self._frame = None
+
+    @property
+    def levels(self) -> np.ndarray:
+        """The levels between the bands."""
+        return self._levels.copy()
+
+    @property
+    def extend(self) -> str:
+        """Whether bands reach below the lowest level and above the highest."""
+        return self._extend
+
+    @property
+    def cmap(self) -> ListedColormap:
+        """The bands' colours, at their typical opacity, from the lowest."""
+        return self._cmap
+
+    @property
+    def norm(self) -> BoundaryNorm:
+        """The levels, as the boundaries of the colours of :attr:`cmap`."""
+        return self._norm
+
+    def get_array(self) -> None:
+        """Return ``None``: the bands' colours are fixed, as a colorbar
+        needs to know."""
+        return
+
+    def legend_elements(
+        self, variable_name: str = "x", str_format=str
+    ) -> tuple[list[Painted], list[str]]:
+        """Return a key and a label for each band, from the lowest, for
+        :meth:`~matplotlib.axes.Axes.legend`, as Matplotlib's
+        :meth:`~matplotlib.contour.ContourSet.legend_elements` does.
+
+        :param variable_name: the name in the labels, such as ``"0 < x ≤ 1"``
+        :param str_format: a function that writes a level as a string
+        """
+        x, levels = variable_name, [str_format(v) for v in self._levels]
+        labels = [rf"${lo} < {x} \leq {hi}$" for lo, hi in pairwise(levels)]
+        if self._extend in ("min", "both"):
+            labels.insert(0, rf"${x} \leq {levels[0]}$")
+        if self._extend in ("max", "both"):
+            labels.append(rf"${x} > {levels[-1]}$")
+        keys = [Painted(self, color=c, alpha=a) for c, a in self._keys]
+        return keys, labels
+
+    def get_datalim(self, transData=None) -> Bbox:  # noqa: N803 (Matplotlib's name)
+        """Return the bounds of the grid the bands were contoured on, as
+        Matplotlib's filled contours have, or of the bands; see
+        :meth:`Paint.get_datalim`."""
+        if self._frame is None:
+            return super().get_datalim(transData)
+        data = transData
+        if data is None and self.axes is not None:
+            data = self.axes.transData
+        if data is None or not self.is_transform_set():
+            return Bbox.from_extents(*self._frame.bounds)
+        return data_bounds(np.array([self._frame]), self.get_transform(), data)
+
+
+def _named(value, data, name: str):
+    """Return the item of ``data`` that ``value`` names, if it names one, as
+    Matplotlib's ``data=`` does; otherwise ``value``."""
+    if isinstance(value, str) and data is not None:
+        if not has_column(data, value):
+            msg = f"{name}: no column {value!r} in data"
+            raise KeyError(msg)
+        return np.asarray(data[value])
+    return value
+
+
+def _elevation_grid(ax, elevation: Elevation, crs, transform):
+    """Return the centres of an elevation's cells, ``x`` and ``y``
+    increasing, its heights in their order, a function that moves points
+    from the elevation's coordinate reference system to that of the
+    coordinates ``transform`` takes (``None`` if they are the same), and
+    the elevation's bounds in the latter."""
+    rows, cols = elevation.heights.shape
+    xmin, ymin, xmax, ymax = elevation.bounds
+    x = xmin + (np.arange(cols) + 0.5) * (xmax - xmin) / cols
+    y = ymin + (np.arange(rows) + 0.5) * (ymax - ymin) / rows
+    move = reprojection(elevation.crs, axes_crs(ax, crs, transform))
+    bounds = (
+        elevation.bounds
+        if move is None
+        else move.transform_bounds(xmin, ymin, xmax, ymax)
+    )
+    return x, y, elevation.heights[::-1], move, bounds
+
+
+def _moved(paths: list[list[np.ndarray]], move) -> list[list[np.ndarray]]:
+    """Return rings with their vertices moved by a pyproj transformer;
+    vertices it can't move are dropped."""
+    rings = [r for path in paths for r in path]
+    if not rings:
+        return paths
+    points = np.concatenate(rings)
+    x, y = move.transform(points[:, 0], points[:, 1])
+    points = np.column_stack([x, y])
+    moved, at = [], 0
+    for path in paths:
+        out = []
+        for ring in path:
+            xy = points[at : at + len(ring)]
+            at += len(ring)
+            xy = xy[np.isfinite(xy).all(axis=1)]
+            if len(xy) >= 4:
+                out.append(xy)
+        moved.append(out)
+    return moved
+
+
+def _contour_args(ax, args, levels, data, crs, transform):
+    """Return the positions and values that Matplotlib's ``contourf`` takes
+    from :func:`contourf`'s arguments, the levels, and, for an elevation, a
+    function that moves points to the axes' coordinate reference system
+    and its bounds there (see :func:`_elevation_grid`)."""
+    if args and isinstance(args[0], Elevation):
+        xyz, rest = args[:1], args[1:]
+    elif len(args) in (1, 2):
+        xyz, rest = args[:1], args[1:]
+    elif len(args) in (3, 4):
+        xyz, rest = args[:3], args[3:]
+    else:
+        msg = f"contourf takes Z, or X, Y and Z, and then levels; not {len(args)} arguments"
+        raise TypeError(msg)
+    if len(rest) > 1:
+        msg = "contourf takes an Elevation and then levels"
+        raise TypeError(msg)
+    if rest:
+        if levels is not None:
+            msg = "levels given twice"
+            raise TypeError(msg)
+        (levels,) = rest
+    if isinstance(xyz[0], Elevation):
+        x, y, z, move, bounds = _elevation_grid(ax, xyz[0], crs, transform)
+        return (x, y, z), levels, move, bounds
+    if crs is not None:
+        msg = "crs is the coordinate reference system an Elevation is drawn in; X, Y and Z are drawn as they are"
+        raise TypeError(msg)
+    xyz = [
+        _named(v, data, name)
+        for v, name in zip(xyz, ("X", "Y", "Z")[-len(xyz) :], strict=True)
+    ]
+    if len(xyz) == 3:
+        xyz[:2] = [
+            positions(ax, np.ravel(v), axis).reshape(np.shape(v))
+            for v, axis in zip(xyz[:2], "xy", strict=True)
+        ]
+    return xyz, levels, None, None
+
+
+def contourf(
+    ax,
+    *args,
+    levels=None,
+    data=None,
+    colors=None,
+    cmap=None,
+    norm=None,
+    vmin=None,
+    vmax=None,
+    extend: str = "neither",
+    origin=None,
+    extent=None,
+    locator=None,
+    corner_mask=None,
+    algorithm=None,
+    crs=None,
+    alpha=0.5,
+    **kwargs,
+) -> ContourPaint:
+    """Paint filled contours of a grid of values, as
+    :meth:`matplotlib.axes.Axes.contourf` fills them: a band between each
+    pair of levels, in its colour.
+
+    Call it as Matplotlib's, ``contourf(ax, Z)`` or
+    ``contourf(ax, X, Y, Z)``, with ``levels`` after them or by name; or
+    with an :class:`Elevation` in place of ``X, Y, Z``, contoured at the
+    centres of its cells. Masked values, and NaN, are left unpainted.
+
+    :param args: ``Z``, a 2-D array; or ``X, Y, Z``, where ``X`` and ``Y``
+        are the positions of ``Z``'s columns and rows, or 2-D arrays of the
+        positions of its values; or an :class:`Elevation`. Then the levels,
+        if not given by name.
+    :param levels: the levels, increasing; or how many to choose, about,
+        as Matplotlib chooses them
+    :param data: anything indexed by name, such as a dict, whose items
+        ``X``, ``Y`` and ``Z`` may name
+    :param colors: one colour, or one per band, in place of ``cmap``
+    :param cmap: the colormap the bands' values are coloured from;
+        ``rcParams["image.cmap"]`` by default
+    :param norm: the norm that maps the bands' values to ``cmap``; one
+        from ``vmin`` to ``vmax``, or across the levels, by default
+    :param extend: ``"neither"``; ``"min"`` or ``"max"`` to paint values
+        below the lowest level or above the highest; or ``"both"``
+    :param origin: where ``Z``'s first row lies when ``X`` and ``Y`` are
+        not given, as Matplotlib's
+    :param extent: ``(x0, x1, y0, y1)``, where ``Z`` lies when ``X`` and
+        ``Y`` are not given, as Matplotlib's
+    :param locator: a Matplotlib locator that chooses the levels
+    :param corner_mask: as Matplotlib's: cut a masked value's corner off
+        the bands, or leave out every cell it touches
+    :param algorithm: Matplotlib's contouring algorithm
+    :param crs: with an :class:`Elevation`, the coordinate reference system
+        of the coordinates ``transform`` takes, as for :func:`hachure`: the
+        bands are reprojected to it from the elevation's, which needs
+        pyproj (``pip install aquarelle[geo]``). If ``None``: a coordinate
+        reference system given as ``transform``, as Cartopy's are; or else,
+        on a Cartopy map, the map's projection; or else the elevation's
+    :param alpha: typical opacity, one value or one per band
+    :param kwargs: the arguments of :class:`Paint`. The bands are painted
+        together: one ``seed`` covers them all.
+    """
+    xyz, levels, move, bounds = _contour_args(
+        ax, args, levels, data, crs, kwargs.get("transform")
+    )
+    scratch = Figure().add_subplot()
+    cs = scratch.contourf(
+        *xyz,
+        levels=levels,
+        colors=colors,
+        cmap=cmap,
+        norm=norm,
+        vmin=vmin,
+        vmax=vmax,
+        extend=extend,
+        origin=origin,
+        extent=extent,
+        locator=locator,
+        corner_mask=corner_mask,
+        algorithm=algorithm,
+    )
+    paths = [_rings(p) for p in cs.get_paths()]
+    if move is not None:
+        paths = _moved(paths, move)
+    colours = [to_hex(c) for c in cs.to_rgba(np.asarray(cs.cvalues))]
+    painted = ContourPaint(
+        _areas(paths), colours, alpha, levels=cs.levels, extend=cs.extend, **kwargs
+    )
+    if bounds is None:
+        bounds = scratch.dataLim.extents
+    painted._frame = shapely.box(*bounds)
+    _add(ax, painted)
+    # No margin past the grid, as Matplotlib's filled contours have.
+    (x0, y0), (x1, y1) = painted.get_datalim(ax.transData).get_points()
+    # Matplotlib's alias: contains_branch_separately is new in 3.11.
+    on_x, on_y = painted.get_transform().contains_branch_seperately(ax.transData)
+    if on_x and np.isfinite([x0, x1]).all():
+        painted.sticky_edges.x[:] = [x0, x1]
+    if on_y and np.isfinite([y0, y1]).all():
+        painted.sticky_edges.y[:] = [y0, y1]
+    if painted.sticky_edges.x or painted.sticky_edges.y:
+        ax.autoscale_view()
+    return painted
 
 
 def density(

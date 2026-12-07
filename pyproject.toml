@@ -53,6 +53,7 @@ dev = [
     "polars>=1.20",
     "scikit-misc>=0.5",
     "cartopy>=0.26",
+    "xarray>=2026.9.0",
 ]
 doc = [
     "sphinx>=9.0",
