@@ -16,6 +16,16 @@ aquarelle reproduces each step:
 
 These live in Rust, in ``crates/core``. Fills draw their noise in the same order as ggwatercolor, so the draws line up.
 
+Shapes and distances
+--------------------
+
+Paint is computed on a grid of cells. ggwatercolor marks the cells of a shape with ``terra::rasterize()`` and measures distances to it with ``terra::distance()``. Both call GDAL. aquarelle ports the two GDAL algorithms to Rust, so it needs neither terra nor GDAL:
+
+* rasterisation marks a cell when its centre lies inside the shape, filling each shape's rings together by the even-odd rule
+* GDAL's proximity algorithm sweeps the grid twice and offers each cell the nearest shape cells found for its neighbours. It is not an exact Euclidean distance: a few cells come out a fraction of a cell further away. aquarelle keeps that, so washes reach exactly as far as in R
+
+Opacities follow R's order of arithmetic and use the C library's ``exp()`` and ``pow()``, as R does.
+
 How this is checked
 -------------------
 
@@ -26,4 +36,5 @@ Limits
 
 * Seeds must be R integers: whole numbers between -2147483647 and 2147483647.
 * ``seed=None`` picks a seed at random, as ggwatercolor does, but not from R's generator. Pass a seed to reproduce a figure.
+* Opacities match R's exactly where both use the same C library: glibc on Linux. Elsewhere they may differ in the last bit.
 * Matching noise does not make the images identical. Matplotlib and R's graphics devices resample and composite images differently.

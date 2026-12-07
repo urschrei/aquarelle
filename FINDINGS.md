@@ -36,3 +36,28 @@ findings, and what became of each:
 Also added from the review: parity at `sample()`'s code-path edges (powers
 of two, 1e7, 2^31 - 1), `unit_seed` at edge seeds, and `gen_simplex` at -0,
 negative whole numbers, values beyond the int range, NaN and Inf.
+
+## Paint and wash
+
+9. Parity, `distance_out`: `scipy.ndimage.distance_transform_edt` differed
+   from `terra::distance()` by up to 3 - 2√2 cells. terra measures planar
+   rasters with GDAL's `GDALComputeProximity()`, a two-sweep propagation of
+   neighbours' nearest targets stored as `f32`, not an exact transform.
+   Fixed: the algorithm is ported to Rust (`raster::proximity`); outputs
+   now match bit for bit. Its error against the exact distance reaches at
+   least 0.27 cells on random masks; Hegel pins that every value is some
+   target's `f32` distance and never below the exact one.
+10. Parity, `paint_alpha_1` and `wash_*`: last-bit differences in 28 to 861
+   cells. NumPy's vectorised `exp` and `power` are not glibc's (they differ
+   on about 5% of inputs). Fixed: the pointwise kernels are in Rust, which
+   calls the platform's `exp()` and `pow()`, in R's order of operations and
+   with R's `^` special cases. Parity tests that depend on libm run on Linux
+   only.
+11. `proximity` docstring claimed an error of at most 0.18 cells (the
+   fixture's worst case). A random search found 0.27. The claim is removed.
+12. `rasterise_fills_cells_whose_centres_are_inside` (triangle (0, 0),
+   (0, 1), (11 - 1 ulp, 11)): cell (0, 0) filled although its centre lies
+   right of the crossing at 0.49999999999999994. GDAL fills from
+   `floor(x + 0.5)`, and that sum rounds to 1. terra does the same, so the
+   code is right. Bug in the test: the oracle now counts crossings by
+   GDAL's rounded cell.

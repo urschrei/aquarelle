@@ -158,6 +158,15 @@ for (direction in c("out", "in", "both")) {
 colours <- c("#B9794F", "#4E9DB5", "#D9B25A", "#7A4A2A", "red", "white", "black", "#00FF00")
 grey <- grDevices::col2rgb(to_grey(colours))
 manifest$to_grey <- list(input = colours, output = to_grey(colours))
+# Every colour on a grid of 16 levels per channel, and random colours.
+levels <- seq(0, 255, by = 17)
+set.seed(8)
+bytes <- rbind(
+  as.matrix(expand.grid(levels, levels, levels)),
+  matrix(sample(0:255, 3 * 3000, replace = TRUE), ncol = 3)
+)
+save_array("to_grey_in", bytes)
+save_array("to_grey_out", t(grDevices::col2rgb(to_grey(grDevices::rgb(bytes, maxColorValue = 255)))))
 
 window_a <- window_frame(frame, c(xmin = 4, ymin = 5, xmax = 24, ymax = 25), pad = 1.4)
 window_b <- window_frame(frame, c(xmin = 20, ymin = 3, xmax = 37, ymax = 18), pad = 1.4)
