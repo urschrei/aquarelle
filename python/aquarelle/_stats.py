@@ -1,5 +1,5 @@
-"""Statistics of charts, as ggplot2 computes them: counts, densities and
-smoothed lines."""
+"""Statistics of charts: kernel densities, by SciPy as seaborn computes
+them, and smoothed lines with their confidence bands."""
 
 from __future__ import annotations
 
@@ -9,45 +9,6 @@ from dataclasses import dataclass
 
 import numpy as np
 from scipy import stats
-
-#: R's ``sqrt(.Machine$double.eps)``.
-_TOLERANCE = np.sqrt(np.finfo(np.float64).eps)
-
-
-def _zero_range(lo: float, hi: float) -> bool:
-    """Whether ``lo`` and ``hi`` are equal but for rounding, as scales'
-    ``zero_range()``."""
-    lo, hi = float(lo), float(hi)
-    if lo == hi:
-        return True
-    m = min(abs(lo), abs(hi))
-    return m != 0 and abs(lo - hi) < 1000 * np.finfo(np.float64).eps * m
-
-
-def resolution(x: np.ndarray, *, zero: bool = False) -> float:
-    """Return the smallest gap between distinct values, as ggplot2 4's
-    ``resolution(x, zero)``: gaps under ``sqrt(eps)`` are ignored, 0 counts
-    as a value with ``zero=True``, and a single value or no gap gives 1.
-
-    Positions reach the statistics as doubles, as ggplot2's scales make
-    them, so integers are not special.
-    """
-    x = np.asarray(x, dtype=np.float64)
-    x = np.unique(x[np.isfinite(x)])
-    if len(x) == 0 or _zero_range(x[0], x[-1]):
-        return 1.0
-    if zero:
-        x = np.union1d(x, [0.0])
-    gaps = np.diff(x)
-    gaps = gaps[gaps > _TOLERANCE]
-    # R's min() of no gaps is Inf, with a warning.
-    return float(gaps.min()) if len(gaps) else 1.0
-
-
-def counts(x: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
-    """Return the distinct finite values of ``x`` and how often each occurs."""
-    x = np.asarray(x, dtype=np.float64)
-    return np.unique(x[np.isfinite(x)], return_counts=True)
 
 
 def _spread(x: np.ndarray) -> float:
@@ -87,41 +48,8 @@ def bw_nrd(x: np.ndarray) -> float:
     return 1.06 * _spread(x) * len(x) ** -0.2
 
 
-BANDWIDTHS = {"nrd0": bw_nrd0, "nrd": bw_nrd}
-
-
-def bandwidth(x: np.ndarray, bw) -> float:
-    """Return the bandwidth ``bw`` names (``"nrd0"`` or ``"nrd"``), or
-    ``bw`` itself if it is a number."""
-    if isinstance(bw, str):
-        if bw not in BANDWIDTHS:
-            msg = f"bw must be a number or one of {sorted(BANDWIDTHS)}, not {bw!r}"
-            raise ValueError(msg)
-        return BANDWIDTHS[bw](x)
-    bw = float(bw)
-    if not (np.isfinite(bw) and bw > 0):
-        msg = f"bw must be positive and finite, not {bw}"
-        raise ValueError(msg)
-    return bw
-
-
-def bin_dist(x: np.ndarray, w: np.ndarray, lo: float, hi: float, n: int) -> np.ndarray:
-    """R's ``BinDist()``: weights shared linearly between the two nearest of
-    ``n`` points from ``lo`` to ``hi``, padded with ``n`` zeros."""
-    y = np.zeros(2 * n)
-    delta = (hi - lo) / (n - 1)
-    pos = (x - lo) / delta
-    keep = np.isfinite(pos) & (pos >= -1) & (pos < n)
-    pos, w = pos[keep], w[keep]
-    ix = np.floor(pos).astype(np.int64)
-    fx = pos - ix
-    # Cells -1 to n - 1: each value gives 1 - fx to its own cell and fx to
-    # the next, except to cells -1 and n, which R leaves out.
-    own = np.where(ix >= 0, (1 - fx) * w, 0)
-    nxt = np.where(ix <= n - 2, fx * w, 0)
-    y[:n] += np.bincount(ix + 1, weights=own, minlength=n + 1)[1:]
-    y[:n] += np.bincount(ix + 1, weights=nxt, minlength=n + 1)[:n]
-    return y
+#: R's rules for the bandwidth, which ``bw_method`` may name.
+R_BANDWIDTHS = {"nrd0": bw_nrd0, "nrd": bw_nrd}
 
 
 def whole(value, name: str, *, low: int = 1) -> int:
@@ -155,139 +83,58 @@ def kde(
     x: np.ndarray,
     weights: np.ndarray | None = None,
     *,
-    bw="nrd0",
-    adjust: float = 1,
-    n: int = 512,
-    lo: float | None = None,
-    hi: float | None = None,
-    old_coords: bool = False,
+    bw_method="scott",
+    bw_adjust: float = 1,
+    gridsize: int = 200,
+    cut: float = 3,
+    clip: tuple[float, float] | None = None,
 ) -> tuple[np.ndarray, np.ndarray]:
-    """Return ``n`` points from ``lo`` to ``hi`` (the range of ``x`` by
-    default) and a Gaussian kernel density estimate at each, as R's
-    ``density()`` computes it for ggplot2.
+    """Return ``gridsize`` points and a Gaussian kernel density estimate at
+    each, by SciPy's :class:`~scipy.stats.gaussian_kde`, as seaborn's
+    ``kdeplot()`` computes it.
 
-    As R does, the sample is binned onto a grid, convolved with the kernel
-    by FFT, and interpolated. ``old_coords=True`` uses the grid of R before
-    4.4. Weights are normalised to sum to 1; the bandwidth ignores them.
+    ``bw_method`` is as SciPy's, or one of R's rules, ``"nrd0"`` or
+    ``"nrd"``, for the bandwidth itself. The grid runs ``cut`` bandwidths
+    past the values at each end, within ``clip``, either of whose ends may
+    be ``None``.
     """
     x = np.asarray(x, dtype=np.float64)
     if not np.isfinite(x).all():
         msg = "x must be finite"
         raise ValueError(msg)
-    n = whole(n, "n")
-    weights = np.full(len(x), 1 / len(x)) if weights is None else check_weights(weights)
-    adjust = float(adjust)
-    if not (np.isfinite(adjust) and adjust > 0):
-        msg = f"adjust must be positive and finite, not {adjust}"
+    if len(x) < 2 or np.ptp(x) == 0:
+        msg = "a density needs at least two different values"
         raise ValueError(msg)
-    sd = bandwidth(x, bw) * adjust
-    # Under the smallest normal double, the kernel's peak overflows.
-    if not sd >= np.finfo(np.float64).tiny:
-        msg = f"the bandwidth, {sd}, is too small for a density"
+    gridsize = whole(gridsize, "gridsize", low=2)
+    if not (np.isfinite(bw_adjust) and bw_adjust > 0):
+        msg = f"bw_adjust must be positive and finite, not {bw_adjust}"
         raise ValueError(msg)
-    lo = float(np.min(x)) if lo is None else float(lo)
-    hi = float(np.max(x)) if hi is None else float(hi)
-    m = max(n, 512)
-    if m > 512:
-        m = 2 ** math.ceil(math.log2(m))
-    left, right = lo - 4 * sd, hi + 4 * sd
-    y = bin_dist(x, weights, left, right, m)
-    reach = (2 if old_coords else (2 * m - 1) / (m - 1)) * (right - left)
-    kernel = np.linspace(0, reach, 2 * m)
-    kernel[m + 1 :] = -kernel[m - 1 : 0 : -1]
-    # Far out in the tails the square overflows, and the kernel is 0.
-    with np.errstate(over="ignore"):
-        kernel = stats.norm.pdf(kernel, scale=sd)
-    # R's unnormalised inverse FFT, divided by the length: NumPy's ifft.
-    smooth = np.fft.ifft(np.fft.fft(y) * np.conj(np.fft.fft(kernel)))
-    smooth = np.maximum(0, smooth.real[:m])
-    grid = np.linspace(lo, hi, n)
-    return grid, np.interp(grid, np.linspace(left, right, m), smooth)
-
-
-def align_areas(series: list[tuple[np.ndarray, np.ndarray]]) -> list:
-    """Put areas on shared positions, as ggplot2's ``stat_align()``.
-
-    Takes ``(x, y)`` per area, finite and in the order given. Each area is
-    interpolated at every position of every area, and where any area
-    crosses 0, within its own range; then padded with 0 just beyond it.
-    Returns ``(x, y)`` per area, or ``None`` for an area with fewer than two
-    distinct positions. A single area is returned as it is.
-    """
-    if len(series) < 2:
-        return list(series)
-    crossings = []
-    for x, y in series:
-        # Where the sign changes between neighbours, in the order given.
-        i = np.flatnonzero((y[:-1] < 0) != (y[1:] < 0))
-        crossings.append(-y[i] * (x[i + 1] - x[i]) / (y[i + 1] - y[i]) + x[i])
-    loc = np.unique(np.concatenate([x for x, _ in series] + crossings))
-    if len(loc) < 2:
-        return [None] * len(series)
-    adjust = min(np.ptp(loc) * 0.001, np.diff(loc).min() / 3)
-    loc = np.unique(np.concatenate([loc - adjust, loc, loc + adjust]))
-    aligned = []
-    for x, y in series:
-        values, first, counts = np.unique(x, return_index=True, return_counts=True)
-        if len(values) < 2:
-            aligned.append(None)
-            continue
-        # Of the values at one position, the first, moved back a little,
-        # and the last, as ggplot2 keeps them.
-        last = len(x) - 1 - np.unique(x[::-1], return_index=True)[1]
-        dup = counts > 1
-        xs = np.concatenate([values, values[dup] - adjust])
-        ys = np.concatenate([np.where(dup, y[last], y[first]), y[first[dup]]])
-        order = np.argsort(xs)
-        xs, ys = xs[order], ys[order]
-        at = loc[(loc >= xs[0]) & (loc <= xs[-1])]
-        aligned.append(
-            (
-                np.r_[at[0] - adjust, at, at[-1] + adjust],
-                np.r_[0.0, np.interp(at, xs, ys), 0.0],
-            )
-        )
-    return aligned
-
-
-def stack_areas(aligned: list, *, reverse: bool = False) -> list:
-    """Stack areas, as ggplot2's ``position_stack()``: at each position,
-    values above 0 upwards from 0, those below downwards, the first area
-    outermost (innermost with ``reverse=True``).
-
-    Takes ``(x, y)`` per area, or ``None``; returns ``(x, lower, upper)`` per
-    area, or ``None``. A single area runs from 0 to its values.
-    """
-    present = [a for a in aligned if a is not None]
-    if len(aligned) == 1 and present:
-        x, y = present[0]
-        return [(x, np.zeros_like(y), y)]
-    if not present:
-        return [None] * len(aligned)
-    grid = np.unique(np.concatenate([x for x, _ in present]))
-    up, down = np.zeros(len(grid)), np.zeros(len(grid))
-    stacked = [None] * len(aligned)
-    order = range(len(aligned)) if reverse else reversed(range(len(aligned)))
-    for j in order:
-        if aligned[j] is None:
-            continue
-        x, y = aligned[j]
-        at = np.searchsorted(grid, x)
-        below = y < 0
-        if len(np.unique(at)) == len(at):
-            base = np.where(below, down[at], up[at])
-            top = base + y
-            up[at[~below]] = top[~below]
-            down[at[below]] = top[below]
-        else:
-            # Padding closer than rounding can tell: each value in turn.
-            base, top = np.empty_like(y), np.empty_like(y)
-            for i, (a, v) in enumerate(zip(at, y, strict=True)):
-                ends = down if v < 0 else up
-                base[i] = ends[a]
-                top[i] = ends[a] = base[i] + v
-        stacked[j] = (x, np.minimum(base, top), np.maximum(base, top))
-    return stacked
+    if not (np.isfinite(cut) and cut >= 0):
+        msg = f"cut must be at least 0 and finite, not {cut}"
+        raise ValueError(msg)
+    if weights is not None:
+        weights = check_weights(weights)
+    if isinstance(bw_method, str):
+        names = ["scott", "silverman", *R_BANDWIDTHS]
+        if bw_method not in names:
+            msg = f"bw_method must be a number, a function or one of {names}, not {bw_method!r}"
+            raise ValueError(msg)
+        if bw_method in R_BANDWIDTHS:
+            # SciPy takes a multiple of the values' standard deviation, as
+            # it weighs them.
+            sd = np.sqrt(np.cov(x, aweights=weights))
+            bw_method = R_BANDWIDTHS[bw_method](x) / sd
+    estimate = stats.gaussian_kde(x, bw_method, weights)
+    estimate.set_bandwidth(estimate.factor * bw_adjust)
+    bw = float(np.sqrt(estimate.covariance.squeeze()))
+    # As seaborn's, either end of clip may be None, for none.
+    lo, hi = (None, None) if clip is None else clip
+    lo = -np.inf if lo is None else float(lo)
+    hi = np.inf if hi is None else float(hi)
+    grid = np.linspace(
+        max(x.min() - bw * cut, lo), min(x.max() + bw * cut, hi), gridsize
+    )
+    return grid, estimate(grid)
 
 
 @dataclass(frozen=True)
@@ -300,7 +147,7 @@ class Fit:
     ymax: np.ndarray | None = None
 
 
-def smooth_grid(x: np.ndarray, n: int = 80) -> np.ndarray:
+def smooth_grid(x: np.ndarray, n: int = 100) -> np.ndarray:
     """Return where ggplot2 evaluates a smooth: ``n`` points across the
     range of ``x``."""
     x = np.asarray(x, dtype=np.float64)

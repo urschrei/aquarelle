@@ -170,9 +170,9 @@ def test_bandwidths_match_r(sample):
     assert _stats.bw_nrd0(sample["ties"]) == pytest.approx(sample["bw_ties"], rel=1e-14)
 
 
-# R's density() from 4.4 spreads the kernel over a grid a little wider than
-# R 4.3's, which made the fixtures: with R 4.3's grid the estimates agree to
-# rounding, and with 4.4's to about a thousandth of the peak.
+# R bins the sample before it smooths it; SciPy's estimate is exact. With
+# R's rule for the bandwidth and ggplot2's grid, they agree to about a
+# thousandth of the peak.
 DENSITY_RTOL = 2e-3
 
 
@@ -180,13 +180,13 @@ DENSITY_RTOL = 2e-3
     ("name", "weighted", "bw", "adjust"),
     [("density", False, "nrd0", 1), ("density_weighted", True, "nrd", 0.5)],
 )
-def test_densities_match_r(sample, name, weighted, bw, adjust):
+def test_densities_match_ggplot2s(sample, name, weighted, bw, adjust):
     w = sample["w"] if weighted else None
     want = sample[name]
-    grid, d = _stats.kde(sample["x"], w, bw=bw, adjust=adjust, old_coords=True)
+    grid, d = _stats.kde(
+        sample["x"], w, bw_method=bw, bw_adjust=adjust, gridsize=512, cut=0
+    )
     np.testing.assert_allclose(grid[[0, -1]], [sample["x"].min(), sample["x"].max()])
-    np.testing.assert_allclose(d, want, rtol=0, atol=1e-13 * want.max())
-    _, d = _stats.kde(sample["x"], w, bw=bw, adjust=adjust)
     assert np.max(np.abs(d - want)) <= DENSITY_RTOL * want.max()
 
 
@@ -224,43 +224,3 @@ def test_loess_on_ties_draws_rs_line(sample):
     with pytest.warns(_stats.LoessWarning):
         fit = _stats.fit_loess(k["x"], k["y"], k["at"])
     np.testing.assert_allclose(fit.y, k["fit"], rtol=1e-10)
-
-
-@pytest.mark.parametrize("reverse", [False, True])
-def test_areas_stack_as_ggplot2(meta, reverse):
-    series = [(np.array(g["x"], float), np.array(g["y"], float)) for g in meta["areas"]]
-    if reverse:
-        # Reversed, the last area is outermost: as ggplot2 with the groups
-        # in the other order.
-        series.reverse()
-    got = _stats.stack_areas(_stats.align_areas(series), reverse=reverse)
-    if reverse:
-        got.reverse()
-    for (x, lo, hi), want in zip(got, meta["areas"], strict=True):
-        np.testing.assert_allclose(x, want["at"], rtol=1e-12)
-        # Below 0, ggplot2 keeps ymin at the end nearer 0: the same span.
-        ends = np.array([want["ymin"], want["ymax"]])
-        np.testing.assert_allclose(lo, ends.min(axis=0), rtol=1e-12, atol=1e-12)
-        np.testing.assert_allclose(hi, ends.max(axis=0), rtol=1e-12, atol=1e-12)
-
-
-def test_bars_stack_and_count_as_ggplot2(meta):
-    import matplotlib.pyplot as plt  # noqa: PLC0415 (only here)
-
-    import aquarelle as aq  # noqa: PLC0415 (only here)
-
-    k = meta["bars"]
-    fig, ax = plt.subplots()
-    try:
-        bounds = shapely.bounds(aq.bar(ax, k["x"], k["y"])._shapes)
-        np.testing.assert_allclose(
-            bounds, np.column_stack([k[v] for v in ("xmin", "ymin", "xmax", "ymax")])
-        )
-        c = k["counted"]
-        bounds = shapely.bounds(aq.bar(ax, c["x"])._shapes)
-        np.testing.assert_allclose(
-            bounds[:, [0, 2]], np.column_stack([c["xmin"], c["xmax"]])
-        )
-        np.testing.assert_allclose(bounds[:, 3], c["count"])
-    finally:
-        plt.close(fig)

@@ -1,17 +1,16 @@
 """Properties of the statistics and shapes of charts (Hypothesis)."""
 
-import itertools
-
 import matplotlib as mpl
 import matplotlib.pyplot as plt
 import numpy as np
 import pytest
+import shapely
 from hypothesis import assume, given
 from hypothesis import strategies as st
 from hypothesis.extra.numpy import arrays
 
 import aquarelle as aq
-from aquarelle import _stats
+from aquarelle import _charts, _stats
 
 mpl.use("agg")
 
@@ -25,16 +24,6 @@ def samples(min_size=2, max_size=60):
 def spread(x):
     """Whether a sample spreads enough for its statistics to be well posed."""
     return np.ptp(x) > 1e-6 * max(1.0, np.abs(x).max()) and _stats.bw_nrd0(x) > 1e-300
-
-
-@given(samples(min_size=1))
-def test_resolution_is_the_smallest_gap(x):
-    got = _stats.resolution(x)
-    gaps = np.diff(np.unique(x))
-    assert got > 0
-    # The smallest gap over sqrt(eps), as ggplot2 4 has it, or 1.
-    gaps = gaps[gaps > np.sqrt(np.finfo(float).eps)]
-    assert got == (gaps.min() if len(gaps) else 1)
 
 
 # Multiples of 1/64, whose variances do not underflow.
@@ -61,29 +50,25 @@ def test_bandwidths_scale_with_the_data(x, k, sign):
 
 
 @given(samples(max_size=40), st.floats(0.2, 3))
-def test_densities_are_positive_and_hold_at_most_one(x, adjust):
+def test_densities_are_positive_and_hold_one(x, adjust):
     assume(spread(x))
-    bw = _stats.bw_nrd0(x) * adjust
-    grid, d = _stats.kde(x, adjust=adjust, n=256)
+    grid, d = _stats.kde(x, bw_adjust=adjust, gridsize=256)
     assert (d >= 0).all()
-    # Only where the grid is fine enough to integrate the kernels.
-    assume(np.diff(grid)[0] < bw / 4)
-    assert np.trapezoid(d, grid) <= 1 + 1e-3
-    # Over a range wide enough to hold every kernel, nearly all of it.
-    lo, hi = x.min() - 8 * bw, x.max() + 8 * bw
-    grid, d = _stats.kde(x, adjust=adjust, n=4096, lo=lo, hi=hi)
+    # Eight bandwidths past the values hold all of it, where the grid is
+    # fine enough to integrate the kernels.
+    grid, d = _stats.kde(x, bw_adjust=adjust, gridsize=4096, cut=8)
+    bw = (np.ptp(grid) - np.ptp(x)) / 16
     assume(np.diff(grid)[0] < bw / 4)
     assert np.trapezoid(d, grid) == pytest.approx(1, rel=1e-3)
 
 
-@given(samples(max_size=40), st.floats(0.1, 10))
-def test_equal_weights_are_no_weights(x, w):
+@given(samples(max_size=40), st.floats(0.1, 10), st.sampled_from(["scott", "nrd0"]))
+def test_equal_weights_are_no_weights(x, w, bw_method):
     assume(spread(x))
-    want = _stats.kde(x)[1]
-    # The FFT's rounding is a few units in the last place of the peak.
-    np.testing.assert_allclose(
-        _stats.kde(x, np.full(len(x), w))[1], want, rtol=0, atol=1e-13 * want.max()
-    )
+    want = _stats.kde(x, bw_method=bw_method)[1]
+    got = _stats.kde(x, np.full(len(x), w), bw_method=bw_method)[1]
+    # The weights' normalisation rounds the covariance in its last places.
+    np.testing.assert_allclose(got, want, rtol=1e-7, atol=1e-12 * want.max())
 
 
 @given(samples(min_size=3, max_size=40), st.floats(-10, 10), st.floats(-1e3, 1e3))
@@ -124,15 +109,12 @@ def test_bars_cover_their_heights(x, data):
     fig, ax = plt.subplots()
     try:
         bars = aq.bar(ax, np.array(x), heights)
-        width = 0.9 * _stats.resolution(np.array(x))
-        total = sum(b.area for b in bars._shapes)
-        assert total == pytest.approx(width * np.abs(heights).sum(), rel=1e-9, abs=1e-9)
-        # Neighbouring bars never overlap.
-        if len(bars._shapes) > 1:
-            union = bars._shapes[0]
-            for b in bars._shapes[1:]:
-                assert union.intersection(b).area <= 1e-9 * max(1.0, total)
-                union = union.union(b)
+        bounds = np.array([b.bounds for b in bars._shapes])
+        # Each 0.8 wide, centred on its position, from 0 to its height.
+        np.testing.assert_allclose(bounds[:, 2] - bounds[:, 0], 0.8)
+        np.testing.assert_allclose((bounds[:, 0] + bounds[:, 2]) / 2, x)
+        np.testing.assert_allclose(bounds[:, 1], np.minimum(heights, 0))
+        np.testing.assert_allclose(bounds[:, 3], np.maximum(heights, 0))
     finally:
         plt.close(fig)
 
@@ -146,47 +128,36 @@ def test_areas_measure_their_integrals(x, data):
     hi = lo + data.draw(arrays(np.float64, len(x), elements=st.floats(0, 50)))
     fig, ax = plt.subplots()
     try:
-        area = aq.fill_between(ax, x, hi, lo)
+        # In order of x: Matplotlib fills in the order given.
         order = np.argsort(x)
+        area = aq.fill_between(ax, x[order], hi[order], lo[order])
         want = np.trapezoid((hi - lo)[order], x[order])
-        assert area._shapes[0].area == pytest.approx(want, rel=1e-9, abs=1e-6)
+        # An area of nothing is not painted.
+        got = sum(shape.area for shape in area._shapes)
+        assert got == pytest.approx(want, rel=1e-9, abs=1e-6)
     finally:
         plt.close(fig)
 
 
 @given(
-    st.lists(st.integers(-50, 50).map(lambda i: i / 4), min_size=2, max_size=12),
+    st.lists(
+        st.integers(-50, 50).map(lambda i: i / 4), min_size=2, max_size=12, unique=True
+    ),
     st.data(),
-    st.booleans(),
 )
-def test_stacked_areas_tile_without_overlap(x, data, reverse):
-    # Areas on shared positions, some missing: as ggplot2 stacks them, at
-    # each position they cover from the sum of the negatives to the sum of
-    # the positives, each once.
-    x = np.array(x)
+def test_stacked_areas_tile_without_overlap(x, data):
+    # Areas of values not below 0, stacked as Matplotlib stacks them: each
+    # measures its own integral, and together they measure their sum's.
+    x = np.sort(x)
     k = data.draw(st.integers(2, 4))
-    series = []
-    for _ in range(k):
-        y = data.draw(
-            arrays(np.float64, len(x), elements=st.integers(-20, 20).map(float))
-        )
-        keep = data.draw(arrays(bool, len(x)))
-        series.append((x[keep], y[keep]))
-    stacked = _stats.stack_areas(_stats.align_areas(series), reverse=reverse)
-    spans = {}
-    for area in stacked:
-        if area is None:
-            continue
-        at, lo, hi = area
-        assert (lo <= hi).all()
-        for p, a, b in zip(at, lo, hi, strict=True):
-            spans.setdefault(p, []).append((a, b))
-    for here in spans.values():
-        here.sort()
-        tol = 1e-9 * max(1.0, *(abs(v) for span in here for v in span))
-        # None overlaps another, and they leave no gap, about 0.
-        for (_, top), (bottom, _) in itertools.pairwise(here):
-            assert bottom >= top - tol
-        lo, hi = here[0][0], max(b for _, b in here)
-        assert lo <= tol and hi >= -tol
-        assert sum(b - a for a, b in here) == pytest.approx(hi - lo, abs=tol)
+    ys = [
+        data.draw(arrays(np.float64, len(x), elements=st.integers(0, 20).map(float)))
+        for _ in range(k)
+    ]
+    # One outline for each series, those of nothing included.
+    areas = _charts._matplotlibs("stackplot", x, *ys)
+    for area, y in zip(areas, ys, strict=True):
+        assert area.is_valid
+        assert area.area == pytest.approx(np.trapezoid(y, x), abs=1e-9)
+    union = shapely.union_all(list(areas))
+    assert union.area == pytest.approx(np.trapezoid(np.sum(ys, axis=0), x), abs=1e-9)

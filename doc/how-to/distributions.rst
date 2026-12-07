@@ -1,7 +1,7 @@
 Paint a distribution
 ====================
 
-:func:`aquarelle.density` paints a Gaussian kernel density estimate of a sample as an area, as ``geom_density()`` does.
+:func:`aquarelle.density` paints a Gaussian kernel density estimate of a sample as an area. It is computed as seaborn's ``kdeplot()`` computes it, by SciPy's :class:`~scipy.stats.gaussian_kde`, and takes the same arguments.
 
 Paint a density
 ---------------
@@ -19,15 +19,17 @@ Paint a density
 
    fig, ax = plt.subplots(figsize=(5, 3))
    aquarelle.density(ax, x, label="default", seed=1)
-   aquarelle.density(ax, x, adjust=0.4, color="#4E9DB5", label="adjust=0.4", seed=2)
+   aquarelle.density(ax, x, bw_adjust=0.4, label="bw_adjust=0.4", seed=2)
    ax.legend()
 
-The estimate runs over the range of the sample. Its bandwidth comes from Silverman's rule of thumb, R's ``bw.nrd0()``. ``bw="nrd"`` uses Scott's variation, a number sets it, and ``adjust`` multiplies it: below 1 shows more detail, above 1 smooths more.
+The bandwidth comes from Scott's rule, SciPy's default. ``bw_method`` takes SciPy's ``"silverman"``, a multiple of the sample's standard deviation, or a function, and ``bw_adjust`` multiplies the bandwidth: below 1 shows more detail, above 1 smooths more. The estimate runs ``cut`` bandwidths, 3 by default, past the extreme values, and no further than ``clip``; it is evaluated at ``gridsize`` points.
+
+To draw ggplot2's curve, take R's rule and ggplot2's grid: ``bw_method="nrd0"`` (or ``"nrd"``), ``cut=0`` and ``gridsize=512``. R bins the sample before smoothing it, so the two agree to about a thousandth of the peak.
 
 Weigh the values
 ----------------
 
-``weights`` gives each value a weight, as a column name or an array. The weights are scaled to sum to 1, and the bandwidth is chosen without them, as R does.
+``weights`` gives each value a weight, as a column name or an array, as SciPy takes them. Scott's and Silverman's rules count the weighted sample's effective size; R's rules ignore the weights, as R does.
 
 Change the scale
 ----------------
