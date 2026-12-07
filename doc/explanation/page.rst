@@ -10,7 +10,7 @@ So paint can't be computed when you call :func:`aquarelle.fill`: the size of the
 3. move the shapes from data coordinates to millimetres on the grid
 4. compute opacities on the grid, and draw them as images
 
-A brush stroke is computed on the part of the grid that covers it, so a short stroke is cheap.
+A brush stroke is computed on the part of the grid that covers it, so a short stroke is cheap. :class:`aquarelle.Hachure` lays its own grid, two cells to each gap between lines, resamples the heights onto it, and traces lines in ``draw()`` as well.
 
 Paint keeps its look at any size. Resize the figure and the grid grows; the rim stays half a millimetre wide. Paint doesn't depend on the resolution you save at, either: ``savefig(dpi=...)`` changes how finely the images are resampled, not the grid they were computed on.
 

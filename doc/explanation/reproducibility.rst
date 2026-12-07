@@ -27,6 +27,12 @@ The noise is exact: a seed gives the same draws and the same noise fields as in 
 
 Brush strokes keep R's spline, which is Forsythe, Malcolm and Moler's algorithm, with R's order of arithmetic.
 
+Hachures are traced as ggwatercolor traces them: from the same heights, a seed gives the same lines, point for point. The heights on the page's grid come close to terra's:
+
+* Heights are resampled as GDAL's bilinear warper resamples them: the kernel widens when the page's cells are larger than the elevation's, unknown cells drop out of the weights, and a point in an unknown cell is unknown. terra returns single-precision heights, so lines can move by a few millionths of a cell
+* The ground under a millimetre of the page is measured on the WGS 84 ellipsoid. sf measures on a sphere, about 0.3% shorter across a parallel in Ireland. With ``exaggeration="auto"`` the difference cancels
+* A cell of unknown height has no slope. In ggwatercolor it can take one from its neighbours, so a line can cross a gap one cell wide in a mask
+
 How this is checked
 -------------------
 
@@ -40,4 +46,5 @@ Limits
 * aquarelle refuses infinite or NaN parameters and coordinates. R accepts some of them, and then draws NaN or saturated opacities.
 * Colour names are Matplotlib's. A few, such as ``"green"`` and ``"grey"``, name other colours in R, and R's numbered names, such as ``"steelblue3"``, are refused. Hex colours match.
 * :class:`~aquarelle.Brush` drops paths with fewer than two points before numbering the strokes' seeds, as ggwatercolor's ``geom_path_watercolor()`` does.
+* Hachures on a grid smaller than two lines' separation are empty; ggwatercolor stops with an error.
 * Matching noise does not make the images identical. Matplotlib and R's graphics devices resample and composite images differently.
