@@ -9,6 +9,7 @@ import matplotlib.pyplot as plt
 import numpy as np
 import pytest
 import shapely
+from matplotlib.colors import to_hex, to_rgba_array
 from matplotlib.patches import Rectangle
 from matplotlib.transforms import Affine2D
 
@@ -535,3 +536,188 @@ def test_charts_in_axes_coordinates_leave_the_limits(ax):
     ax.autoscale_view()
     assert ax.get_xlim() == (0, 10)
     assert render(ax.figure)[..., :3].min() < 0.9
+
+
+GX = np.linspace(-3, 3, 31)
+GY = np.linspace(-2, 2, 21)
+# Two hills and a hollow: bands with holes, and in several pieces.
+GZ = (
+    np.exp(-(GX[None] ** 2) - GY[:, None] ** 2)
+    + 0.8 * np.exp(-4 * ((GX[None] + 2) ** 2 + (GY[:, None] + 1) ** 2))
+    - np.exp(-((GX[None] - 1.5) ** 2) - 4 * (GY[:, None] - 0.5) ** 2)
+)
+
+
+def signed_area(rings):
+    """Return the area Matplotlib fills inside rings wound as its contours
+    are: outer rings anticlockwise, holes clockwise."""
+    return sum(
+        shapely.Polygon(r).area * (1 if shapely.is_ccw(shapely.LinearRing(r)) else -1)
+        for r in rings
+    )
+
+
+@pytest.mark.parametrize(
+    "kwargs",
+    [
+        {},
+        {"levels": 5, "extend": "both"},
+        {"levels": [-0.5, 0, 0.25, 0.5], "extend": "max", "corner_mask": False},
+        {"levels": [0.01, 0.1, 1], "norm": "log", "extend": "min"},
+    ],
+)
+def test_contourf_is_matplotlibs(ax, kwargs):
+    z = np.ma.masked_array(GZ, np.zeros_like(GZ, dtype=bool))
+    z[8:12, 12:16] = np.ma.masked
+    z[2, 20] = np.nan
+    if kwargs.get("norm") == "log":
+        z = np.ma.masked_less_equal(z, 0)
+    bands = aq.contourf(ax, GX, GY, z, seed=1, **kwargs)
+    want = ax.contourf(GX, GY, z, **kwargs)
+    assert list(bands.levels) == list(want.levels)
+    assert bands.extend == want.extend
+    paths = want.get_paths()
+    assert len(bands._keys) == len(paths)
+    painted = iter(bands._shapes)
+    for path in paths:
+        rings = [r for r in path.to_polygons(closed_only=False) if len(r) >= 4]
+        area = signed_area(rings)
+        if area > 0:
+            band = next(painted)
+            assert band.is_valid
+            assert band.area == pytest.approx(area, rel=1e-9)
+    # A band with a hole, and one in pieces.
+    assert any(
+        part.interiors for band in bands._shapes for part in shapely.get_parts(band)
+    )
+    assert max(len(shapely.get_parts(band)) for band in bands._shapes) > 1
+    render(ax.figure)
+
+
+def test_contourf_takes_matplotlibs_colours(ax):
+    cs = aq.contourf(ax, GZ, [-1, 0, 1], colors=["red", "blue"], seed=1)
+    assert cs._colours == ["#ff0000", "#0000ff"]
+    cs = aq.contourf(ax, GZ, levels=4, cmap="RdBu", vmin=-2, vmax=2, seed=1)
+    want = ax.contourf(GZ, levels=4, cmap="RdBu", vmin=-2, vmax=2)
+    np.testing.assert_allclose(
+        to_rgba_array([c for c, _ in cs._keys]), want.get_facecolor(), atol=0.5 / 255
+    )
+    # Filled contours take no colour from the axes' cycle, as Matplotlib's.
+    assert to_hex(ax._get_patches_for_fill.get_next_color()) == to_hex("C0")
+
+
+@pytest.mark.parametrize("extend", ["neither", "min", "max", "both"])
+def test_a_colorbar_of_painted_contours_is_matplotlibs(extend):
+    fig, (left, right) = plt.subplots(1, 2, figsize=(4, 2), dpi=60)
+    levels = [-0.5, 0, 0.25, 0.5]
+    cs = aq.contourf(left, GX, GY, GZ, levels, extend=extend, cmap="RdBu", alpha=0.7)
+    want = right.contourf(GX, GY, GZ, levels, extend=extend, cmap="RdBu", alpha=0.7)
+    painted, matplotlibs = fig.colorbar(cs), fig.colorbar(want)
+    fig.canvas.draw()
+    assert painted.extend == matplotlibs.extend == extend
+    assert list(painted.get_ticks()) == list(matplotlibs.get_ticks()) == levels
+    for got, expected in [
+        (painted.solids, matplotlibs.solids),
+        *zip(painted._extend_patches, matplotlibs._extend_patches, strict=True),
+    ]:
+        # Paint's colours are bytes.
+        np.testing.assert_allclose(
+            got.get_facecolor(), expected.get_facecolor(), atol=0.5 / 255
+        )
+    painted.remove()
+    assert cs.colorbar is None
+
+
+def test_contourf_takes_levels_once(ax):
+    assert list(aq.contourf(ax, GZ, [0, 0.5, 1]).levels) == [0, 0.5, 1]
+    assert list(aq.contourf(ax, GX, GY, GZ, levels=[0, 1]).levels) == [0, 1]
+    with pytest.raises(TypeError, match="levels given twice"):
+        aq.contourf(ax, GZ, [0, 1], levels=[0, 1])
+    with pytest.raises(TypeError, match="not 5 arguments"):
+        aq.contourf(ax, GX, GY, GZ, [0, 1], "extra")
+    with pytest.raises(TypeError, match="Elevation"):
+        aq.contourf(ax, GZ, crs="EPSG:4326")
+
+
+@pytest.mark.parametrize("kwargs", [{"hatches": ["//"]}, {"antialiased": False}])
+def test_contourf_refuses_what_paint_has_no_use_for(ax, kwargs):
+    # As the other charts, through Paint.
+    with pytest.raises(AttributeError, match=next(iter(kwargs))):
+        aq.contourf(ax, GZ, **kwargs)
+
+
+@pytest.mark.parametrize(
+    ("levels", "extend", "error"),
+    [([1], "neither", "two or more"), ([1, 0], "neither", "increasing")],
+)
+def test_contour_paint_refuses_bad_levels(levels, extend, error):
+    with pytest.raises(ValueError, match=error):
+        aq.ContourPaint([shapely.Polygon()], "red", levels=levels, extend=extend)
+    with pytest.raises(ValueError, match="bound 3 bands, not 1"):
+        aq.ContourPaint([shapely.Polygon()], "red", levels=[0, 1], extend="both")
+    with pytest.raises(ValueError, match="extend"):
+        aq.ContourPaint([shapely.Polygon()], "red", levels=[0, 1], extend="all")
+
+
+def test_missing_values_are_left_unpainted(ax):
+    z = GZ.copy()
+    z[:, :10] = np.nan
+    z = np.ma.masked_array(z, np.zeros_like(z, dtype=bool))
+    z[:, 20:] = np.ma.masked
+    bands = aq.contourf(ax, GX, GY, z, levels=[-2, 0, 2], corner_mask=False)
+    # Painted between the 11th and 20th columns, and nowhere else.
+    x0, _, x1, _ = shapely.total_bounds(bands._shapes)
+    assert (x0, x1) == pytest.approx((GX[10], GX[19]))
+    covered = shapely.union_all(bands._shapes).area
+    assert covered == pytest.approx((GX[19] - GX[10]) * 4)
+    # The limits are the grid's, as Matplotlib's.
+    want = plt.subplots()[1]
+    want.contourf(GX, GY, z, levels=[-2, 0, 2])
+    assert ax.get_xlim() == want.get_xlim() == (-3, 3)
+    assert ax.get_ylim() == want.get_ylim() == (-2, 2)
+
+
+def test_contourf_takes_items_of_data(ax):
+    data = {"x": GX, "y": GY, "z": GZ}
+    a = aq.contourf(ax, "x", "y", "z", data=data, levels=[0, 0.5, 1])
+    b = aq.contourf(ax, GX, GY, GZ, levels=[0, 0.5, 1])
+    assert shapely.equals_exact(a._shapes, b._shapes).all()
+    with pytest.raises(KeyError, match="no column 'w'"):
+        aq.contourf(ax, "x", "y", "w", data=data)
+
+
+def test_contour_bands_have_legend_keys(ax):
+    cs = aq.contourf(ax, GZ, [-1, 0, 0.5], extend="max", label="all", seed=4)
+    keys, labels = cs.legend_elements("z")
+    assert labels == [r"$-1.0 < z \leq 0.0$", r"$0.0 < z \leq 0.5$", r"$z > 0.5$"]
+    legend = ax.legend(keys, labels)
+    assert [k.seed for k in legend.legend_handles] == [4, 4, 4]
+    assert [k._colours[0] for k in legend.legend_handles] == [c for c, _ in cs._keys]
+    # One entry for the layer, as for other charts.
+    assert [t.get_text() for t in ax.legend().get_texts()] == ["all"]
+    render(ax.figure)
+
+
+def test_monochrome_contours_have_a_grey_colorbar(ax):
+    cs = aq.contourf(ax, GZ, levels=4, monochrome=True)
+    rgb = cs.cmap(np.arange(cs.cmap.N))[:, :3]
+    np.testing.assert_allclose(rgb, rgb[:, :1].repeat(3, axis=1))
+
+
+def test_figures_with_painted_contours_pickle(ax):
+    cs = aq.contourf(ax, GZ, levels=4, seed=1)
+    ax.figure.colorbar(cs)
+    copy = pickle.loads(pickle.dumps(ax.figure))  # noqa: S301 (our own figure)
+    render(copy)
+
+
+def test_contours_are_placed_by_their_transform(ax):
+    double = Affine2D().scale(2) + ax.transData
+    aq.contourf(ax, GX, GY, GZ, transform=double)
+    assert ax.get_xlim() == (-6, 6)
+    assert ax.get_ylim() == (-4, 4)
+    other = plt.subplots()[1]
+    other.set(xlim=(0, 10), ylim=(0, 10))
+    aq.contourf(other, GZ, extent=(0, 1, 0, 1), transform=other.transAxes)
+    assert not np.isfinite(other.dataLim.bounds).any()
+    assert render(other.figure)[..., :3].min() < 0.9

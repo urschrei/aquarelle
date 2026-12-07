@@ -34,6 +34,11 @@ Each chart function takes the axes first, then positions as arrays, Series or co
 
 .. autofunction:: aquarelle.stackplot
 
+.. autofunction:: aquarelle.contourf
+
+.. autoclass:: aquarelle.ContourPaint
+   :members: levels, extend, cmap, norm, legend_elements
+
 .. autofunction:: aquarelle.density
 
 .. autofunction:: aquarelle.line
@@ -54,6 +59,7 @@ Hachures
 .. autoclass:: aquarelle.Hachure
 
 .. autoclass:: aquarelle.Elevation
+   :members: from_xarray
 
 Paper
 -----
