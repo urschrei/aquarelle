@@ -11,6 +11,7 @@ from hypothesis.extra.numpy import arrays
 
 from aquarelle._colour import grey_bytes, to_grey
 from aquarelle._paint import Layer, multiply_layers, paint_alpha, paint_units
+from aquarelle import _raster
 from aquarelle._r import INTEGER_MAX
 from aquarelle._raster import (
     Frame,
@@ -144,6 +145,22 @@ def test_rasterise_decides_centres_on_the_boundary_as_geos(data):
     x, y = centres(frame)
     want = np.logical_or.reduce([shapely.contains_xy(p, x, y) for p in polygons])
     np.testing.assert_array_equal(rasterise(np.array(polygons), frame), want)
+
+
+@given(st.data(), st.integers(1, 40))
+def test_rasterise_counts_crossings_in_batches(data, batch):
+    # A few crossings at a time, as jagged outlines over many rows are.
+    frame = data.draw(st.one_of(frames(), far_frames()))
+    polygons = data.draw(st.lists(snapped_polygons(frame), min_size=1, max_size=3))
+    x, y = centres(frame)
+    want = np.logical_or.reduce([shapely.contains_xy(p, x, y) for p in polygons])
+    whole = _raster._CROSSINGS
+    _raster._CROSSINGS = batch
+    try:
+        got = rasterise(np.array(polygons), frame)
+    finally:
+        _raster._CROSSINGS = whole
+    np.testing.assert_array_equal(got, want)
 
 
 @pytest.mark.filterwarnings("ignore:.*encountered in contains_xy:RuntimeWarning")
