@@ -5,6 +5,13 @@
 //! result is rounded to bytes once, as R's `rgb()` rounds. The output is
 //! computed in bands of rows on their own, so it does not depend on the
 //! number of threads.
+//!
+//! A clear cell has no colour of its own, but a resampler that does not
+//! premultiply by opacity, as Matplotlib's before 3.11, mixes its colour
+//! into the paint beside it. So a clear cell that an image covers takes
+//! the colour of one such image: the one whose centre is nearest, measured
+//! in the image's own height and width. Paint lies inside its image, so
+//! the edge of paint in one colour is clear in that colour.
 
 use crate::parallel::{TASK_CELLS, run, threads_for};
 
@@ -25,7 +32,8 @@ pub struct Image<'a> {
 
 /// Lay `images` over one another, in order, on a transparent grid of
 /// `rows` by `cols` cells, on at most `threads` threads. Returns straight
-/// RGBA bytes; a cell no image covers is transparent black.
+/// RGBA bytes. A clear cell has the colour of the image covering it whose
+/// centre is nearest; a cell no image covers is transparent black.
 ///
 /// # Errors
 ///
@@ -65,30 +73,56 @@ fn band(images: &[Image], top: usize, cols: usize, block: &mut [u8]) {
     let bottom = top + block.len() / (cols * 4);
     // Premultiplied colour and opacity.
     let mut sum = vec![0.0f64; block.len()];
+    // The distance to the centre of the image whose colour each cell has.
+    let mut near = vec![f64::INFINITY; block.len() / 4];
+    let mut across = Vec::new();
     for image in images {
         let (start, stop) = (image.row.max(top), (image.row + image.rows).min(bottom));
+        if start >= stop {
+            continue;
+        }
+        across.clear();
+        across.extend((0..image.cols).map(|j| offset(j, image.cols).powi(2)));
         for r in start..stop {
+            let down = offset(r - image.row, image.rows).powi(2);
+            let at = (r - top) * cols + image.col;
             let src = &image.rgba[(r - image.row) * image.cols * 4..][..image.cols * 4];
-            let dst = &mut sum[((r - top) * cols + image.col) * 4..][..image.cols * 4];
+            let dst = &mut sum[at * 4..][..image.cols * 4];
+            let out = &mut block[at * 4..][..image.cols * 4];
+            let far = &mut near[at..][..image.cols];
             let (src, dst) = (src.as_chunks::<4>().0, dst.as_chunks_mut::<4>().0);
-            for (s, d) in src.iter().zip(dst) {
+            let cells = src.iter().zip(dst).zip(out.as_chunks_mut::<4>().0);
+            for (((s, d), o), (n, x)) in cells.zip(far.iter_mut().zip(&across)) {
                 let a = f64::from(s[3]) / 255.0;
                 let keep = 1.0 - a;
                 for c in 0..3 {
                     d[c] = f64::from(s[c]) / 255.0 * a + d[c] * keep;
                 }
                 d[3] = a + d[3] * keep;
+                let distance = x + down;
+                if distance <= *n {
+                    *n = distance;
+                    o[..3].copy_from_slice(&s[..3]);
+                }
             }
         }
     }
     let (cells, bytes) = (sum.as_chunks::<4>().0, block.as_chunks_mut::<4>().0);
     for (s, d) in cells.iter().zip(bytes) {
         let a = s[3];
-        for c in 0..3 {
-            d[c] = if a > 0.0 { byte(s[c] / a) } else { 0 };
+        if a > 0.0 {
+            for c in 0..3 {
+                d[c] = byte(s[c] / a);
+            }
         }
         d[3] = byte(a);
     }
+}
+
+/// How far the middle of cell `k` of `n` lies from the middle of all `n`,
+/// as a share of `n`.
+fn offset(k: usize, n: usize) -> f64 {
+    (k as f64 + 0.5) / n as f64 - 0.5
 }
 
 /// A value in [0, 1] as a byte, rounded half up, as R's `rgb()`; values
@@ -141,6 +175,48 @@ mod tests {
         assert_eq!(out[3], byte(alpha));
         // White below a half-transparent black: grey.
         assert_eq!(out[0], byte(a1 * (1.0 - a1) / alpha));
+    }
+
+    #[test]
+    fn clear_cells_take_the_colour_of_the_nearest_image() {
+        // Red over columns 0 to 3 and blue over 2 to 5, clear but for one
+        // painted cell each; column 6 is covered by neither.
+        let mut red = [255, 0, 0, 0].repeat(8);
+        let mut blue = [0, 0, 255, 0].repeat(8);
+        red[3] = 255;
+        blue[4 * 7 + 3] = 255;
+        let images = [image(&red, 2, 4, 0, 0), image(&blue, 2, 4, 0, 2)];
+        let out = over(&images, 2, 7, 1).unwrap();
+        #[rustfmt::skip]
+        let want = [
+            255, 0, 0, 255,  255, 0, 0, 0,  255, 0, 0, 0,  0, 0, 255, 0,
+            0, 0, 255, 0,  0, 0, 255, 0,  0, 0, 0, 0,
+            255, 0, 0, 0,  255, 0, 0, 0,  255, 0, 0, 0,  0, 0, 255, 0,
+            0, 0, 255, 0,  0, 0, 255, 255,  0, 0, 0, 0,
+        ];
+        assert_eq!(out, want);
+    }
+
+    #[test]
+    fn paint_in_one_colour_is_that_colour_where_clear() {
+        let colour = [217u8, 178, 90];
+        let rgba = |n: usize, k: usize| -> Vec<u8> {
+            (0..n)
+                .flat_map(|i| {
+                    let a = [0, 0, 40, 255, 128][(i * k) % 5];
+                    [colour[0], colour[1], colour[2], a]
+                })
+                .collect()
+        };
+        let (a, b) = (rgba(30 * 20, 3), rgba(25 * 25, 7));
+        let images = [image(&a, 30, 20, 0, 0), image(&b, 25, 25, 10, 12)];
+        let out = over(&images, 40, 40, 2).unwrap();
+        for (k, cell) in out.as_chunks::<4>().0.iter().enumerate() {
+            let (r, c) = (k / 40, k % 40);
+            let covered = (r < 30 && c < 20) || ((10..35).contains(&r) && (12..37).contains(&c));
+            let want = if covered { colour } else { [0; 3] };
+            assert_eq!(cell[..3], want, "cell {r}, {c}");
+        }
     }
 
     #[test]

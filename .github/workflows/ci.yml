@@ -52,6 +52,21 @@ jobs:
       - run: uv sync --locked
       - run: uv run pytest -n auto
 
+  lowest:
+    name: Python 3.11, lowest direct dependencies
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: astral-sh/setup-uv@v10.4.2
+        with:
+          python-version: "3.11"
+          enable-cache: true
+      # The oldest versions pyproject.toml allows, such as Matplotlib 3.10,
+      # which resamples images differently from the locked one.
+      - run: uv sync --resolution lowest-direct
+      - run: uv run --no-sync pytest -n auto
+
   docs:
     name: Docs
     runs-on: ubuntu-latest

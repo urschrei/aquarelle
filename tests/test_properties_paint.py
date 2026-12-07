@@ -12,7 +12,7 @@ from hypothesis.extra.numpy import arrays
 from scipy.ndimage import distance_transform_edt
 
 from aquarelle._artist import colour_raster, composite
-from aquarelle._colour import grey_bytes, to_grey
+from aquarelle._colour import colour_bytes, grey_bytes, to_grey
 from aquarelle._core import composite_images, distance_grids
 from aquarelle._paint import (
     Layer,
@@ -404,21 +404,33 @@ def test_fills_painted_together_are_each_fill(fills, batch):
         np.testing.assert_array_equal(got, want)
 
 
+def _centred(rows: int, cols: int) -> np.ndarray:
+    """Return each cell's squared distance from the middle of a block of
+    cells, in its height and width."""
+    dy = (np.arange(rows) + 0.5) / rows - 0.5
+    dx = (np.arange(cols) + 0.5) / cols - 0.5
+    return np.add.outer(dy * dy, dx * dx)
+
+
 def _over(images: list, rows: int, cols: int) -> np.ndarray:
-    """Lay straight RGBA bytes over one another in float64, as a reference."""
+    """Lay straight RGBA bytes over one another in float64, as a reference.
+    A clear cell has the colour of the image covering it whose middle is
+    nearest; one no image covers is black."""
     out = np.zeros((rows, cols, 4))
+    clear = np.zeros((rows, cols, 3))
+    near = np.full((rows, cols), np.inf)
     for rgba, r, c in images:
         src = rgba / 255
         a = src[..., 3:]
-        dst = out[r : r + rgba.shape[0], c : c + rgba.shape[1]]
+        cells = np.s_[r : r + rgba.shape[0], c : c + rgba.shape[1]]
+        dst = out[cells]
         dst[..., :3] = src[..., :3] * a + dst[..., :3] * (1 - a)
         dst[..., 3:] = a + dst[..., 3:] * (1 - a)
-    colour = np.divide(
-        out[..., :3],
-        out[..., 3:],
-        out=np.zeros_like(out[..., :3]),
-        where=out[..., 3:] > 0,
-    )
+        distance = _centred(*rgba.shape[:2])
+        nearer = distance <= near[cells]
+        near[cells][nearer] = distance[nearer]
+        clear[cells][nearer] = src[..., :3][nearer]
+    colour = np.divide(out[..., :3], out[..., 3:], out=clear, where=out[..., 3:] > 0)
     return np.concatenate([colour, out[..., 3:]], axis=-1)
 
 
@@ -446,7 +458,9 @@ def test_images_laid_over_one_another_round_once(placed, threads):
         np.abs(got[..., :3][painted] - 255 * want[..., :3][painted]).max(initial=0)
         <= 0.5 + 1e-9
     )
-    assert not got[..., :3][~painted].any()
+    # Clear cells have the colour of an image covering them, or are black.
+    clear = want[..., 3] == 0
+    np.testing.assert_array_equal(got[..., :3][clear], 255 * want[..., :3][clear])
 
 
 @given(layers(), st.booleans())
@@ -472,6 +486,78 @@ def test_composite_keeps_each_layer_in_its_cells(stack, cut):
     over_white = over_white[..., :3] * over_white[..., 3:] + 1 - over_white[..., 3:]
     want_white = want[..., :3] * want[..., 3:] + 1 - want[..., 3:]
     np.testing.assert_allclose(over_white, want_white, atol=1 / 255)
+
+
+def _covering(
+    stack: list, shape: tuple[int, int], row: int, col: int
+) -> tuple[np.ndarray, np.ndarray]:
+    """Return, for each cell of a block of ``shape`` from ``row`` and ``col``
+    of the layers' frame, the lowest and highest byte of each channel among
+    the colours of the layers whose windows cover it: 255 and 0 where none
+    does."""
+    low = np.full((*shape, 3), 255)
+    high = np.zeros((*shape, 3), dtype=int)
+    for layer in stack:
+        w = layer.window
+        cells = np.s_[
+            w.row_start - row : w.row_start - row + w.rows,
+            w.col_start - col : w.col_start - col + w.cols,
+        ]
+        rgb = colour_bytes([layer.colour])[0]
+        low[cells] = np.minimum(low[cells], rgb)
+        high[cells] = np.maximum(high[cells], rgb)
+    return low, high
+
+
+@given(layers(), st.booleans())
+def test_composite_has_only_its_layers_colours(stack, one_colour):
+    # Where a window covers it, even where clear, a cell's colour lies
+    # between those of the layers covering it, so that a resampler which
+    # does not weight colour by opacity, as Matplotlib's before 3.11, mixes
+    # nothing darker into the edges of paint. Paint in one colour is that
+    # colour throughout.
+    if one_colour:
+        stack = [Layer(layer.alpha, stack[0].colour, layer.window) for layer in stack]
+    images = [
+        (colour_raster(layer.alpha, layer.colour), layer.window) for layer in stack
+    ]
+    (rgba, frame), *rest = composite(images)
+    assert not rest
+    grid = images[0][1]
+    row = round((grid.ymax - frame.ymax) / grid.cell) + grid.row_start
+    col = round((frame.xmin - grid.xmin) / grid.cell) + grid.col_start
+    low, high = _covering(stack, frame.shape, row, col)
+    covered = (low <= high).all(axis=-1)
+    rgb = rgba[..., :3]
+    assert np.all(low[covered] <= rgb[covered])
+    assert np.all(rgb[covered] <= high[covered])
+    assert not rgba[~covered].any()
+
+
+@given(layers())
+def test_blend_is_clear_in_the_colour_of_a_layer(stack):
+    # A clear cell of a blend has the colour a layer covering it has alone.
+    blend = multiply_layers(stack)
+    r0, c0 = blend.rows[0], blend.cols[0]
+    alone = []
+    for layer in stack:
+        rgb = colour_bytes([layer.colour])[0] / 255
+        low = rgb.min()
+        alone.append(None if low == 1 else (rgb - low) / (1 - low))
+    clear = blend.rgba[..., 3] == 0
+    for r, c in zip(*np.nonzero(clear), strict=True):
+        colours = [
+            colour
+            for layer, colour in zip(stack, alone, strict=True)
+            if colour is not None
+            and 0 <= r + r0 - layer.window.row_start < layer.window.rows
+            and 0 <= c + c0 - layer.window.col_start < layer.window.cols
+        ]
+        got = blend.rgba[r, c, :3]
+        if colours:
+            assert any(np.array_equal(got, colour) for colour in colours)
+        else:
+            assert not got.any()
 
 
 @pytest.mark.parametrize("bad", [-0.1, 1.1, math.nan, math.inf])

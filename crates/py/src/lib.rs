@@ -212,9 +212,11 @@ fn distance_grids<'py>(
 /// Straight RGBA images, each ``(rgba, row, col)`` with ``rgba`` of shape
 /// ``(rows, cols, 4)``, laid "over" one another in order on a transparent
 /// grid of ``rows`` by ``cols`` cells, each at its row and column, and
-/// rounded to bytes once. Computed on at most ``threads`` threads, by
-/// default as many as the machine offers, up to 8. Images must be
-/// C-contiguous.
+/// rounded to bytes once. A clear cell has the colour of the image covering
+/// it whose centre is nearest, measured in that image's height and width,
+/// and a cell no image covers is transparent black. Computed on at most
+/// ``threads`` threads, by default as many as the machine offers, up to 8.
+/// Images must be C-contiguous.
 #[pyfunction]
 #[pyo3(signature = (images, rows, cols, threads=None))]
 fn composite_images<'py>(

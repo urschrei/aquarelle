@@ -150,7 +150,9 @@ def composite(
     each, and no more than :data:`COMPOSITE_CELLS`. A run that would not is
     halved, and each half tried in turn. Drawn, the result differs only in
     rounding to bytes, and in Matplotlib resampling one image rather than
-    each.
+    each. Its clear cells have the colour of a layer covering them, as each
+    layer's do, for Matplotlib before 3.11, which resamples colour without
+    weighting it by opacity.
     """
     out, run = [], []
     for rgba, frame in images:

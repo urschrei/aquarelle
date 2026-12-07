@@ -224,7 +224,11 @@ def multiply_layers(layers: Sequence[Layer]) -> Blend:
     """Blend layers as transparent paint: each lets through a share of light.
 
     The result has one opacity, as much as its darkest channel needs, and the
-    colour that gives the same result over white.
+    colour that gives the same result over white. A clear cell in a layer's
+    window has the colour that layer's paint has alone, of the layer whose
+    centre is nearest, as in composited images: a resampler that does not
+    premultiply by opacity, as Matplotlib's before 3.11, mixes it into the
+    paint beside it.
     """
     if not layers:
         msg = "multiply_layers needs at least one layer"
@@ -235,6 +239,8 @@ def multiply_layers(layers: Sequence[Layer]) -> Blend:
     col1 = max(layer.window.col_start + layer.window.cols for layer in layers)
 
     through = np.ones((row1 - row0, col1 - col0, 3))
+    colour = np.zeros_like(through)
+    near = np.full(through.shape[:2], np.inf)
     for layer in layers:
         w = layer.window
         alpha = np.asarray(layer.alpha, dtype=np.float64)
@@ -246,11 +252,19 @@ def multiply_layers(layers: Sequence[Layer]) -> Blend:
         channels = colour_bytes([layer.colour])[0] / 255
         for c in range(3):
             through[rows, cols, c] *= 1 - alpha * (1 - channels[c])
+        # White paint lets all light through, and has no colour of its own.
+        low = channels.min()
+        if low < 1:
+            dy = (np.arange(w.rows) + 0.5) / w.rows - 0.5
+            dx = (np.arange(w.cols) + 0.5) / w.cols - 0.5
+            distance = np.add.outer(dy * dy, dx * dx)
+            nearer = distance <= near[rows, cols]
+            near[rows, cols][nearer] = distance[nearer]
+            colour[rows, cols][nearer] = (channels - low) / (1 - low)
 
     clear = np.minimum(np.minimum(through[..., 0], through[..., 1]), through[..., 2])
     opacity = 1 - clear
     painted = opacity > 0
-    colour = np.zeros_like(through)
     for c in range(3):
         colour[..., c][painted] = (through[..., c][painted] - clear[painted]) / opacity[
             painted
