@@ -43,7 +43,7 @@ uv run pytest
 cargo test --workspace --release
 ```
 
-Set `HYPOTHESIS_PROFILE=ci` to run more examples in the property tests, as CI does.
+The property tests run 200 cases each. Set `HYPOTHESIS_PROFILE=thorough` to run 5000, as the nightly workflow does. Add `-n auto` to run the tests in parallel.
 
 Format and lint the code:
 
