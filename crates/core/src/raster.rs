@@ -165,8 +165,8 @@ pub fn fill_feature(mask: &mut [bool], rows: usize, cols: usize, rings: &[Vec<(f
             }
         }
         crossings.sort_unstable();
-        for pair in crossings.chunks_exact(2) {
-            let (x1, x2) = (i64::from(pair[0]), i64::from(pair[1]));
+        for &[x1, x2] in crossings.as_chunks::<2>().0 {
+            let (x1, x2) = (i64::from(x1), i64::from(x2));
             if x1 <= maxx && x2 > 0 {
                 fill(row, x1, x2 - 1);
             }
