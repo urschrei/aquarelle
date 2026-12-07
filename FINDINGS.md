@@ -102,3 +102,23 @@ negative whole numbers, values beyond the int range, NaN and Inf.
 22. Not emulated: GDAL rasterises in strips when its block cache is smaller
    than the grid, shifting coordinates per strip. Results can then differ
    in cells whose centres lie within rounding of an edge. Documented.
+
+## Brush strokes
+
+23. `spline_passes_through_its_knots`: `spline()` at the second knot, alone,
+   was 1.1e-16 off its value. R's `spline_eval()` keeps the interval it
+   found for the previous point and bisects again only when a point leaves
+   it; a point at an interval's right end stays in that interval, and the
+   cubic gives the knot's value only to rounding. The port matches R. Bug in
+   the test: values at knots are exact except at the second.
+24. `test_densified_points_are_evenly_spaced_unit_tangents` (path
+   `[[5.9e-266, 0], [0.25, 0], [0, 0]]`): a tangent was not of unit length.
+   When a step's square underflows, `densify_path()` divides by 1 (or by an
+   imprecise root of a subnormal), as R does. Bug in the test: it now checks
+   tangents whose squares are normal numbers.
+25. Parity, R's numerics: `sum()`, `mean()`, `cumsum()` and `rowSums()` add in
+   an 80-bit long double, and `approx()` and `spline()` average tied x with
+   `mean()`. Plain double arithmetic differed from R's `rowSums()` in 97 of
+   200 constructed near ties. Emulated, with NumPy's long double where it
+   is x87 extended precision and exact rational arithmetic elsewhere;
+   Hypothesis checks that the two agree.

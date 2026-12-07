@@ -12,6 +12,13 @@ Paint and washes
 
 .. autoclass:: aquarelle.Wash
 
+Brush strokes
+-------------
+
+.. autofunction:: aquarelle.brush
+
+.. autoclass:: aquarelle.Brush
+
 Paper
 -----
 

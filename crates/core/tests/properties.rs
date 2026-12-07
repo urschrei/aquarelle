@@ -1,8 +1,10 @@
 //! Property-based tests (Hegel).
 
+use aquarelle_core::brush::{LinePoint, Stroke, stroke_field};
 use aquarelle_core::kernels::{Paint, Wash, r_pow};
 use aquarelle_core::raster::{is_clockwise, proximity, rasterise, to_pixels};
 use aquarelle_core::rrng::RRng;
+use aquarelle_core::rstats::Spline;
 use aquarelle_core::simplex::{Fbm, Simplex, grid};
 use hegel::TestCase;
 use hegel::generators as gs;
@@ -565,4 +567,162 @@ fn r_pow_special_cases(tc: TestCase) {
     assert_eq!(r_pow(x, 2.0).to_bits(), (x * x).to_bits());
     assert_eq!(r_pow(x, 0.0), 1.0);
     assert_eq!(r_pow(1.0, tc.draw(finite())), 1.0);
+}
+
+// ---- Spline -------------------------------------------------------------
+
+fn knots(tc: &TestCase, min: usize) -> (Vec<f64>, Vec<f64>) {
+    let n = tc.draw(gs::integers::<usize>().min_value(min).max_value(12));
+    let mut x = Vec::with_capacity(n);
+    let mut at = tc.draw(gs::floats::<f64>().min_value(-100.0).max_value(100.0));
+    for _ in 0..n {
+        x.push(at);
+        at += tc.draw(gs::floats::<f64>().min_value(0.01).max_value(10.0));
+    }
+    let y = (0..n)
+        .map(|_| tc.draw(gs::floats::<f64>().min_value(-1e3).max_value(1e3)))
+        .collect();
+    (x, y)
+}
+
+/// The spline passes exactly through every knot evaluated on its own,
+/// except the second: R starts in the first interval and keeps it while the
+/// point lies in it, ends included, so the second knot is reached from the
+/// first and is only close (R gives 1.1e-16 for 0 at x = 2 in
+/// `spline(c(0, 2, 3), c(1, 0, 0), xout = 2)`).
+#[hegel::test(test_cases = 1000)]
+fn spline_passes_through_its_knots(tc: TestCase) {
+    let (x, y) = knots(&tc, 1);
+    let spline = Spline::fmm(&x, &y);
+    for (k, (xi, yi)) in x.iter().zip(&y).enumerate() {
+        let got = spline.eval(&[*xi])[0];
+        if k == 1 {
+            let scale = 1.0 + y.iter().fold(0.0_f64, |m, v| m.max(v.abs()));
+            assert!((got - yi).abs() <= 1e-9 * scale);
+        } else {
+            assert_eq!(got, *yi);
+        }
+    }
+}
+
+/// Two knots give a straight line; the end conditions of FMM reproduce
+/// any cubic through four or more knots.
+#[hegel::test(test_cases = 1000)]
+fn spline_reproduces_cubics(tc: TestCase) {
+    let (x, _) = knots(&tc, 4);
+    let c: Vec<f64> = (0..4)
+        .map(|_| tc.draw(gs::floats::<f64>().min_value(-2.0).max_value(2.0)))
+        .collect();
+    let f = |t: f64| c[0] + t * (c[1] + t * (c[2] + t * c[3]));
+    let y: Vec<f64> = x.iter().map(|&t| f(t)).collect();
+    let spline = Spline::fmm(&x, &y);
+    let t = tc.draw(
+        gs::floats::<f64>()
+            .min_value(x[0])
+            .max_value(x[x.len() - 1]),
+    );
+    let got = spline.eval(&[t])[0];
+    let scale = 1.0 + y.iter().fold(0.0_f64, |m, v| m.max(v.abs())) + f(t).abs();
+    assert!((got - f(t)).abs() <= 1e-6 * scale, "{got} vs {}", f(t));
+}
+
+/// Evaluating points one at a time or together gives the same values when
+/// no point falls on a knot (only there does R's kept interval matter).
+#[hegel::test(test_cases = 1000)]
+fn spline_eval_is_pointwise_between_knots(tc: TestCase) {
+    let (x, y) = knots(&tc, 2);
+    let spline = Spline::fmm(&x, &y);
+    let u: Vec<f64> = (0..8)
+        .map(|_| {
+            tc.draw(
+                gs::floats::<f64>()
+                    .min_value(x[0] - 5.0)
+                    .max_value(x[x.len() - 1] + 5.0),
+            )
+        })
+        .collect();
+    tc.assume(u.iter().all(|v| !x.contains(v)));
+    let together = spline.eval(&u);
+    for (k, v) in u.iter().enumerate() {
+        assert_eq!(spline.eval(&[*v])[0].to_bits(), together[k].to_bits());
+    }
+}
+
+// ---- Brush --------------------------------------------------------------
+
+fn line(tc: &TestCase) -> Vec<LinePoint> {
+    let n = tc.draw(gs::integers::<usize>().min_value(1).max_value(15));
+    (0..n)
+        .map(|i| {
+            let a = tc.draw(
+                gs::floats::<f64>()
+                    .min_value(0.0)
+                    .max_value(std::f64::consts::TAU),
+            );
+            LinePoint {
+                s: i as f64 * 0.5,
+                x: tc.draw(gs::floats::<f64>().min_value(-20.0).max_value(20.0)),
+                y: tc.draw(gs::floats::<f64>().min_value(-20.0).max_value(20.0)),
+                tx: a.cos(),
+                ty: a.sin(),
+            }
+        })
+        .collect()
+}
+
+/// Each reached cell holds the distance to its nearest point within reach,
+/// and the position along and across the line of a point at that distance;
+/// no point lies within reach of an unreached cell.
+#[hegel::test(test_cases = 500)]
+fn stroke_field_finds_the_nearest_point(tc: TestCase) {
+    let pts = line(&tc);
+    let reach = tc.draw(gs::floats::<f64>().min_value(0.0).max_value(6.0));
+    let f = stroke_field(&pts, reach).unwrap();
+    let ymax = f.ymin + f.rows as f64;
+    for row in 0..f.rows {
+        for col in 0..f.cols {
+            let offers: Vec<(f64, &LinePoint, f64, f64)> = pts
+                .iter()
+                .map(|p| {
+                    let dx = f.xmin + col as f64 + 0.5 - p.x;
+                    let dy = ymax - row as f64 - 0.5 - p.y;
+                    ((dx * dx + dy * dy).sqrt(), p, dx, dy)
+                })
+                .filter(|o| o.0 <= reach)
+                .collect();
+            match f.cells[row * f.cols + col] {
+                None => assert!(offers.is_empty(), "cell ({row}, {col}) missed"),
+                Some((d, s, u)) => {
+                    let best = offers.iter().map(|o| o.0).fold(f64::INFINITY, f64::min);
+                    assert_eq!(d, best);
+                    assert!(offers.iter().any(|&(dist, p, dx, dy)| {
+                        dist == d && p.s == s && u == p.tx * dy - p.ty * dx
+                    }));
+                }
+            }
+        }
+    }
+}
+
+/// A brush stroke's opacity is an opacity, and clear well outside it.
+#[hegel::test(test_cases = 2000)]
+fn brush_opacity_is_bounded(tc: TestCase) {
+    let stroke = Stroke {
+        alpha: tc.draw(gs::floats::<f64>().min_value(0.0).max_value(1.0)),
+        rim: tc.draw(gs::floats::<f64>().min_value(0.0).max_value(5.0)),
+        rim_width: tc.draw(gs::floats::<f64>().min_value(1e-3).max_value(50.0)),
+        wobble: tc.draw(gs::floats::<f64>().min_value(0.0).max_value(10.0)),
+        granulation: tc.draw(gs::floats::<f64>().min_value(0.0).max_value(3.0)),
+    };
+    let unit = || tc.draw(gs::floats::<f64>().min_value(-1.0).max_value(1.0));
+    let d = tc.draw(gs::floats::<f64>().min_value(0.0).max_value(1e3));
+    let half = tc.draw(gs::floats::<f64>().min_value(0.0).max_value(50.0));
+    let load = tc.draw(gs::floats::<f64>().min_value(0.0).max_value(2.0));
+    let gaps = tc.draw(gs::floats::<f64>().min_value(0.0).max_value(1.0));
+    let (edge, grain) = (unit(), unit());
+    let a = stroke.alpha(d, half, edge, load, grain, gaps);
+    assert!((0.0..=1.0).contains(&a));
+    if d - half - stroke.wobble >= 1.0 {
+        assert_eq!(a, 0.0);
+    }
 }

@@ -12,11 +12,11 @@ from hypothesis.extra.numpy import arrays
 from scipy.ndimage import distance_transform_edt
 
 from aquarelle._colour import grey_bytes, to_grey
+from aquarelle._rstats import long_double_product as _long_double_product
 from aquarelle._paint import Layer, multiply_layers, paint_alpha, paint_units
 from aquarelle._r import INTEGER_MAX
 from aquarelle._raster import (
     Frame,
-    _long_double_product,
     distance_field,
     rasterise,
     sub_frame,
