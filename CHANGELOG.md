@@ -18,6 +18,7 @@
 - `Elevation.from_xarray()` reads heights from an xarray `DataArray`: its bounds, row order, missing values and CF grid mapping. aquarelle does not import xarray
 - New how-to guide: paint filled contours
 - `wash()` makes room for the wash in the axes' limits, so an outward wash is no longer cut off at the edge of the axes. The room is the wash's reach in millimetres on the page, worked out when Matplotlib autoscales the limits; margins are added beyond it, and limits you set are kept. Every layer now leaves autoscaling until the limits are next needed, as Matplotlib's own artists do
+- With Matplotlib 3.10, paint with `blend="multiply"` no longer has dark edges: the clear cells around it were black, and Matplotlib 3.10 mixes their colour into the edges of paint as it resamples
 
 ## 0.1.0
 
