@@ -1,5 +1,5 @@
-"""Charts in watercolour: bars, areas, contours, densities, lines, dots and
-smooths.
+"""Charts in watercolour: bars, histograms, areas, contours, densities,
+lines, dots and smooths.
 
 Each function takes the axes first, as :func:`~aquarelle.fill` does, then
 positions as arrays, Series, or column names of ``data`` (any data frame
@@ -19,10 +19,15 @@ from itertools import pairwise
 import numpy as np
 import shapely
 from matplotlib import cbook
-from matplotlib.colors import BoundaryNorm, ListedColormap, to_hex, to_rgba
+from matplotlib.colors import (
+    BoundaryNorm,
+    ListedColormap,
+    is_color_like,
+    to_hex,
+    to_rgba,
+)
 from matplotlib.figure import Figure
 from matplotlib.path import Path
-from matplotlib.transforms import Bbox
 
 from aquarelle import _stats
 from aquarelle._artist import (
@@ -33,11 +38,12 @@ from aquarelle._artist import (
     _colours,
     _even_odd,
     _per_shape,
+    _seed,
     as_shapes,
-    data_bounds,
 )
 from aquarelle._data import column, has_column, lengths, positions
 from aquarelle._marks import POINT_SIZE, Dots, Smooth
+from aquarelle._r import unit_seed
 from aquarelle._relief import Elevation, axes_crs, reprojection
 
 #: Steps along each side of a bar on axes whose straight lines curve, as
@@ -366,7 +372,7 @@ def fill_betweenx(
     )
 
 
-def _one_or_each(values, n: int, name: str) -> list:
+def _one_or_each(values, n: int, name: str, each: str = "area") -> list:
     """Return one colour or opacity per area, from one or ``n`` of them."""
     single = isinstance(values, str) or np.ndim(values) == 0
     if not single and np.ndim(values) == 1 and len(values) in (3, 4):
@@ -374,7 +380,7 @@ def _one_or_each(values, n: int, name: str) -> list:
         single = name == "colors" and not isinstance(values[0], str)
     values = [values] * n if single else list(values)
     if len(values) != n:
-        msg = f"{name} must be one value or one per area ({n}), not {len(values)}"
+        msg = f"{name} must be one value or one per {each} ({n}), not {len(values)}"
         raise ValueError(msg)
     return values
 
@@ -430,6 +436,215 @@ def stackplot(
         for i, label in enumerate(labels)
     ]
     return _on(ax, painted, "y", [0] if baseline == "zero" else [], keys)
+
+
+#: Matplotlib's kinds of histogram.
+_HISTTYPES = ("bar", "barstacked", "step", "stepfilled")
+
+
+def _datasets(values, data, name: str) -> list[np.ndarray]:
+    """Return one dataset or several as 1-D arrays, as Matplotlib's ``hist``
+    takes them: a sequence of arrays, or a 2-D array with a dataset in each
+    column; or a column of ``data``."""
+    if isinstance(values, str):
+        return [column(values, data, name)]
+    if np.isscalar(values):
+        values = [values]
+    return [np.asarray(v) for v in cbook._reshape_2D(values, name)]
+
+
+def _hist_colours(ax, color, k: int) -> list:
+    """Return a colour for each of ``k`` datasets, as Matplotlib's ``hist``
+    takes them: the axes' next colours by default."""
+    if color is None:
+        return [ax._get_lines.get_next_color() for _ in range(k)]
+    colours = [color] * k if is_color_like(color) else list(color)
+    if len(colours) != k:
+        msg = f"color must be one colour or one per dataset ({k}), not {len(colours)}"
+        raise ValueError(msg)
+    return colours
+
+
+def _hist_labels(label, k: int) -> list:
+    """Return a label, or ``None``, for each of ``k`` datasets: a single
+    label is the first dataset's, as in Matplotlib."""
+    labels = [] if label is None else [str(v) for v in np.atleast_1d(label)]
+    if len(labels) > k:
+        msg = f"label has {len(labels)} labels for {k} datasets"
+        raise ValueError(msg)
+    return labels + [None] * (k - len(labels))
+
+
+def _binned(ax, artists, histtype: str, along: str, colour, alpha, kwargs):
+    """Paint one dataset of a histogram from the artists Matplotlib's
+    ``hist`` made for it: its bars, or its step outline."""
+    across = "y" if along == "x" else "x"
+    if histtype.startswith("bar"):
+        boxes = [(r.get_x(), r.get_y(), r.get_width(), r.get_height()) for r in artists]
+        x, y, w, h = np.array(boxes, dtype=np.float64).reshape(-1, 4).T
+        at, thickness, base, length = (x, w, y, h) if along == "x" else (y, h, x, w)
+        return _bars(
+            ax, at, length, None, thickness, base, "edge", colour, alpha, along, kwargs
+        )
+    (outline,) = artists
+    if histtype == "step":
+        painted = Brush([outline.get_xy()], colour, alpha, **kwargs)
+    else:
+        (area,) = _areas([_rings(outline.get_path())])
+        painted = Paint([area], colour, alpha, **kwargs)
+        # Empty bins at the ends have no area, but Matplotlib's limits take
+        # them in.
+        painted._frame = shapely.multipoints(outline.get_xy())
+    # On the axis, as Matplotlib's steps are, whatever the bottom.
+    return _on(ax, painted, across, [0])
+
+
+def hist(
+    ax,
+    x,
+    bins=None,
+    *,
+    range=None,
+    density: bool = False,
+    weights=None,
+    cumulative=False,
+    bottom=None,
+    histtype: str = "bar",
+    align: str = "mid",
+    orientation: str = "vertical",
+    rwidth=None,
+    log: bool = False,
+    color=None,
+    label=None,
+    stacked: bool = False,
+    data=None,
+    alpha=None,
+    **kwargs,
+) -> tuple[np.ndarray, np.ndarray, Paint | Brush | list[Paint | Brush]]:
+    """Paint a histogram of ``x``, as :meth:`matplotlib.axes.Axes.hist` draws
+    one: Matplotlib bins and counts the values, and places the bars, so
+    the counts, bins and limits are its own.
+
+    Returns ``(n, bins, painted)``, as Matplotlib returns ``(n, bins,
+    patches)``: the counts, or one row of them per dataset; the edges of
+    the bins; and the layer painted, or a list of them, one per dataset.
+
+    :param x: the values, or several datasets: a sequence of arrays, or a
+        2-D array with a dataset in each column; or a column of ``data``.
+        Missing values are left out.
+    :param bins: how many bins of equal width; their edges, increasing; or
+        the name of one of NumPy's rules, such as ``"auto"``.
+        ``rcParams["hist.bins"]`` by default
+    :param range: the lowest and highest values binned; those of ``x`` by
+        default
+    :param density: count each bin as a density, so that the bars' area is
+        1
+    :param weights: a weight per value, in place of a count of 1, in the
+        shape of ``x``; or a column of ``data``
+    :param cumulative: count each bin with the bins before it; or, if
+        negative, with the bins after it
+    :param bottom: where the bars start, one value or one per bin; 0 by
+        default
+    :param histtype: ``"bar"``, bars, side by side for several datasets;
+        ``"barstacked"``, bars stacked on each other; ``"stepfilled"``, an
+        area; or ``"step"``, an outline, painted with the brush as
+        :func:`line` paints a line, and taking the arguments of
+        :class:`~aquarelle.Brush`
+    :param align: ``"left"``, ``"mid"`` or ``"right"``: centre the bars on
+        the left edges of their bins, their middles, or their right edges
+    :param orientation: ``"vertical"``, with the values on x; or
+        ``"horizontal"``, with the values on y
+    :param rwidth: the width of a bar, or of the bars of a bin side by
+        side, as a share of the bin's; 0.8 for several datasets side by
+        side, and 1 otherwise. Steps fill their bins
+    :param log: put the counts on a log scale
+    :param color: one colour, or one per dataset; the axes' next colours
+        by default, as Matplotlib's lines take them
+    :param label: a label for the legend, or one per dataset; a single
+        label is the first dataset's
+    :param stacked: stack several datasets on each other, the first at the
+        bottom
+    :param data: a data frame whose columns ``x`` and ``weights`` may name
+    :param alpha: typical opacity, one value or one per dataset; 0.5 for
+        bars and areas, and 0.7 for outlines, as :func:`bar` and
+        :func:`line` take by default
+    :param kwargs: the arguments of :class:`~aquarelle.Paint`, or of
+        :class:`~aquarelle.Brush` for ``histtype="step"``. Each dataset is
+        a layer of its own. With a ``seed``, the bars of all the datasets
+        are painted with ``unit_seed(seed, i)``, bar ``i`` counting from 1
+        across the datasets, as if they were one layer.
+    """
+    for name, value, allowed in (
+        ("histtype", histtype, _HISTTYPES),
+        ("align", align, ("left", "mid", "right")),
+        ("orientation", orientation, ("vertical", "horizontal")),
+    ):
+        if value not in allowed:
+            msg = f"{name} must be one of {allowed}, not {value!r}"
+            raise ValueError(msg)
+    along = "x" if orientation == "vertical" else "y"
+    across = "y" if along == "x" else "x"
+    xs = [positions(ax, v, along) for v in _datasets(x, data, "x")]
+    if weights is not None:
+        weights = [
+            np.asarray(w, dtype=np.float64) for w in _datasets(weights, data, "weights")
+        ]
+    # Matplotlib converts the bins and range by the units of x.
+    if range is not None:
+        range = tuple(positions(ax, np.asarray(range), along))
+    if not cbook.is_scalar_or_string(bins):
+        bins = positions(ax, np.asarray(bins), along)
+    if bottom is not None:
+        bottom = positions(ax, np.atleast_1d(bottom), across)
+        bottom = bottom[0] if len(bottom) == 1 else bottom
+    n, bins, patches = (
+        Figure()
+        .add_subplot()
+        .hist(
+            xs,
+            bins,
+            range=range,
+            density=density,
+            weights=weights,
+            cumulative=cumulative,
+            bottom=bottom,
+            histtype=histtype,
+            align=align,
+            orientation=orientation,
+            rwidth=rwidth,
+            log=log,
+            stacked=stacked,
+        )
+    )
+    k = len(xs)
+    colours = _hist_colours(ax, color, k)
+    default = 0.7 if histtype == "step" else 0.5
+    alphas = _one_or_each(default if alpha is None else alpha, k, "alpha", "dataset")
+    labels = _hist_labels(label, k)
+    seed = kwargs.pop("seed", None)
+    seed = None if seed is None else _seed(seed)
+    if log:
+        scale = ax.set_yscale if along == "x" else ax.set_xscale
+        scale("log", nonpositive="clip")
+    artists = [patches] if k == 1 else list(patches)
+    painted = [None] * k
+    # Matplotlib adds steps from the last dataset, so that the first lies on
+    # top; the legend lists them in that order too.
+    order = np.arange(k) if histtype.startswith("bar") else np.arange(k)[::-1]
+    for i in order:
+        layer = dict(kwargs)
+        if seed is not None:
+            layer["seed"] = seed if i == 0 else unit_seed(seed, 1 + i * (len(bins) - 1))
+        if labels[i] is not None:
+            layer["label"] = labels[i]
+        painted[i] = _binned(
+            ax, artists[i], histtype, along, colours[i], alphas[i], layer
+        )
+        if i > 0 and histtype.startswith("bar"):
+            # Only the lowest bars are sticky, as Matplotlib's, or the
+            # margins could not reach past those stacked on them.
+            painted[i].sticky_edges.x[:] = painted[i].sticky_edges.y[:] = []
+    return n, bins, painted[0] if k == 1 else painted
 
 
 #: Matplotlib's ways of extending filled contours past their levels.
@@ -493,9 +708,6 @@ class ContourPaint(Paint):
         # What Matplotlib's colorbars take from a mappable.
         self.callbacks = cbook.CallbackRegistry(signals=["changed"])
         self.colorbar = None
-        # The extent of the grid, which the axes' limits fit, as
-        # Matplotlib's; the bands' own if None.
-        self._frame = None
 
     @property
     def levels(self) -> np.ndarray:
@@ -540,19 +752,6 @@ class ContourPaint(Paint):
             labels.append(rf"${x} > {levels[-1]}$")
         keys = [Painted(self, color=c, alpha=a) for c, a in self._keys]
         return keys, labels
-
-    def get_datalim(self, transData=None) -> Bbox:  # noqa: N803 (Matplotlib's name)
-        """Return the bounds of the grid the bands were contoured on, as
-        Matplotlib's filled contours have, or of the bands; see
-        :meth:`Paint.get_datalim`."""
-        if self._frame is None:
-            return super().get_datalim(transData)
-        data = transData
-        if data is None and self.axes is not None:
-            data = self.axes.transData
-        if data is None or not self.is_transform_set():
-            return Bbox.from_extents(*self._frame.bounds)
-        return data_bounds(np.array([self._frame]), self.get_transform(), data)
 
 
 def _named(value, data, name: str):

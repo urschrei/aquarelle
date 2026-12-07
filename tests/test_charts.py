@@ -140,6 +140,16 @@ def test_bars_curve_on_polar_axes():
     render(ax.figure)
 
 
+def test_bars_on_a_log_scale_have_matplotlibs_limits(ax):
+    # The limits start from the shortest bar, not the tallest.
+    aq.bar(ax, [1, 2, 3], [1, 10, 100])
+    ax.set_yscale("log")
+    other = plt.subplots()[1]
+    other.bar([1, 2, 3], [1, 10, 100])
+    other.set_yscale("log")
+    np.testing.assert_allclose(ax.get_ylim(), other.get_ylim(), rtol=1e-12)
+
+
 def test_bars_take_colours_from_columns(ax):
     data = {"x": [1, 2], "y": [1, 2], "c": ["red", "blue"]}
     bars = aq.bar(ax, "x", "y", data=data, color="c")
@@ -250,6 +260,183 @@ def test_stackplot_takes_one_colour_or_label(ax):
         aq.stackplot(ax, [0, 1], [1])
     with pytest.raises(ValueError, match="3 labels for 2 areas"):
         aq.stackplot(ax, [0, 1], [1, 2], [2, 1], labels=["a", "b", "c"])
+
+
+RNG = np.random.default_rng(0)
+# Two samples of different sizes and spreads.
+HA = RNG.normal(size=120)
+HB = RNG.normal(1, 2, size=80)
+
+
+@pytest.mark.parametrize("several", [False, True])
+@pytest.mark.parametrize(
+    "kwargs",
+    [
+        {},
+        {"bins": 5, "range": (-2, 6)},
+        {"bins": [-6, -1, 0, 0.5, 2, 9]},
+        {"bins": "auto", "density": True},
+        {"weights": True},
+        {"cumulative": True},
+        {"cumulative": -1, "density": True},
+        {"histtype": "barstacked"},
+        {"histtype": "step"},
+        {"histtype": "stepfilled", "align": "left"},
+        {"histtype": "step", "stacked": True, "density": True},
+        {"histtype": "stepfilled", "bins": 6, "range": (-8, 8), "bottom": 1},
+        {"align": "right", "rwidth": 0.5},
+        {"orientation": "horizontal"},
+        {"orientation": "horizontal", "histtype": "stepfilled", "log": True},
+        {"log": True},
+        {"bottom": 2},
+        {"stacked": True},
+        {"stacked": True, "bins": 8, "range": (-10, 10), "log": True},
+    ],
+)
+def test_hist_is_matplotlibs(ax, kwargs, several):
+    x = [HA, HB] if several else HA
+    if kwargs.get("weights"):
+        kwargs = {**kwargs, "weights": [w / 3 for w in x] if several else x / 3 + 2}
+    n, bins, painted = aq.hist(ax, x, seed=1, **kwargs)
+    other = plt.subplots(figsize=(3, 2.5), dpi=60)[1]
+    want_n, want_bins, patches = other.hist(x, **kwargs)
+    np.testing.assert_allclose(n, want_n, rtol=1e-12)
+    np.testing.assert_allclose(bins, want_bins, rtol=1e-12)
+    # The limits are Matplotlib's: on the axis, margins and log scales.
+    np.testing.assert_allclose(ax.get_xlim(), other.get_xlim(), rtol=1e-12)
+    np.testing.assert_allclose(ax.get_ylim(), other.get_ylim(), rtol=1e-12)
+    assert (ax.get_xscale(), ax.get_yscale()) == (
+        other.get_xscale(),
+        other.get_yscale(),
+    )
+    layers = painted if several else [painted]
+    containers = patches if several else [patches]
+    assert len(layers) == len(containers)
+    histtype = kwargs.get("histtype", "bar")
+    for layer, container in zip(layers, containers, strict=True):
+        if histtype.startswith("bar"):
+            assert isinstance(layer, aq.Paint)
+            # Negative weights make bars that run down.
+            ends = bounds_of(container).reshape(-1, 2, 2)
+            want = np.hstack([ends.min(axis=1), ends.max(axis=1)])
+            np.testing.assert_allclose(shapely.bounds(layer._shapes), want, atol=1e-12)
+        elif histtype == "step":
+            assert isinstance(layer, aq.Brush)
+            (outline,) = container
+            np.testing.assert_allclose(
+                shapely.get_coordinates(layer._shapes[0]), outline.get_xy()
+            )
+        else:
+            (outline,) = container
+            want = shapely.make_valid(shapely.Polygon(outline.get_xy()))
+            assert same_area(layer._shapes[0], want)
+    render(ax.figure)
+
+
+def test_hist_sits_on_the_axis(ax):
+    _, _, (low, high) = aq.hist(ax, [HA, HB], stacked=True)
+    assert low.sticky_edges.y == [0]
+    # Bars stacked on others are not sticky, as Matplotlib's.
+    assert not high.sticky_edges.y
+    assert ax.get_ylim()[0] == 0
+    _, _, bars = aq.hist(ax, HA, orientation="horizontal", bottom=1)
+    assert bars.sticky_edges.x == [1]
+    _, _, steps = aq.hist(ax, [HA, HB], histtype="stepfilled", bottom=1)
+    assert [s.sticky_edges.y for s in steps] == [[0], [0]]
+
+
+def test_hist_takes_the_axes_next_colours_as_matplotlib(ax):
+    _, _, (first, second) = aq.hist(ax, [HA, HB])
+    ax.hist(HA)
+    _, _, fourth = aq.hist(ax, HA, histtype="step")
+    assert [first._colours[0], second._colours[0], fourth._colours[0]] == [
+        to_hex(c) for c in ("C0", "C1", "C3")
+    ]
+    # One colour, or one per dataset.
+    _, _, layers = aq.hist(ax, [HA, HB], color="red")
+    assert [p._colours[0] for p in layers] == ["#ff0000"] * 2
+    _, _, layers = aq.hist(ax, [HA, HB], color=["red", (0, 0, 1)])
+    assert [p._colours[0] for p in layers] == ["#ff0000", "#0000ff"]
+
+
+@pytest.mark.parametrize("histtype", ["bar", "step", "stepfilled"])
+def test_hist_labels_are_matplotlibs(ax, histtype):
+    aq.hist(ax, [HA, HB, HA], histtype=histtype, label=["a", "b"], seed=3)
+    other = plt.subplots()[1]
+    other.hist([HA, HB, HA], histtype=histtype, label=["a", "b"])
+    legend = ax.legend()
+    # Steps are added from the last dataset, as Matplotlib's are.
+    texts = [t.get_text() for t in legend.get_texts()]
+    assert texts == [t.get_text() for t in other.legend().get_texts()]
+    assert sorted(texts) == ["a", "b"]
+    # A single label is the first dataset's.
+    _, _, (first, second) = aq.hist(ax, [HA, HB], label="only")
+    assert (first.get_label(), second.get_label()) == ("only", "")
+    render(ax.figure)
+
+
+def test_hist_paints_each_bar_with_its_own_seed(ax):
+    _, bins, layers = aq.hist(ax, [HA, HB, HA], bins=12, seed=7)
+    assert len(bins) == 13
+    assert [p.seed for p in layers] == [7, 19, 31]
+    with pytest.raises(ValueError, match="seed must be"):
+        aq.hist(ax, HA, seed=0.5)
+
+
+def test_hist_takes_columns_of_data(ax):
+    pd = pytest.importorskip("pandas")
+    data = pd.DataFrame({"x": HA, "w": np.abs(HA)})
+    n, _, bars = aq.hist(ax, "x", data=data, weights="w", seed=1)
+    np.testing.assert_allclose(n, np.histogram(HA, weights=np.abs(HA))[0])
+    same = aq.hist(ax, HA, weights=np.abs(HA), seed=1)[2]
+    assert shapely.equals_exact(bars._shapes, same._shapes).all()
+    n, _, _ = aq.hist(ax, "x", data={"x": HA})
+    np.testing.assert_allclose(n, np.histogram(HA)[0])
+    with pytest.raises(KeyError, match="no column 'z'"):
+        aq.hist(ax, "z", data=data)
+
+
+def test_hist_takes_dates_and_a_dataset_per_column(ax):
+    days = np.arange("2024-01-01", "2024-03-01", dtype="datetime64[D]")[::3]
+    start, end = np.datetime64("2024-01-01"), np.datetime64("2024-03-01")
+    n, bins, _ = aq.hist(ax, days, bins=4, range=(start, end))
+    want_n, want_bins, _ = plt.subplots()[1].hist(days, bins=4, range=(start, end))
+    np.testing.assert_allclose(n, want_n)
+    np.testing.assert_allclose(bins, want_bins)
+    assert "Date" in type(ax.xaxis.get_major_locator()).__name__
+    # A 2-D array is a dataset per column, as for Matplotlib.
+    n, _, layers = aq.hist(plt.subplots()[1], np.column_stack([HA, -HA]))
+    assert n.shape == (2, 10)
+    assert len(layers) == 2
+
+
+@pytest.mark.parametrize(
+    ("kwargs", "error", "match"),
+    [
+        ({"histtype": "line"}, ValueError, "histtype must be"),
+        ({"align": "center"}, ValueError, "align must be"),
+        ({"orientation": "up"}, ValueError, "orientation must be"),
+        ({"color": ["red"] * 3}, ValueError, "one per dataset"),
+        ({"alpha": [0.5] * 3}, ValueError, "one per dataset"),
+        ({"label": ["a", "b", "c"]}, ValueError, "3 labels for 2 datasets"),
+        ({"weights": [np.ones(3), np.ones(3)]}, ValueError, "same shape as x"),
+        # What paint has no use for, as for the other charts.
+        ({"hatch": "//"}, AttributeError, "hatch"),
+        ({"histtype": "step", "pooling": 0.5}, AttributeError, "pooling"),
+    ],
+)
+def test_hist_refuses_bad_input(ax, kwargs, error, match):
+    with pytest.raises(error, match=match):
+        aq.hist(ax, [HA, HB], **kwargs)
+
+
+@pytest.mark.filterwarnings("error")
+def test_hist_draws_without_warnings(ax):
+    aq.hist(ax, [HA, HB], histtype="stepfilled", log=True, seed=1)
+    aq.hist(ax, [HA, HB], histtype="step", stacked=True, seed=2)
+    aq.hist(ax, [HA, HB], bins=[-9, -1, 0, 1, 9], cumulative=-1, seed=3)
+    aq.hist(ax, [], seed=4)
+    assert render(ax.figure)[..., :3].min() < 0.9
 
 
 @pytest.mark.parametrize(("scale", "total"), [("density", 1), ("count", 200)])

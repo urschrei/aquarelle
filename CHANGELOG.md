@@ -13,6 +13,8 @@
 - Paint keeps the result for the limits before as well as the current ones, so going back in the toolbar is immediate
 - `dpi="figure"` computes paint at the resolution the figure is drawn at: coarse and quick on screen, fine in `savefig()`
 - Distances are computed exactly in Rust, as SciPy computed them
+- `hist` paints a histogram as Matplotlib's `ax.hist()` draws one: Matplotlib bins and counts the values, with its `bins`, `range`, `weights`, `density`, `cumulative`, `bottom`, `align`, `orientation`, `rwidth` and `log`, so the counts, bins and limits are its own. Several datasets are painted side by side or `stacked`; `histtype="stepfilled"` paints each as an area, and `histtype="step"` paints its outline with the brush. It returns `(n, bins, painted)`, as Matplotlib returns `(n, bins, patches)`
+- On a log scale, the axes' limits reach down to the least positive value painted, as Matplotlib's do; they could leave out the shortest bars before
 - `contourf` paints filled contours as Matplotlib's `ax.contourf()` fills them, with its `levels`, `colors`, `cmap`, `norm`, `vmin`, `vmax` and `extend`; masked values and NaN are left unpainted. It returns a `ContourPaint`, which `fig.colorbar()` draws a colorbar for, and whose `legend_elements()` give a painted key to each band
 - `contourf` takes an `Elevation` in place of `X, Y, Z`, for hypsometric tints, with `crs` as for `hachure`
 - `Elevation.from_xarray()` reads heights from an xarray `DataArray`: its bounds, row order, missing values and CF grid mapping. aquarelle does not import xarray

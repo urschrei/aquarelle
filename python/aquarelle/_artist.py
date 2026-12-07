@@ -416,6 +416,15 @@ def placed(
     return shapes, (before + to_axes).transform(shapely.get_coordinates(shapes))
 
 
+def _bounds(shapes: np.ndarray) -> Bbox:
+    """Return the bounds of shapes, with the least positive coordinate
+    along each axis, from which a log scale starts, as Matplotlib's
+    patches give it."""
+    bounds = Bbox.null()
+    bounds.update_from_data_xy(shapely.get_coordinates(shapes), ignore=True)
+    return bounds
+
+
 def data_bounds(shapes: np.ndarray, transform: Transform, data: Transform) -> Bbox:
     """Return the bounds of shapes placed by ``transform``, in the
     coordinates the axes' data transform ``data`` takes; a null box if
@@ -427,7 +436,7 @@ def data_bounds(shapes: np.ndarray, transform: Transform, data: Transform) -> Bb
     shapes = shapes[~shapely.is_empty(shapes)]
     if len(shapes) == 0:
         return Bbox.null()
-    return Bbox.from_extents(*shapely.total_bounds(shapes))
+    return _bounds(shapes)
 
 
 class _PageArtist(Artist):
@@ -435,6 +444,11 @@ class _PageArtist(Artist):
     millimetres."""
 
     zorder = 1
+
+    #: A shape whose bounds the axes' limits fit in place of the shapes',
+    #: as Matplotlib's fit the grid of filled contours and the outline of
+    #: a histogram's empty bins; ``None`` for the shapes'.
+    _frame = None
 
     def __init__(
         self, shapes, color, alpha, *, monochrome, dpi, max_cells, seed, **kwargs
@@ -504,15 +518,17 @@ class _PageArtist(Artist):
         the artist's transform doesn't lead there, as for Matplotlib's
         collections. Off the axes, with no transform, the shapes are taken
         to be in data coordinates."""
-        if len(self._shapes) == 0:
+        shapes = self._shapes
+        if self._frame is not None:
+            shapes = np.array([self._frame], dtype=object)
+        if len(shapes) == 0:
             return Bbox.null()
         data = transData
         if data is None and self.axes is not None:
             data = self.axes.transData
         if data is None or not self.is_transform_set():
-            x0, y0, x1, y1 = shapely.total_bounds(self._shapes)
-            return Bbox.from_extents(x0, y0, x1, y1)
-        return data_bounds(self._shapes, self.get_transform(), data)
+            return _bounds(shapes)
+        return data_bounds(shapes, self.get_transform(), data)
 
     def _colour(self, colour: str) -> str:
         return to_grey([colour])[0] if self._monochrome else colour
@@ -1313,7 +1329,13 @@ def fit_limits(ax, artist: Artist) -> None:
         return
     limits = artist.get_datalim(ax.transData)
     if np.isfinite(limits.bounds).all():
-        ax.update_datalim(limits.get_points(), updatex=update_x, updatey=update_y)
+        points = limits.get_points()
+        # The least positive coordinates too, for log scales, as Matplotlib
+        # adds a collection's; along an axis with none, the least.
+        least = np.where(np.isfinite(limits.minpos), limits.minpos, points[0])
+        ax.update_datalim(
+            np.vstack([points, least]), updatex=update_x, updatey=update_y
+        )
         if isinstance(artist, _PageArtist) and artist._reach() > 0:
             artist._fitted = (limits.frozen(), (update_x, update_y))
             _watch(ax)
