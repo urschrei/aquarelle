@@ -8,6 +8,7 @@ import pytest
 import shapely
 
 import aquarelle
+import aquarelle.datasets
 from aquarelle import Elevation, Hachure
 
 mpl.use("Agg")
@@ -164,3 +165,34 @@ def test_bad_elevations_are_refused(heights, bounds):
 def test_elevation_must_be_an_elevation():
     with pytest.raises(TypeError, match="Elevation"):
         Hachure(np.zeros((3, 3)))
+
+
+def test_aran_elevation_loads():
+    elevation = aquarelle.datasets.aran_elevation()
+    z = elevation.heights
+    assert z.shape == (313, 569)
+    assert elevation.crs == "EPSG:4326"
+    x0, y0, x1, y1 = elevation.bounds
+    # Cells of 4.5 by 3 seconds of arc.
+    assert (x1 - x0) / z.shape[1] == pytest.approx(4.5 / 3600)
+    assert (y1 - y0) / z.shape[0] == pytest.approx(3 / 3600)
+    land = ~np.isnan(z)
+    assert 0.1 < land.mean() < 0.4
+    # Whole metres, from the shore to the top of the Burren.
+    assert np.all(z[land] == np.round(z[land]))
+    assert -5 <= np.nanmin(z) and 300 < np.nanmax(z) < 400
+
+
+def test_aran_elevation_lies_on_its_land():
+    # Heights are kept in every cell that touches the land, as terra's mask
+    # does, so the coastal cliffs keep theirs.
+    gpd = pytest.importorskip("geopandas")
+    elevation = aquarelle.datasets.aran_elevation()
+    land = gpd.read_file(aquarelle.datasets.aran_islands()).union_all()
+    rows, cols = elevation.heights.shape
+    x0, y0, x1, y1 = elevation.bounds
+    dx, dy = (x1 - x0) / cols, (y1 - y0) / rows
+    xx, yy = np.meshgrid(x0 + np.arange(cols) * dx, y1 - np.arange(rows) * dy)
+    shapely.prepare(land)
+    touched = shapely.intersects(land, shapely.box(xx, yy - dy, xx + dx, yy))
+    np.testing.assert_array_equal(~np.isnan(elevation.heights), touched)
