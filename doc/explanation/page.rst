@@ -16,6 +16,13 @@ Paint keeps its look at any size. Resize the figure and the grid grows; the rim 
 
 Each paint is computed once for a given size of axes, and kept until the axes' size, limits or scales, the result of the artist's transform, or with ``dpi="figure"`` the resolution, change. The paint for the limits before is kept as well, so going back a step in Matplotlib's toolbar, or saving a figure and going on drawing it on screen, costs nothing. Saving with ``bbox_inches="tight"`` draws a figure twice, but paints it once.
 
+Room for paint
+--------------
+
+The axes' limits are in data units, but a wash reaches past its shapes in millimetres. :func:`aquarelle.wash` makes room for it. When Matplotlib autoscales the limits, aquarelle works out how many data units the wash's reach takes at the axes' size and aspect, the room itself included, and grows the data limits by that much. Matplotlib's margins are added beyond, and limits you set yourself are kept. The data limits only grow, so later layers keep the room.
+
+The room fits the axes as they are when the limits are autoscaled, which is usually when the figure is first drawn. A layout engine sizes the axes after that, and resizing the figure or changing the aspect afterwards changes the scale too; the room is then a little more or less than the reach. ``ax.autoscale_view()`` works it out again. Where the reach is more than about a third of the axes, the room stops at the shapes' own width, so that they stay in view, and the faint outer edge of the wash can be cut off. Fills, dots and brush strokes stray from their shapes by much less, usually within Matplotlib's margins, and get no room.
+
 How paint is computed
 ---------------------
 

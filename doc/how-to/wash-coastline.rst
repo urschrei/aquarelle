@@ -37,6 +37,10 @@ Draw the wash first, so that the paint of the land sits on top. No wash is paint
    counties.boundary.plot(ax=ax, color="#5E4A36", linewidth=0.3)
    ax.set_axis_off()
 
+The axes' limits make room for the wash. An outward wash reaches up to ``width * (1 + roughness)`` millimetres past its shapes, and Matplotlib's margins are added beyond that; ``ax.margins(0)`` leaves just the room. The room is worked out when Matplotlib autoscales the limits, for the size of the axes then. A layout engine, such as ``layout="compressed"``, sizes the axes afterwards, so the room can be a little more or less than the reach.
+
+To choose otherwise, set the limits yourself, as for a map of part of a coast. The wash is then cut off at the edge of the axes, as Matplotlib cuts its own artists; ``clip_on=False`` lets it run past them.
+
 Keep a wash off land
 --------------------
 
@@ -79,7 +83,7 @@ An inward wash doesn't run along an edge that a shape shares with the mask.
 Change the wash
 ---------------
 
-``width`` sets how far the wash reaches, ``roughness`` how much that reach varies along the edge, from 0 (an even band) to 1, and ``granulation`` the grain of the pigment. ``fade`` above 1 keeps the pigment near the edge:
+``width`` sets how far the wash reaches, ``roughness`` how much that reach varies along the edge, from 0 (an even band) to 1, and ``granulation`` the grain of the pigment. ``fade`` above 1 keeps the pigment near the edge. The panels share their limits, so the island is drawn at one scale in each:
 
 .. plot::
    :context: close-figs
@@ -93,7 +97,7 @@ Change the wash
    ]
    coast = gpd.GeoSeries([island]).boundary
 
-   fig, axs = plt.subplots(1, 4, figsize=(7, 2.6), layout="compressed")
+   fig, axs = plt.subplots(1, 4, figsize=(7, 2.6), layout="compressed", sharex=True, sharey=True)
    for ax, setting in zip(axs, settings):
        aquarelle.wash(ax, island, seed=4, **setting)
        coast.plot(ax=ax, color="#5E4A36", linewidth=0.3)

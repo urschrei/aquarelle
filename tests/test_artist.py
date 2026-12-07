@@ -343,6 +343,187 @@ def test_limits_follow_a_blended_transform_on_its_data_axis():
     assert not np.isfinite(ax.dataLim.intervaly).any()
 
 
+WIDE = shapely.box(0, 0, 4, 1)
+TALL = shapely.box(0, 0, 1, 3)
+#: How far a wash with the default settings reaches past its shapes, in mm.
+REACH = 4 * (1 + 0.6)
+
+
+def gaps(artist) -> np.ndarray:
+    """Return the gaps on the page, in mm, between an artist's shapes and
+    the edges of its axes, as last drawn: left, right, bottom, top."""
+    ax = artist.axes
+    _, xy = artist._placed(artist._shapes)
+    per_mm = ax.get_figure(root=True).dpi / 25.4
+    size = np.array([ax.bbox.width, ax.bbox.height]) / per_mm
+    low, high = xy.min(axis=0) * size, (1 - xy.max(axis=0)) * size
+    return np.array([low[0], high[0], low[1], high[1]])
+
+
+@pytest.mark.parametrize("shape", [WIDE, TALL])
+@pytest.mark.parametrize(
+    "aspect",
+    [{}, {"aspect": "equal"}, {"aspect": "equal", "adjustable": "datalim"}],
+)
+def test_limits_make_room_for_a_wash(shape, aspect):
+    fig, ax = figure((4, 3))
+    washed = wash(ax, shape, seed=1, dpi=20)
+    # Set afterwards, as GeoPandas sets it when it plots.
+    ax.set(**aspect)
+    render(fig)
+    assert gaps(washed).min() >= REACH
+
+
+@pytest.mark.parametrize(
+    "aspect",
+    [{}, {"aspect": "equal"}, {"aspect": 2}, {"box_aspect": 1}],
+)
+def test_room_without_margins_is_the_reach(aspect):
+    fig, ax = figure((4, 3))
+    ax.set(**aspect)
+    washed = wash(ax, WIDE, seed=1, dpi=20, width=3, roughness=0.5)
+    ax.margins(0)
+    render(fig)
+    # The shapes' edges on the binding axis, or every edge when the box
+    # takes the shape of the limits.
+    assert gaps(washed).min() == pytest.approx(4.5, abs=1e-6)
+
+
+def test_room_is_made_on_every_panel_of_a_layout():
+    fig, axs = plt.subplots(2, 3, figsize=(6, 4), dpi=60, layout="compressed")
+    washes = []
+    for ax in axs.flat:
+        washes.append(wash(ax, TALL, seed=1, dpi=20))
+        ax.set_aspect("equal")
+        ax.set_title("title")
+    render(fig)
+    # The room is worked out before the layout engine sizes the axes, for
+    # the size they have then. Here the layout makes them larger, so the
+    # room is more than the reach; the margins add more still.
+    for washed in washes:
+        assert gaps(washed).min() >= REACH
+
+
+@pytest.mark.parametrize(
+    "later",
+    [
+        lambda ax: fill(ax, shapely.box(3, 0, 9, 2), seed=1, dpi=20),
+        lambda ax: ax.plot([-3, 6], [-2, 0.5]),
+        lambda ax: ax.set_aspect("equal"),
+    ],
+)
+def test_room_outlasts_later_layers(later):
+    fig, ax = figure((4, 3))
+    washed = wash(ax, WIDE, seed=1, dpi=20)
+    later(ax)
+    render(fig)
+    assert gaps(washed).min() >= REACH
+
+
+def test_room_reaches_past_other_data():
+    fig, ax = figure((4, 3))
+    ax.plot([0, 4], [-0.01, 1.01])
+    washed = wash(ax, WIDE, seed=1, dpi=20)
+    render(fig)
+    assert gaps(washed).min() >= REACH
+
+
+def test_a_box_too_small_for_the_reach_keeps_the_shapes_in_view():
+    fig, ax = figure((1, 1))
+    washed = wash(ax, SQUARE, width=8, seed=1, dpi=20)
+    render(fig)
+    # The room stops at the shapes' own width: with the margins, they take
+    # 1 / 3.3 of the axes, and the wash is cut.
+    width = ax.bbox.width / (fig.dpi / 25.4)
+    left, right, *_ = gaps(washed)
+    assert width - left - right == pytest.approx(width / 3.3)
+    assert left < washed._reach()
+
+
+def test_inward_wash_makes_no_room():
+    _, ax = figure((4, 3))
+    wash(ax, WIDE, direction="in", seed=1, dpi=20)
+    ax.get_xlim()
+    assert ax.dataLim.bounds == (0, 0, 4, 1)
+
+
+def test_room_follows_the_margins():
+    fig, ax = figure((4, 3))
+    washed = wash(ax, WIDE, seed=1, dpi=20)
+    render(fig)
+    tight = gaps(washed)
+    ax.margins(0.2)
+    render(fig)
+    assert (gaps(washed) > tight).all()
+
+
+def test_user_limits_win_over_room():
+    fig, ax = figure((4, 3))
+    ax.set_ylim(-1, 2)
+    wash(ax, WIDE, seed=1, dpi=20)
+    ax.set_xlim(1, 3)
+    render(fig)
+    assert ax.get_xlim() == (1, 3) and ax.get_ylim() == (-1, 2)
+    fig, ax = figure((4, 3))
+    wash(ax, WIDE, seed=1, dpi=20)
+    render(fig)
+    ax.set_xbound(1, 3)
+    render(fig)
+    assert ax.get_xlim() == (1, 3)
+
+
+def test_room_follows_the_transform():
+    fig, ax = figure((4, 3))
+    ax.set(xlim=(10, 20), ylim=(-5, 5))
+    wash(ax, shapely.box(0.4, 0.4, 0.6, 0.6), seed=1, dpi=20, transform=ax.transAxes)
+    render(fig)
+    assert ax.get_xlim() == (10, 20) and ax.get_ylim() == (-5, 5)
+    fig, ax = figure((4, 3))
+    span = shapely.box(5, 0.2, 7, 0.8)
+    washed = wash(ax, span, seed=1, dpi=20, transform=ax.get_xaxis_transform())
+    render(fig)
+    assert gaps(washed)[:2].min() >= REACH
+    assert not np.isfinite(ax.dataLim.intervaly).any()
+
+
+@pytest.mark.parametrize("scale", ["log", "symlog"])
+def test_room_on_other_scales(scale):
+    fig, ax = figure((4, 3))
+    ax.set_yscale(scale)
+    ax.invert_xaxis()
+    washed = wash(ax, shapely.box(1, 10, 4, 1000), seed=1, dpi=20)
+    render(fig)
+    assert gaps(washed).min() >= REACH
+
+
+def test_shared_axes_make_room_for_each_wash():
+    fig, axs = plt.subplots(1, 2, figsize=(6, 3), dpi=60, sharex=True, sharey=True)
+    washes = [
+        wash(axs[0], WIDE, seed=1, dpi=20),
+        wash(axs[1], shapely.box(1, 0, 2, 0.5), width=8, seed=1, dpi=20),
+    ]
+    render(fig)
+    for washed in washes:
+        assert gaps(washed).min() >= washed._reach()
+
+
+def test_room_after_the_axes_are_cleared():
+    fig, ax = figure((4, 3))
+    wash(ax, WIDE, seed=1, dpi=20)
+    ax.clear()
+    washed = wash(ax, TALL, seed=1, dpi=20)
+    render(fig)
+    assert gaps(washed).min() >= REACH
+
+
+def test_polar_axes_make_no_room():
+    fig = plt.figure(figsize=(3, 3), dpi=60)
+    ax = fig.add_subplot(projection="polar")
+    wash(ax, shapely.box(0, 1, 1, 2), seed=1, dpi=20)
+    render(fig)
+    assert ax.get_ylim() == pytest.approx((0, 2.05))
+
+
 def test_paint_follows_a_change_of_its_transform(monkeypatch):
     fig, ax = figure()
     ax.set(xlim=(0, 4), ylim=(0, 4))
