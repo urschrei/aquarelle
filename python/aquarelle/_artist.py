@@ -12,6 +12,8 @@ default, as Matplotlib places its own artists.
 from __future__ import annotations
 
 import functools
+import weakref
+from dataclasses import dataclass
 from typing import Literal
 
 import numpy as np
@@ -467,6 +469,8 @@ class _PageArtist(Artist):
         # A legend key's box, (x0, y0, width, height) in its transform's
         # units; its shapes are then in mm from the box's corner.
         self._box: tuple[float, float, float, float] | None = None
+        # The bounds the axes' limits were fitted to, and along which axes.
+        self._fitted: tuple[Bbox, tuple[bool, bool]] | None = None
         self._internal_update(kwargs)
 
     def __getstate__(self) -> dict:
@@ -479,6 +483,11 @@ class _PageArtist(Artist):
     def seed(self) -> int:
         """The seed the noise is drawn from."""
         return self._seed
+
+    def _reach(self) -> float:
+        """Return how far paint reaches past the shapes, in mm, that the
+        axes' limits make room for."""
+        return 0.0
 
     def _grid_dpi(self, renderer=None) -> float:
         """Return the cells per inch of the grid paint is computed on: with
@@ -583,6 +592,8 @@ class _PageArtist(Artist):
             return
         if self._box is None and self.axes is None:
             return
+        if self._fitted is not None and self._box is None:
+            _watch(self.axes)
         panel_mm, bbox, per_mm = self._page(renderer)
         # Axes with no area have no room for paint.
         if not (bbox.width > 0 and bbox.height > 0):
@@ -839,6 +850,10 @@ class Wash(_PageArtist):
     Lengths are millimetres on the page. Shapes of the same colour and
     opacity share a wash, and no wash is painted over any shape.
 
+    An outward wash reaches up to ``width * (1 + roughness)`` past its
+    shapes. :func:`wash` makes room for that in the axes' limits; added
+    with ``ax.add_artist()``, a wash leaves the limits alone.
+
     :param shapes: polygons in data coordinates, or in those of
         ``transform``: shapely geometries, a GeoSeries or a GeoDataFrame
     :param color: one colour, or one per shape
@@ -924,6 +939,11 @@ class Wash(_PageArtist):
             seed=seed,
             **kwargs,
         )
+
+    def _reach(self) -> float:
+        if self._direction == "in":
+            return 0.0
+        return self._settings["width"] * (1 + self._settings["roughness"])
 
     def _images(self, panel_mm, shapes, mask, dpi=None):
         s = self._settings
@@ -1276,7 +1296,12 @@ class Painted(Container):
 def fit_limits(ax, artist: Artist) -> None:
     """Fit the limits of ``ax`` to ``artist``, which is on it, as Matplotlib
     fits them to a patch: only along the axes its transform leads to data
-    coordinates on."""
+    coordinates on.
+
+    The limits are autoscaled when next needed, as for Matplotlib's
+    artists. Paint that reaches past its shapes, such as a wash, is given
+    room then: see :func:`make_room`.
+    """
     transform = artist.get_transform()
     # Matplotlib's alias: contains_branch_separately is new in 3.11.
     update_x, update_y = transform.contains_branch_seperately(ax.transData)
@@ -1289,7 +1314,219 @@ def fit_limits(ax, artist: Artist) -> None:
     limits = artist.get_datalim(ax.transData)
     if np.isfinite(limits.bounds).all():
         ax.update_datalim(limits.get_points(), updatex=update_x, updatey=update_y)
-        ax.autoscale_view()
+        if isinstance(artist, _PageArtist) and artist._reach() > 0:
+            artist._fitted = (limits.frozen(), (update_x, update_y))
+            _watch(ax)
+        ax.autoscale(enable=None)
+
+
+#: Axes whose limits make room for paint when they are autoscaled, and the
+#: callbacks that do so.
+_WATCHED: weakref.WeakKeyDictionary = weakref.WeakKeyDictionary()
+#: Axes being given room now.
+_FITTING: set[int] = set()
+
+
+def _watch(ax) -> None:
+    """Give paint on ``ax`` room each time its limits are autoscaled."""
+    # Clearing the axes, or unpickling them, makes new callbacks.
+    if _WATCHED.get(ax) is not ax.callbacks:
+        for name in "xy":
+            ax.callbacks.connect(
+                f"{name}lim_changed", functools.partial(make_room, name)
+            )
+        _WATCHED[ax] = ax.callbacks
+
+
+def _box_mm(ax) -> tuple[float, float]:
+    """Return the size in mm of the box ``ax`` is laid out in, before an
+    aspect shrinks it."""
+    figure = ax.get_figure(root=False)
+    box = ax.get_position(original=True)
+    if ax.get_box_aspect() is not None:
+        fig_aspect = figure.bbox.height / figure.bbox.width
+        box = box.shrunk_to_aspect(ax.get_box_aspect(), box, fig_aspect)
+    box = box.transformed(figure.transSubfigure)
+    per_mm = figure.dpi / MM_PER_INCH
+    return box.width / per_mm, box.height / per_mm
+
+
+def _data_interval(ax, i: int) -> tuple[float, float] | None:
+    """Return the data limits along axis ``i`` of ``ax`` and the axes it
+    shares that axis with, as Matplotlib autoscales them."""
+    shared = (ax.get_shared_x_axes(), ax.get_shared_y_axes())[i].get_siblings(ax)
+    ends = [
+        v
+        for other in shared
+        for v in (other.dataLim.intervalx, other.dataLim.intervaly)[i]
+        if np.isfinite(v)
+    ]
+    return (min(ends), max(ends)) if ends else None
+
+
+def _is_autoscaled(ax, i: int) -> bool:
+    """Return whether the view along axis ``i`` is what Matplotlib's
+    autoscaling gives: so not limits set some other way, such as by the
+    user or by ``adjustable="datalim"``."""
+    if not (ax.get_autoscalex_on(), ax.get_autoscaley_on())[i]:
+        return False
+    data = _data_interval(ax, i)
+    if data is None:
+        return False
+    axis, margin = (ax.xaxis, ax.yaxis)[i], ax.margins()[i]
+    locator, scale = axis.get_major_locator(), axis.get_transform()
+    lo, hi = locator.nonsingular(*data)
+    # Margins stop at the nearest sticky edge outside the data, if any.
+    stickies = []
+    if ax.use_sticky_edges and margin:
+        shared = (ax.get_shared_x_axes(), ax.get_shared_y_axes())[i].get_siblings(ax)
+        stickies = [
+            v
+            for other in shared
+            for artist in other.get_children()
+            for v in (artist.sticky_edges.x, artist.sticky_edges.y)[i]
+        ]
+        if axis.get_scale() == "log":
+            stickies = [v for v in stickies if v > 0]
+    tol = 1e-5 * max(abs(lo), abs(hi), abs(hi - lo))
+    low = max((v for v in stickies if v < lo + tol), default=-np.inf)
+    high = min((v for v in stickies if v > hi - tol), default=np.inf)
+    lo, hi = axis.limit_range_for_scale(lo, hi)
+    t0, t1 = scale.transform([lo, hi])
+    delta = (t1 - t0) * margin
+    lo, hi = scale.inverted().transform([t0 - delta, t1 + delta])
+    want = scale.transform(locator.view_limits(max(lo, low), min(hi, high)))
+    got = scale.transform(sorted(axis.get_view_interval()))
+    return bool(np.allclose(got, want, rtol=0, atol=1e-6 * abs(want[1] - want[0])))
+
+
+def make_room(axis: str, ax) -> None:
+    """Grow the data limits of ``ax`` to make room on the page for paint
+    that reaches past its shapes, as a wash does.
+
+    Called when the limits along ``axis`` change; acts only if Matplotlib's
+    autoscaling set them. Each axis the paint was fitted to and that is
+    autoscaled gets room for the paint's reach, in mm, at the scale the
+    limits, margins, aspect and size of the axes give, the room included.
+    The data limits only grow, so the room outlasts later layers.
+    """
+    if id(ax) in _FITTING:
+        return
+    _FITTING.add(id(ax))
+    try:
+        _make_room(ax, "xy".index(axis))
+    finally:
+        _FITTING.discard(id(ax))
+
+
+@dataclass
+class _Along:
+    """What sets the room along one axis, in the scale's coordinates."""
+
+    #: The axis' scale, such as log.
+    scale: Transform
+    #: Matplotlib's margin.
+    margin: float
+    #: The data limits, if the view is autoscaled.
+    data: tuple[float, float] | None
+    #: The view's span, if it is not.
+    span: float
+    #: The extents of paint that wants room, and its reach in mm.
+    extents: list[tuple[float, float, float]]
+
+    def padded(self, per_mm: float) -> list[tuple[float, float]]:
+        """Return the extents with the reach at ``per_mm`` units to the mm,
+        at most the extents' span past them: a box too small for the reach
+        keeps the shapes in view."""
+        span = max(b for _, b, _ in self.extents) - min(a for a, _, _ in self.extents)
+        pads = [min(r * per_mm, span) for *_, r in self.extents]
+        return [(a - p, b + p) for (a, b, _), p in zip(self.extents, pads, strict=True)]
+
+    def view(self, per_mm: float) -> float:
+        """Return the span of the view autoscaling gives, with the room."""
+        if self.data is None:
+            return self.span
+        ends = (
+            [*self.data, *np.ravel(self.padded(per_mm))] if self.extents else self.data
+        )
+        return (max(ends) - min(ends)) * (1 + 2 * self.margin)
+
+
+def _along(ax, i: int, paint: list[_PageArtist]) -> _Along:
+    """Return what sets the room along axis ``i`` of ``ax`` for ``paint``."""
+    scale = (ax.xaxis, ax.yaxis)[i].get_transform()
+    along = _Along(scale, ax.margins()[i], None, 0.0, [])
+    data = None
+    if (ax.get_autoscalex_on(), ax.get_autoscaley_on())[i]:
+        data = _data_interval(ax, i)
+    if data is not None:
+        data = tuple(scale.transform(data))
+    if data is None or not np.isfinite(data).all():
+        view = scale.transform(sorted((ax.get_xlim(), ax.get_ylim())[i]))
+        along.span = abs(view[1] - view[0])
+        return along
+    along.data = data
+    own = (ax.dataLim.intervalx, ax.dataLim.intervaly)[i]
+    for artist in paint:
+        bounds, fitted = artist._fitted
+        lo, hi = (bounds.intervalx, bounds.intervaly)[i]
+        # Paint left out of the data limits, as by relim(), gets no room.
+        if fitted[i] and own[0] <= lo and hi <= own[1]:
+            ends = scale.transform([lo, hi])
+            if np.isfinite(ends).all():
+                along.extents.append((*ends, artist._reach()))
+    return along
+
+
+def _units_per_mm(
+    alongs: list[_Along], box: tuple[float, float], aspect
+) -> list[float]:
+    """Return the units per mm along each axis, with the room. Room widens
+    the limits, which shrinks the scale, which wants more room: iterate to
+    where they agree."""
+    per_mm = [0.0, 0.0]
+    for _ in range(200):
+        spans = [along.view(u) for along, u in zip(alongs, per_mm, strict=True)]
+        if aspect == "auto":
+            new = [spans[0] / box[0], spans[1] / box[1]]
+        else:
+            # A unit of y is ``aspect`` times as long as one of x on the page.
+            x = max(spans[0] / box[0], aspect * spans[1] / box[1])
+            new = [x, x / aspect]
+        if np.allclose(new, per_mm, rtol=1e-12, atol=0):
+            return new
+        per_mm = new
+    return per_mm
+
+
+def _make_room(ax, changed: int) -> None:
+    if not ax.transData.is_separable or hasattr(ax, "zaxis"):
+        return
+    paint = [
+        a
+        for a in ax.artists
+        if isinstance(a, _PageArtist) and a._fitted is not None and a._reach() > 0
+    ]
+    if not paint or not _is_autoscaled(ax, changed):
+        return
+    box = _box_mm(ax)
+    alongs = [_along(ax, i, paint) for i in (0, 1)]
+    if not (min(box) > 0 and any(along.extents for along in alongs)):
+        return
+    per_mm = _units_per_mm(alongs, box, ax.get_aspect())
+    points = np.array(paint[0]._fitted[0].get_points())
+    grow = [False, False]
+    for i, along in enumerate(alongs):
+        if along.extents:
+            ends = np.ravel(along.padded(per_mm[i]))
+            lo, hi = along.scale.inverted().transform([ends.min(), ends.max()])
+            own = (ax.dataLim.intervalx, ax.dataLim.intervaly)[i]
+            points[:, i] = lo, hi
+            tolerance = 1e-9 * abs(hi - lo)
+            grow[i] = bool(lo < own[0] - tolerance or hi > own[1] + tolerance)
+    if any(grow):
+        ax.update_datalim(points, updatex=grow[0], updatey=grow[1])
+        ax.autoscale(enable=None)
 
 
 def _add(ax, artist: _PageArtist, keys: list[Painted] | None = None) -> _PageArtist:
@@ -1314,7 +1551,13 @@ def fill(ax, shapes, color="#B9794F", alpha=0.5, **kwargs) -> Paint:
 
 
 def wash(ax, shapes, color="#4E9DB5", alpha=0.75, **kwargs) -> Wash:
-    """Paint washes around polygons on ``ax``, and fit the axes' limits to them.
+    """Paint washes around polygons on ``ax``, and fit the axes' limits to
+    them, with room for the wash.
+
+    When Matplotlib autoscales the limits, they reach far enough past the
+    shapes for an outward wash to fit on the page, at the size and aspect
+    the axes have then; margins are added beyond that. Limits you set
+    yourself are kept, and cut the wash at the axes' edge.
 
     Takes the arguments of :class:`Wash`.
     """
