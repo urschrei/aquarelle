@@ -171,6 +171,11 @@ def matplotlibs(collection):
     )
 
 
+def same_area(a, b):
+    """Whether two areas are the same, but for rounding."""
+    return a.symmetric_difference(b).area <= 1e-9 * max(1.0, a.area, b.area)
+
+
 @pytest.mark.parametrize(
     "kwargs",
     [
@@ -184,11 +189,11 @@ def test_fill_between_is_matplotlibs(ax, kwargs):
     y1 = np.array([1, -1, 2, np.nan, 3, 1.0])
     area = aq.fill_between(ax, x, y1, 0.5, **kwargs)._shapes[0]
     want = matplotlibs(ax.fill_between(x, y1, 0.5, **kwargs))
-    assert area.equals(want)
+    assert same_area(area, want)
     # A missing value leaves a gap.
     assert len(shapely.get_parts(area)) >= 2
     sideways = aq.fill_betweenx(ax, x, y1, 0.5, **kwargs)._shapes[0]
-    assert sideways.equals(matplotlibs(ax.fill_betweenx(x, y1, 0.5, **kwargs)))
+    assert same_area(sideways, matplotlibs(ax.fill_betweenx(x, y1, 0.5, **kwargs)))
 
 
 def test_fill_between_keeps_the_order_given(ax):
@@ -196,7 +201,7 @@ def test_fill_between_keeps_the_order_given(ax):
     t = np.linspace(0, 2 * np.pi, 50)
     area = aq.fill_between(ax, np.cos(t), np.sin(t), 0)._shapes[0]
     want = matplotlibs(ax.fill_between(np.cos(t), np.sin(t), 0))
-    assert area.equals(want)
+    assert same_area(area, want)
     with pytest.raises(ValueError, match="one value or 50"):
         aq.fill_between(ax, t, [1, 2])
 
@@ -208,10 +213,12 @@ def test_stackplot_is_matplotlibs(ax, baseline):
     areas = aq.stackplot(ax, x, *ys, baseline=baseline)
     want = ax.stackplot(x, *ys, baseline=baseline)
     for got, collection in zip(areas._shapes, want, strict=True):
-        assert got.equals(matplotlibs(collection))
+        assert same_area(got, matplotlibs(collection))
     # A 2-D array is a series per row, as for Matplotlib.
     rows = aq.stackplot(ax, x, ys, baseline=baseline)
-    assert all(a.equals(b) for a, b in zip(rows._shapes, areas._shapes, strict=True))
+    assert all(
+        same_area(a, b) for a, b in zip(rows._shapes, areas._shapes, strict=True)
+    )
 
 
 def test_stackplot_puts_the_first_area_at_the_bottom(ax):

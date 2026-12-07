@@ -195,29 +195,50 @@ def _bars(ax, at, length, data, thickness, base, align, color, alpha, along, kwa
     return _on(ax, Paint(boxes, color, alpha, **kwargs), across, base)
 
 
+#: Outlines are rounded to this share of their extent on each axis, so
+#: that GEOS can make them valid robustly; far below a page's resolution.
+_SNAP = 2.0**-40
+
+
+def _valid(rings: list[np.ndarray]) -> shapely.MultiPolygon:
+    """Return the area of ``rings`` as Matplotlib fills them, made valid.
+
+    Matplotlib's outlines cross or touch themselves where an area falls to
+    nothing. GEOS makes them valid, but not robustly where coordinates
+    differ by many orders of magnitude, so they are first rounded to a fine
+    grid over their extent, each axis on its own scale.
+    """
+    if not rings:
+        return shapely.MultiPolygon()
+    points = np.concatenate(rings)
+    lo, hi = points.min(axis=0), points.max(axis=0)
+    span = np.where(hi > lo, hi - lo, 1.0)
+    snapped = [
+        shapely.Polygon(np.round((r - lo) / span / _SNAP) * _SNAP) for r in rings
+    ]
+    # GEOS's linework method keeps every lobe; edges that collapse to lines
+    # are left out.
+    parts = shapely.get_parts(shapely.get_parts(shapely.make_valid(snapped)))
+    polygons = parts[shapely.get_type_id(parts) == shapely.GeometryType.POLYGON]
+    return shapely.transform(
+        shapely.MultiPolygon(list(polygons)), lambda v: v * span + lo
+    )
+
+
 def _matplotlibs(method: str, *args, **kwargs) -> list[shapely.MultiPolygon]:
     """Return the areas Matplotlib's ``Axes.<method>`` fills, one per
     collection it makes, in data coordinates.
 
     The shapes are Matplotlib's own: its handling of ``where``,
-    ``interpolate``, ``step``, missing values and stacking. Where an outline
-    crosses or touches itself, as where an area falls to nothing, it is made
-    valid, as Matplotlib fills it.
+    ``interpolate``, ``step``, missing values and stacking.
     """
     scratch = Figure().add_subplot()
     result = getattr(scratch, method)(*args, **kwargs)
     collections = result if isinstance(result, list) else [result]
-    areas = []
-    for c in collections:
-        rings = [
-            shapely.Polygon(p.vertices) for p in c.get_paths() if len(p.vertices) >= 4
-        ]
-        # GEOS's linework method keeps every lobe, however thin; edges that
-        # collapse to lines are left out.
-        parts = shapely.get_parts(shapely.get_parts(shapely.make_valid(rings)))
-        polygons = parts[shapely.get_type_id(parts) == shapely.GeometryType.POLYGON]
-        areas.append(shapely.MultiPolygon(list(polygons)))
-    return areas
+    return [
+        _valid([p.vertices for p in c.get_paths() if len(p.vertices) >= 4])
+        for c in collections
+    ]
 
 
 def _between(
