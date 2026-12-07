@@ -14,14 +14,17 @@ import numpy as np
 import shapely
 
 from aquarelle._artist import (
+    PAINT_SETTINGS,
     Paint,
     _colours,
     _PageArtist,
+    _page_state,
     _per_shape,
     paint_images,
     paint_settings,
 )
 from aquarelle._paint import check_number
+from aquarelle._properties import arguments
 from aquarelle._r import unit_seed
 from aquarelle._raster import MAX_CELLS
 
@@ -71,6 +74,10 @@ class Dots(Paint):
 
     zorder = 2
 
+    _settable = ("color", "size")
+    # Dots paint points, not shapes: set them with set_offsets().
+    set_shapes = get_shapes = None
+
     def __init__(
         self,
         x,
@@ -85,33 +92,58 @@ class Dots(Paint):
         rim_width: float = 0.3,
         wobble: float = 0.15,
         wobble_size: float = 1.2,
+        by: str = "feature",
+        blend: str = "over",
+        monochrome: bool = False,
+        granulation: float = 0.35,
+        grain_size: float = 0.25,
+        dpi: float | Literal["figure"] = 300,
+        max_cells: float = MAX_CELLS,
+        seed: int | None = None,
         **kwargs,
     ) -> None:
-        x = np.asarray(x, dtype=np.float64).ravel()
-        y = np.asarray(y, dtype=np.float64).ravel()
+        _PageArtist.__init__(self, arguments(locals()), kwargs)
+
+    def _check(self, args: dict) -> dict:
+        args["x"] = x = np.asarray(args["x"], dtype=np.float64).ravel()
+        args["y"] = y = np.asarray(args["y"], dtype=np.float64).ravel()
         if len(x) != len(y):
             msg = f"x and y must have the same length, not {len(x)} and {len(y)}"
             raise ValueError(msg)
         n = len(x)
-        colours = _colours(color, n)
-        alphas = _per_shape(alpha, n, "alpha")
-        sizes = np.asarray(_per_shape(size, n, "size"), dtype=np.float64)
+        colours = _colours(args["color"], n)
+        alphas = _per_shape(args["alpha"], n, "alpha")
+        sizes = np.asarray(_per_shape(args["size"], n, "size"), dtype=np.float64)
         keep = np.isfinite(x) & np.isfinite(y) & np.isfinite(sizes)
         for value in sizes[keep]:
             check_number("size", value, open_low=True)
-        self._radii = sizes[keep] / 2
-        super().__init__(
-            shapely.points(x[keep], y[keep]),
-            [c for c, k in zip(colours, keep, strict=True) if k],
-            [a for a, k in zip(alphas, keep, strict=True) if k],
-            pooling=pooling,
-            pooling_size=pooling_size,
-            rim=rim,
-            rim_width=rim_width,
-            wobble=wobble,
-            wobble_size=wobble_size,
-            **kwargs,
-        )
+        return {
+            "_radii": sizes[keep] / 2,
+            **self._painted(
+                args,
+                shapely.points(x[keep], y[keep]),
+                [c for c, k in zip(colours, keep, strict=True) if k],
+                [a for a, k in zip(alphas, keep, strict=True) if k],
+            ),
+        }
+
+    def set_offsets(self, offsets) -> None:
+        """Set the points' positions: an ``(n, 2)`` array of x and y, as
+        :meth:`matplotlib.collections.Collection.set_offsets` takes them.
+        With one colour, opacity or size per point, a different number of
+        points needs them too: set them together, as
+        ``dots.set(offsets=xy, color=colours)``."""
+        xy = np.asanyarray(offsets, dtype=np.float64)
+        if xy.shape == (2,):
+            xy = xy[None, :]
+        if xy.ndim != 2 or xy.shape[1] != 2:
+            msg = f"offsets must be an array of shape (n, 2), not {xy.shape}"
+            raise ValueError(msg)
+        self._configure({"x": xy[:, 0], "y": xy[:, 1]})
+
+    def get_offsets(self) -> np.ndarray:
+        """Return the points' positions, as an ``(n, 2)`` array."""
+        return np.column_stack([self._args["x"], self._args["y"]])
 
     def _to_mm(self, shapes, panel_mm):
         centres = super()._to_mm(shapes, panel_mm)
@@ -158,6 +190,23 @@ class Smooth(_PageArtist):
 
     zorder = 2
 
+    _settable = (
+        "line",
+        "band",
+        "color",
+        "stroke_alpha",
+        "width",
+        "fill",
+        "se",
+        *(name for name in PAINT_SETTINGS if name != "by"),
+        "monochrome",
+        "dpi",
+        "max_cells",
+        "seed",
+    )
+    _described_by = (Paint,)
+    _uncached = frozenset({"_keys", "_has_band", "_key_band"})
+
     def __init__(
         self,
         line,
@@ -184,45 +233,43 @@ class Smooth(_PageArtist):
         seed: int | None = None,
         **kwargs,
     ) -> None:
-        check_number("stroke_alpha", stroke_alpha, high=1)
-        check_number("width", width, open_low=True)
-        self._blend = blend
-        self._settings = paint_settings(
+        super().__init__(arguments(locals()), kwargs)
+
+    def _check(self, args: dict) -> dict:
+        check_number("stroke_alpha", args["stroke_alpha"], high=1)
+        check_number("width", args["width"], open_low=True)
+        settings = paint_settings(
+            **{name: args[name] for name in PAINT_SETTINGS if name != "by"},
             by="feature",
-            blend=blend,
-            pooling=pooling,
-            pooling_size=pooling_size,
-            rim=rim,
-            rim_width=rim_width,
-            wobble=wobble,
-            wobble_size=wobble_size,
-            granulation=granulation,
-            grain_size=grain_size,
         )
-        self._width = float(width)
-        line = np.asarray(line, dtype=np.float64)
+        args["line"] = line = np.asarray(args["line"], dtype=np.float64)
         if line.ndim != 2 or line.shape[1] != 2:
             msg = f"line must be an array of shape (n, 2), not {line.shape}"
             raise ValueError(msg)
         line = line[np.isfinite(line).all(axis=1)]
         stroke = shapely.linestrings(line) if len(line) >= 2 else shapely.LineString()
+        band = args["band"]
         if band is None:
             band = shapely.Polygon()
-        fill = color if fill is None else fill
-        super().__init__(
+        color, alpha, stroke_alpha = args["color"], args["alpha"], args["stroke_alpha"]
+        fill = color if args["fill"] is None else args["fill"]
+        attrs = _page_state(
+            args,
             [band, stroke],
             [_colours(fill, 1)[0], _colours(color, 1)[0]],
             [alpha, stroke_alpha],
-            monochrome=monochrome,
-            dpi=dpi,
-            max_cells=max_cells,
-            seed=seed,
-            **kwargs,
         )
-        self._has_band = not shapely.is_empty(band)
-        self._key_band = self._has_band if se is None else bool(se)
-        self._band_style = (_colours(fill, 1)[0], float(alpha))
-        self._stroke_style = (_colours(color, 1)[0], float(stroke_alpha))
+        has_band = not shapely.is_empty(band)
+        return {
+            **attrs,
+            "_blend": args["blend"],
+            "_settings": settings,
+            "_width": float(args["width"]),
+            "_has_band": has_band,
+            "_key_band": has_band if args["se"] is None else bool(args["se"]),
+            "_band_style": (_colours(fill, 1)[0], float(alpha)),
+            "_stroke_style": (_colours(color, 1)[0], float(stroke_alpha)),
+        }
 
     def _parts(self) -> tuple[list[int], list[int]]:
         """Return the indices of the band and the stroke among the shapes."""

@@ -1,7 +1,7 @@
 """Watercolour maps and charts for Matplotlib."""
 
 from aquarelle import _legend  # noqa: F401 (registers the legend keys)
-from aquarelle._artist import Brush, Paint, Wash, brush, fill, wash
+from aquarelle._artist import Brush, Paint, Wash, brush, fill, relim, wash
 from aquarelle._charts import (
     ContourPaint,
     bar,
@@ -50,6 +50,7 @@ __all__ = [
     "hist",
     "line",
     "paper_style",
+    "relim",
     "scatter",
     "smooth",
     "stackplot",

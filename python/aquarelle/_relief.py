@@ -34,6 +34,7 @@ from aquarelle._hachure import (
     smooth_heights,
 )
 from aquarelle._paint import check_number
+from aquarelle._properties import Settable, arguments
 from aquarelle._raster import MM_PER_INCH, Frame, rasterise
 
 #: ggplot2's ``.pt``: R line widths are ``linewidth * .pt`` in units of
@@ -437,7 +438,7 @@ def hachure_strokes(heights: np.ndarray, cell: float, scale: float, s: dict) -> 
     return Strokes(segments, weight * _PT * _POINTS_PER_LWD)
 
 
-class Hachure(Artist):
+class Hachure(Settable, Artist):
     """Hachures: fine lines down each slope, heavier where the ground is steeper.
 
     Lines are traced when the figure is drawn, so ``separation``,
@@ -480,6 +481,25 @@ class Hachure(Artist):
 
     zorder = 1.5
 
+    _settable = (
+        "elevation",
+        "color",
+        "crs",
+        "linewidth",
+        "separation",
+        "min_slope",
+        "steep_slope",
+        "exaggeration",
+        "light",
+        "light_strength",
+        "mask",
+        "clip",
+        "smoothing",
+        "min_length",
+        "monochrome",
+        "seed",
+    )
+
     def __init__(
         self,
         elevation: Elevation,
@@ -502,18 +522,27 @@ class Hachure(Artist):
         seed: int | None = None,
         **kwargs,
     ) -> None:
+        args = arguments(locals())
         super().__init__()
+        self._transform_crs = None
+        self._cache: tuple[object, Strokes | None] = (None, None)
+        self._apply(args)
+        self._internal_update(kwargs)
+
+    def _check(self, args: dict) -> dict:
+        elevation, alpha = args["elevation"], args["alpha"]
         if not isinstance(elevation, Elevation):
             msg = f"elevation must be an Elevation, not {type(elevation).__name__}"
             raise TypeError(msg)
         check_number("alpha", alpha, high=1)
-        widths = np.asarray(linewidth, dtype=np.float64)
+        widths = np.asarray(args["linewidth"], dtype=np.float64)
         if widths.shape != (2,) or not np.isfinite(widths).all() or (widths < 0).any():
             msg = "linewidth must be two finite, non-negative numbers"
             raise ValueError(msg)
-        check_number("separation", separation, open_low=True)
-        check_number("min_slope", min_slope, high=90)
-        check_number("steep_slope", steep_slope, open_low=True, high=90)
+        check_number("separation", args["separation"], open_low=True)
+        check_number("min_slope", args["min_slope"], high=90)
+        check_number("steep_slope", args["steep_slope"], open_low=True, high=90)
+        exaggeration, light = args["exaggeration"], args["light"]
         if isinstance(exaggeration, str):
             if exaggeration != "auto":
                 msg = f'exaggeration must be a number or "auto", not {exaggeration!r}'
@@ -522,42 +551,60 @@ class Hachure(Artist):
             check_number("exaggeration", exaggeration, open_low=True)
         if light is not None:
             check_number("light", light, low=-np.inf)
-        check_number("light_strength", light_strength, high=1)
-        check_number("smoothing", smoothing)
-        check_number("min_length", min_length)
-        if crs is not None or elevation.crs is not None:
+        check_number("light_strength", args["light_strength"], high=1)
+        check_number("smoothing", args["smoothing"])
+        check_number("min_length", args["min_length"])
+        if args["crs"] is not None or elevation.crs is not None:
             # Fail here, not when the figure is drawn.
             _pyproj()
-        self._elevation = elevation
-        self._crs = crs
-        self._transform_crs = None
-        colour = to_hex(color)
-        if monochrome:
+        colour = to_hex(args["color"])
+        if args["monochrome"]:
             colour = to_grey([colour])[0]
-        self._rgba = to_rgba(colour, alpha)
-        self._mask = None if mask is None else _polygons(mask)
-        self._clip = None if clip is None else _polygons(clip)
-        self._settings = {
-            "linewidth": tuple(sorted(float(w) for w in widths)),
-            "separation": float(separation),
-            "min_slope": float(min_slope),
-            "steep_slope": float(steep_slope),
-            "exaggeration": "auto"
-            if isinstance(exaggeration, str)
-            else float(exaggeration),
-            "light": None if light is None else float(light),
-            "light_strength": float(light_strength),
-            "smoothing": float(smoothing),
-            "min_length": float(min_length),
-            "seed": _seed(seed),
+        mask, clip = args["mask"], args["clip"]
+        args["mask"] = mask = None if mask is None else as_shapes(mask)
+        args["clip"] = clip = None if clip is None else as_shapes(clip)
+        args["seed"] = seed = _seed(args["seed"])
+        return {
+            "_elevation": elevation,
+            "_crs": args["crs"],
+            "_rgba": to_rgba(colour, alpha),
+            "_mask": None if mask is None else _polygons(mask),
+            "_clip": None if clip is None else _polygons(clip),
+            "_settings": {
+                "linewidth": tuple(sorted(float(w) for w in widths)),
+                "separation": float(args["separation"]),
+                "min_slope": float(args["min_slope"]),
+                "steep_slope": float(args["steep_slope"]),
+                "exaggeration": "auto"
+                if isinstance(exaggeration, str)
+                else float(exaggeration),
+                "light": None if light is None else float(light),
+                "light_strength": float(args["light_strength"]),
+                "smoothing": float(args["smoothing"]),
+                "min_length": float(args["min_length"]),
+                "seed": seed,
+            },
         }
-        self._cache: tuple[object, Strokes | None] = (None, None)
-        self._internal_update(kwargs)
+
+    def _changed(self, changed: set[str]) -> None:
+        # The lines' colour is drawn as it is; all else is traced anew.
+        if changed != {"_rgba"}:
+            self._cache = (None, None)
 
     @property
     def seed(self) -> int:
         """The seed that fixes where the lines start."""
         return self._settings["seed"]
+
+    def set_opacity(self, alpha) -> None:
+        """Set the lines' opacity, as the constructor's ``alpha`` sets it.
+        :meth:`~matplotlib.artist.Artist.set_alpha` overrides it, as it
+        overrides the opacity of a Matplotlib collection's colours."""
+        self._configure({"alpha": alpha})
+
+    def get_opacity(self) -> float:
+        """Return the lines' opacity, the constructor's ``alpha``."""
+        return self._args["alpha"]
 
     def set_transform(self, t) -> None:
         """Set the transform; a coordinate reference system given as one,
