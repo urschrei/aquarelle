@@ -16,7 +16,7 @@ aquarelle reproduces each step:
 
 These live in Rust, in ``crates/core``. Fills draw their noise in the same order as ggwatercolor, so the draws line up.
 
-What is exact, and what is close
+Exact and close
 --------------------------------
 
 The noise is exact: a seed gives the same draws and the same noise fields as in R. Everything built on the noise is close to R's, not identical, because aquarelle uses established libraries where ggwatercolor calls R and GDAL:
