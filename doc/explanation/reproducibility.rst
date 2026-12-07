@@ -29,7 +29,9 @@ Brush strokes keep R's spline, which is Forsythe, Malcolm and Moler's algorithm,
 
 Hachures are traced as ggwatercolor traces them: from the same heights, a seed gives the same lines, point for point. The heights on the page's grid come close to terra's:
 
-* Heights are resampled as GDAL's bilinear warper resamples them: the kernel widens when the page's cells are larger than the elevation's, unknown cells drop out of the weights, and a point in an unknown cell is unknown. terra returns single-precision heights, so lines can move by a few millionths of a cell
+* Heights are resampled with GDAL's bilinear kernel: it widens when the page's cells are larger than the elevation's, unknown cells drop out of the weights, and a point in an unknown cell is unknown. terra returns single-precision heights, so where the grids agree lines can move by a few millionths of a cell
+* The kernel widens by the ratio of the cells' sizes. GDAL takes that ratio from the block of the elevation it reads, cut off at the elevation's edges, and keeps the narrow kernel until the page's cells are 5% larger. So where the page reaches past the elevation, as Matplotlib's margins make it, or a cell lies within the kernel's reach of its edge, the averages differ: by a fraction of the relief within a cell of the page
+* Along an elevation one cell thick, GDAL picks the nearest height; aquarelle interpolates
 * The ground under a millimetre of the page is measured on the WGS 84 ellipsoid. sf measures on a sphere, about 0.3% shorter across a parallel in Ireland. With ``exaggeration="auto"`` the difference cancels
 * A cell of unknown height has no slope. In ggwatercolor it can take one from its neighbours, so a line can cross a gap one cell wide in a mask
 

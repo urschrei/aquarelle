@@ -1,5 +1,6 @@
 """The Hachure artist: inputs, drawing and coordinate systems."""
 
+import io
 import sys
 
 import matplotlib as mpl
@@ -10,6 +11,7 @@ import shapely
 import aquarelle
 import aquarelle.datasets
 from aquarelle import Elevation, Hachure
+from aquarelle import _relief as relief
 
 mpl.use("Agg")
 import matplotlib.pyplot as plt
@@ -165,6 +167,47 @@ def test_bad_elevations_are_refused(heights, bounds):
 def test_elevation_must_be_an_elevation():
     with pytest.raises(TypeError, match="Elevation"):
         Hachure(np.zeros((3, 3)))
+
+
+def test_the_artist_samples_its_grid_whole(monkeypatch):
+    # The kernel widens from the grid's steps, so the grid must arrive 2-D.
+    seen = []
+    sample = relief.sample_heights
+
+    def spy(elevation, x, y):
+        seen.append((x.shape, relief._kernel_scale(x)))
+        return sample(elevation, x, y)
+
+    monkeypatch.setattr(relief, "sample_heights", spy)
+    # 600 cells over 60 mm: 2.5 to each 0.25 mm cell of the grid.
+    z = np.random.default_rng(1).normal(size=(600, 600))
+    draw(Hachure(Elevation(z, (0, 0, 600, 600)), seed=1), limits=(0, 600, 0, 600))
+    ((shape, scale),) = seen
+    assert shape == (240, 240)
+    assert scale == pytest.approx(0.4)
+
+
+@pytest.mark.parametrize(
+    "position", [(0.1, 0.1, 0, 0), (0.1, 0.1, 0.5, 0), (0.5, 0.5, -0.2, -0.2)]
+)
+def test_axes_without_area_draw_nothing(position):
+    fig, ax = plt.subplots()
+    artist = aquarelle.hachure(ax, hills(), seed=1)
+    ax.set_position(position)
+    fig.savefig(io.BytesIO())
+    assert not artist.stale
+    plt.close(fig)
+
+
+def test_heavy_smoothing_is_quick():
+    # Sigma of 40 cells once needed a dense kernel of 241 by 241.
+    strokes = draw(Hachure(hills(), smoothing=10, seed=1), size=(100, 75))
+    assert np.all(np.isfinite(strokes.segments))
+
+
+def test_overflowing_exaggeration_is_refused():
+    with pytest.raises(ValueError, match="too large"):
+        draw(Hachure(hills(), exaggeration=1e308, seed=1))
 
 
 def test_aran_elevation_loads():

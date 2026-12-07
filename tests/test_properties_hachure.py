@@ -4,6 +4,7 @@ import numpy as np
 from hypothesis import given
 from hypothesis import strategies as st
 from hypothesis.extra.numpy import arrays
+from scipy.ndimage import correlate
 
 from aquarelle._hachure import (
     auto_exaggeration,
@@ -148,3 +149,25 @@ def test_light_weight_stays_within_strength(z, bearing, strength, seed):
     lines = hachure_lines(z, 10, min_slope=0, min_length=0, seed=seed)
     w = light_weight(lines, bearing, strength)
     assert np.all((w >= 1 - strength - 1e-12) & (w <= 1 + strength + 1e-12))
+
+
+@given(surfaces(), st.floats(0, 5))
+def test_smoothing_is_the_whole_gaussian_blur(z, sigma):
+    # The blur runs along each axis in turn; it must equal the 2-D kernel.
+    out = smooth_heights(z, sigma)
+    known = ~np.isnan(z)
+    if sigma == 0 or not known.any():
+        return
+    radius = max(1, int(np.ceil(min(3 * sigma, max(z.shape)))))
+    offsets = np.arange(-radius, radius + 1)
+    with np.errstate(divide="ignore", invalid="ignore", over="ignore"):
+        u = (offsets / sigma) ** 2
+    u[radius] = 0
+    weights = np.exp(-(u[:, None] + u[None, :]) / 2)
+    filled = np.where(known, z, 0.0)
+    with np.errstate(invalid="ignore", divide="ignore"):
+        want = correlate(filled, weights, mode="constant") / correlate(
+            known.astype(np.float64), weights, mode="constant"
+        )
+    scale = max(1, np.nanmax(np.abs(z)))
+    np.testing.assert_allclose(out[known], want[known], rtol=0, atol=1e-12 * scale)
