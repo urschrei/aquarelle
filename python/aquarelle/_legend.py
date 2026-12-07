@@ -21,10 +21,12 @@ class HandlerPainted:
 
     def legend_artist(self, legend, orig_handle, fontsize, handlebox):
         """Add the key to ``handlebox`` and return it."""
-        artist = orig_handle.artist if isinstance(orig_handle, Painted) else orig_handle
+        artist, style = orig_handle, {}
+        if isinstance(orig_handle, Painted):
+            artist, style = orig_handle.artist, orig_handle.key_style
         x0, y0 = -handlebox.xdescent, -handlebox.ydescent
         width, height = handlebox.width, handlebox.height
-        if not len(artist._colours):
+        if not len(artist._colours) and not style:
             # Nothing painted: a blank key.
             key = Rectangle((x0, y0), width, height, visible=False)
         elif isinstance(artist, Wash):
@@ -38,7 +40,7 @@ class HandlerPainted:
             )
         else:
             key = artist._legend_key(
-                width * _MM_PER_POINT, height * _MM_PER_POINT
+                width * _MM_PER_POINT, height * _MM_PER_POINT, **style
             ).in_box((x0, y0, width, height))
         key.set_transform(handlebox.get_transform())
         handlebox.add_artist(key)

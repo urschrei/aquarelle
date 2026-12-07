@@ -96,6 +96,73 @@ def colour_raster(alpha: np.ndarray, colour: str) -> np.ndarray:
     return rgba
 
 
+def _finite_part(part, xy: np.ndarray):
+    """Rebuild a point, line or polygon from its transformed coordinates
+    ``xy``, without the vertices that are not finite; ``None`` if too few
+    are left."""
+    kind = shapely.get_type_id(part)
+    if kind == 0:
+        return shapely.Point(xy[0]) if np.isfinite(xy).all() else None
+    if kind in (1, 2):
+        xy = xy[np.isfinite(xy).all(axis=1)]
+        return shapely.LineString(xy) if len(xy) >= 2 else None
+    rings, at = [], 0
+    for ring in shapely.get_rings(part):
+        n = shapely.get_num_coordinates(ring)
+        # The ring less its closing vertex, then its finite vertices.
+        coords = xy[at : at + n - 1]
+        at += n
+        coords = coords[np.isfinite(coords).all(axis=1)]
+        rings.append(coords if len(np.unique(coords, axis=0)) >= 3 else None)
+    if not rings or rings[0] is None:
+        return None
+    return shapely.Polygon(rings[0], [r for r in rings[1:] if r is not None])
+
+
+def with_coordinates(shapes: np.ndarray, xy: np.ndarray) -> np.ndarray:
+    """Return shapes with their coordinates replaced by ``xy``, in the order
+    :func:`shapely.get_coordinates` gives them. Vertices that are not finite
+    are dropped, and parts left with too few are emptied."""
+    shapes = np.array(shapes, dtype=object)
+    finite = np.isfinite(xy).all(axis=1)
+    if finite.all():
+        return shapely.set_coordinates(shapes, xy)
+    _, owner = shapely.get_coordinates(shapes, return_index=True)
+    starts = np.r_[0, np.cumsum(shapely.get_num_coordinates(shapes))]
+    good = ~np.isin(np.arange(len(shapes)), owner[~finite])
+    shapes[good] = shapely.set_coordinates(
+        shapes[good].copy(), xy[np.isin(owner, np.flatnonzero(good))]
+    )
+    for i in np.flatnonzero(~good):
+        parts, at = [], starts[i]
+        for part in shapely.get_parts(shapes[i]):
+            n = shapely.get_num_coordinates(part)
+            rebuilt = _finite_part(part, xy[at : at + n])
+            at += n
+            if rebuilt is not None:
+                parts.append(rebuilt)
+        kind = shapely.get_type_id(shapes[i])
+        if not parts:
+            shapes[i] = {0: shapely.Point(), 1: shapely.LineString()}.get(
+                kind, shapely.Polygon()
+            )
+        elif kind in (4, 5, 6, 7):
+            shapes[i] = (
+                shapely.GeometryCollection(parts)
+                if kind == 7
+                else (
+                    shapely.multipoints(parts)
+                    if kind == 4
+                    else shapely.multilinestrings(parts)
+                    if kind == 5
+                    else shapely.multipolygons(parts)
+                )
+            )
+        else:
+            shapes[i] = parts[0]
+    return shapes
+
+
 class _PageArtist(Artist):
     """Shapes in data coordinates, painted on a grid of page millimetres."""
 
@@ -155,14 +222,21 @@ class _PageArtist(Artist):
         per_mm = renderer.points_to_pixels(72.0) / MM_PER_INCH
         return (bbox.width / per_mm, bbox.height / per_mm), bbox, per_mm
 
-    def _to_mm(self, shapes: np.ndarray, panel_mm: tuple[float, float]) -> np.ndarray:
-        """Move shapes from data coordinates to mm from the axes' bottom left."""
-        if self._box is not None:
-            return shapes
+    def _to_axes(self, shapes: np.ndarray) -> np.ndarray:
+        """Return the shapes' coordinates as fractions of the axes."""
         ax = self.axes
         to_axes = ax.transData + ax.transAxes.inverted()
-        scale = np.array(panel_mm)
-        return shapely.transform(shapes, lambda xy: to_axes.transform(xy) * scale)
+        return to_axes.transform(shapely.get_coordinates(shapes))
+
+    def _to_mm(self, shapes: np.ndarray, panel_mm: tuple[float, float]) -> np.ndarray:
+        """Move shapes from data coordinates to mm from the axes' bottom left.
+
+        Scales such as log can send points off the plane: those vertices
+        are dropped, and parts left with too few are emptied.
+        """
+        if self._box is not None:
+            return shapes
+        return with_coordinates(shapes, self._to_axes(shapes) * np.array(panel_mm))
 
     def in_box(self, box: tuple[float, float, float, float]) -> _PageArtist:
         """Paint in ``box``, (x0, y0, width, height) in the transform's units,
@@ -179,13 +253,16 @@ class _PageArtist(Artist):
     def _cache_key(self, renderer) -> tuple:
         if self._box is not None:
             return (renderer.points_to_pixels(72.0), tuple(self._bbox().bounds))
-        ax = self.axes
+        # Where the shapes land, which any change of limits, scale or
+        # projection moves, polar axes' offsets and FuncScales included.
+        landed = [self._to_axes(self._shapes)]
+        mask = getattr(self, "_mask", None)
+        if mask is not None:
+            landed.append(self._to_axes(mask))
         return (
             renderer.points_to_pixels(72.0),
-            tuple(ax.bbox.bounds),
-            tuple(ax.viewLim.bounds),
-            ax.get_xscale(),
-            ax.get_yscale(),
+            tuple(self.axes.bbox.bounds),
+            *(hash(xy.tobytes()) for xy in landed),
         )
 
     @allow_rasterization
@@ -304,17 +381,20 @@ class Paint(_PageArtist):
             **kwargs,
         )
 
-    def _legend_key(self, width: float, height: float) -> Paint:
+    def _legend_key(
+        self, width: float, height: float, *, color=None, alpha=None
+    ) -> Paint:
         """Return a key for a legend box ``width`` by ``height`` mm: a square
-        of the first colour, inset a little, as ggwatercolor's key."""
+        of the first colour, or of ``color``, inset a little, as
+        ggwatercolor's key."""
         inset = 0.08
         square = shapely.box(
             inset * width, inset * height, (1 - inset) * width, (1 - inset) * height
         )
         return Paint(
             square,
-            self._colours[0],
-            self._alphas[0],
+            self._colours[0] if color is None else color,
+            self._alphas[0] if alpha is None else alpha,
             by="feature",
             blend="over",
             monochrome=self._monochrome,
@@ -604,6 +684,19 @@ def _paths(lines: list) -> tuple[np.ndarray, list[int]]:
     return np.array(paths, dtype=object).reshape(-1), owners
 
 
+def _within(path: np.ndarray, box: tuple[float, float, float, float]) -> list:
+    """Return the parts of ``path`` inside ``box``: the path itself if it
+    lies inside."""
+    x0, y0, x1, y1 = box
+    lo, hi = path.min(axis=0), path.max(axis=0)
+    if lo[0] >= x0 and lo[1] >= y0 and hi[0] <= x1 and hi[1] <= y1:
+        return [path]
+    cut = shapely.clip_by_rect(shapely.linestrings(path), x0, y0, x1, y1)
+    parts = shapely.get_parts(cut)
+    parts = parts[shapely.get_type_id(parts) == 1]
+    return [p for p in map(shapely.get_coordinates, parts) if len(p) >= 2]
+
+
 class Brush(_PageArtist):
     """Lines painted as brush strokes, when drawn.
 
@@ -731,10 +824,23 @@ class Brush(_PageArtist):
         paths = [shapely.get_coordinates(line) for line in shapes]
         paths = [p[np.isfinite(p).all(axis=1)] for p in paths]
         keep = [i for i, p in enumerate(paths) if len(p) >= 2]
-        images = []
+        # Strokes are computed on grids around them: cut away what lies so far
+        # off the panel that none of it shows, which zooming in can make huge.
+        reach = (
+            s["taper"]
+            + max(self._widths, default=0) * (1 + s["width_variation"])
+            + s["wobble"]
+            + s["rim_width"]
+            + 1
+        )
+        room = (-reach, -reach, panel_mm[0] + reach, panel_mm[1] + reach)
+        pieces = []
         for i, k in enumerate(keep, start=1):
+            pieces += [(i, k, piece) for piece in _within(paths[k], room)]
+        images = []
+        for i, k, path in pieces:
             stroke = brush_alpha(
-                paths[k] / cell,
+                path / cell,
                 self._widths[k] / cell,
                 alpha=self._alphas[k],
                 width_variation=s["width_variation"],
@@ -775,14 +881,27 @@ class Painted(Container):
     Legends only find lines, patches and collections among the axes'
     children, and the axes' containers; this puts a painted artist among
     the containers. Its label is the artist's, so that ``label=`` and
-    ``set_label()`` on the artist name its key.
+    ``set_label()`` on the artist name its key, unless it is given one; a
+    key may also be given its own colour and opacity, as each of several
+    areas painted together has.
     """
 
-    def __new__(cls, artist: _PageArtist) -> Painted:
+    def __new__(cls, artist: _PageArtist, **kwargs) -> Painted:
         return super().__new__(cls, [artist])
 
-    def __init__(self, artist: _PageArtist) -> None:
-        super().__init__([artist])
+    def __init__(
+        self, artist: _PageArtist, *, label=None, color=None, alpha=None
+    ) -> None:
+        super().__init__([artist], label=label)
+        self._own_label = label is not None
+        self._axes = artist.axes
+        self.key_style = {
+            k: v for k, v in (("color", color), ("alpha", alpha)) if v is not None
+        }
+
+    def __getnewargs__(self):
+        # Containers are tuples: unpickling and copying make them anew.
+        return (self.artist,)
 
     @property
     def artist(self) -> _PageArtist:
@@ -790,15 +909,21 @@ class Painted(Container):
         return self[0]
 
     def get_label(self) -> str:
-        """Return the artist's label, or a hidden one once it is removed."""
-        if self.artist.axes is None:
+        """Return the label, or a hidden one once the artist has left the axes."""
+        if self.artist.axes is None or self.artist.axes is not self._axes:
             return "_removed"
-        return self.artist.get_label()
+        return super().get_label() if self._own_label else self.artist.get_label()
 
 
-def _add(ax, artist: _PageArtist) -> _PageArtist:
+def _add(ax, artist: _PageArtist, keys: list[Painted] | None = None) -> _PageArtist:
+    """Add ``artist`` to ``ax``, with a legend entry, or the entries ``keys``."""
     ax.add_artist(artist)
-    ax.containers.append(Painted(artist))
+    if keys is None:
+        keys = [Painted(artist)]
+    else:
+        for key in keys:
+            key._axes = ax
+    ax.containers.extend(keys)
     limits = artist.get_datalim()
     if np.isfinite(limits.bounds).all():
         ax.update_datalim(limits.get_points())

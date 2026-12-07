@@ -16,6 +16,7 @@ from aquarelle._marks import Dots, Smooth
 from aquarelle._paper import Paper, add_paper, paper_style
 from aquarelle._raster import ResolutionWarning
 from aquarelle._relief import Elevation, Hachure, hachure
+from aquarelle._stats import LoessWarning
 
 __version__ = "0.1.0"
 
@@ -24,6 +25,7 @@ __all__ = [
     "Dots",
     "Elevation",
     "Hachure",
+    "LoessWarning",
     "Paint",
     "Paper",
     "ResolutionWarning",

@@ -158,8 +158,13 @@ def rasterise(geoms: np.ndarray, frame: Frame) -> np.ndarray:
     return out
 
 
+#: The most edge crossings of rows computed at once.
+_CROSSINGS = 1 << 21
+
+
 def _scanline(geom, x: np.ndarray, y: np.ndarray) -> np.ndarray:
-    """Mark the centres ``(x[c], y[r])`` inside ``geom``; ``x`` rises and ``y`` falls.
+    """Mark the centres ``(x[c], y[r])`` inside ``geom``; ``x`` rises evenly
+    and ``y`` falls.
 
     Counts, for each row, the edges a ray to the right of each centre
     crosses, with the half-open rule: an edge crosses a row if one end lies
@@ -181,20 +186,42 @@ def _scanline(geom, x: np.ndarray, y: np.ndarray) -> np.ndarray:
     lo, hi = np.minimum(a[:, 1], b[:, 1]), np.maximum(a[:, 1], b[:, 1])
     start = np.searchsorted(-y, -hi, side="right")
     n = np.searchsorted(-y, -lo, side="right") - start
-    edge = np.repeat(np.arange(len(a)), n)
-    row = np.arange(n.sum()) - np.repeat(np.cumsum(n) - n - start, n)
-    (x0, y0), (x1, y1), yc = a[edge].T, b[edge].T, y[row]
-    xs = x0 + (yc - y0) * (x1 - x0) / (y1 - y0)
-    # The crossing lies right of centres [0, k).
-    k = np.searchsorted(x, xs)
     rows, cols = len(y), len(x)
-    flips = np.zeros((rows, cols + 1), dtype=np.int8)
-    np.add.at(flips, (row, 0), 1)
-    np.add.at(flips, (row, k), 1)
-    inside = (np.cumsum(flips, axis=1, dtype=np.int8)[:, :cols] & 1).astype(bool)
+    flips = np.zeros(rows * (cols + 1), dtype=np.int64)
     # The error in a crossing is a few units in the last place of ``scale``.
     tol = scale * 2.0**-40
-    near = [_runs(row, xs - tol, xs + tol, x)]
+    step = x[1] - x[0] if cols > 1 else 1.0
+    near = []
+    # Crossings, a bounded number at a time: jagged outlines cross many
+    # rows per edge.
+    total = np.cumsum(n)
+    cuts = (
+        np.searchsorted(total, np.arange(_CROSSINGS, total[-1], _CROSSINGS))
+        if len(n)
+        else []
+    )
+    for e0, e1 in zip(np.r_[0, cuts], np.r_[cuts, len(n)], strict=True):
+        m = n[e0:e1]
+        edge = e0 + np.repeat(np.arange(len(m)), m)
+        row = np.arange(m.sum()) - np.repeat(np.cumsum(m) - m - start[e0:e1], m)
+        (x0, y0), (x1, y1), yc = a[edge].T, b[edge].T, y[row]
+        xs = x0 + (yc - y0) * (x1 - x0) / (y1 - y0)
+        # The crossing lies right of centres [0, k). Centres are evenly
+        # spaced: where rounding could put k one out, the crossing is within
+        # ``tol`` of a centre, which GEOS then decides.
+        at = (xs - x[0]) / step
+        k = np.clip(np.ceil(at), 0, cols).astype(np.intp)
+        flips += np.bincount(row * (cols + 1), minlength=len(flips))
+        flips += np.bincount(row * (cols + 1) + k, minlength=len(flips))
+        if 2 * tol < step:
+            c = np.clip(np.rint(at), 0, cols - 1).astype(np.intp)
+            close = np.abs(x[c] - xs) <= tol
+            near.append(np.stack([row[close], c[close]]))
+        else:
+            near.append(_runs(row, xs - tol, xs + tol, x))
+    flips = (flips & 1).astype(np.int8).reshape(rows, cols + 1)
+    # Parity wraps safely in int8.
+    inside = (np.cumsum(flips, axis=1, dtype=np.int8)[:, :cols] & 1).astype(bool)
     # Vertices and horizontal edges on a row of centres: the half-open rule
     # skips them, but a centre on them is on the boundary.
     on = np.searchsorted(-y, -coords[:, 1])
