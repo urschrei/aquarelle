@@ -37,7 +37,9 @@ Limits
 * Seeds must be R integers: whole numbers between -2147483647 and 2147483647.
 * ``seed=None`` picks a seed at random, as ggwatercolor does, but not from R's generator. Pass a seed to reproduce a figure.
 * Opacities match R's exactly where both use the same C library: glibc on Linux. Elsewhere they may differ in the last bit.
-* Grid sizes match R on x86-64, where R multiplies in an 80-bit long double. On other processors, R's grids can differ in rare cases.
+* Grid sizes and brush strokes match R on x86-64, where R adds and multiplies in an 80-bit long double. aquarelle gives those results on every processor; R on other processors can differ in rare cases.
 * GDAL rasterises in strips when its block cache is smaller than the grid. R's results can then differ in cells whose centres lie within rounding of an edge.
 * aquarelle refuses infinite or NaN parameters and coordinates. R accepts some of them, and then draws NaN or saturated opacities.
+* Colour names are Matplotlib's. A few, such as ``"green"`` and ``"grey"``, name other colours in R, and R's numbered names, such as ``"steelblue3"``, are refused. Hex colours match.
+* :class:`~aquarelle.Brush` drops paths with fewer than two points before numbering the strokes' seeds, as ggwatercolor's ``geom_path_watercolor()`` does.
 * Matching noise does not make the images identical. Matplotlib and R's graphics devices resample and composite images differently.

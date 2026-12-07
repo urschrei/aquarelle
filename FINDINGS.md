@@ -122,3 +122,31 @@ negative whole numbers, values beyond the int range, NaN and Inf.
    200 constructed near ties. Emulated, with NumPy's long double where it
    is x87 extended precision and exact rational arithmetic elsewhere;
    Hypothesis checks that the two agree.
+
+### Adversarial review of the brush (separate agent, contract only)
+
+The reviewer compared outputs with R 4.3 across about 22,500 fuzzed and
+adversarial strokes, 60,700 cases of the numerics and 400 multi-stroke
+images: no mismatch for inputs in range. Its findings:
+
+26. Out of memory, the process aborted: the stroke field's per-cell copy,
+   `runif()` and the spline allocated infallibly. Fixed: they reserve
+   fallibly and raise `MemoryError`, and the field keeps its three arrays
+   without a copy.
+27. `long_double_product(1e200, 1e200)` raised `OverflowError`, from taking
+   the sign of a Fraction through `float()`. Fixed: infinity, as in R.
+28. The private `brush_alpha()` refuses settings outside `brush_settings()`'s
+   ranges (for example `taper=-5`) and paths of three columns, which R's
+   `brush_alpha()` accepts. Intended: the public settings are checked as R
+   checks them.
+29. `Brush` numbers seeds after dropping paths with fewer than two points;
+   `brush_grob()` called directly numbers them before. Intended: it follows
+   `geom_path_watercolor()`, which drops them first. Documented.
+30. Colour names are Matplotlib's: `"green"`, `"grey"`, `"maroon"` and
+   `"purple"` differ from R's, and 518 of R's 657 names are refused. Hex
+   colours match. Intended for a Matplotlib API; documented.
+31. `r_mean()` differs from R 4.3.3 when the double sum overflows (31 of
+   10,000 cases), and `spline()` with no `xout` returns an empty array where
+   R errors; `cumsum(-0)` gives -0 where R gives +0. Not reachable from the
+   brush. Left: the long-double emulation goes in the next change, which
+   relaxes parity for numerics to a tolerance.

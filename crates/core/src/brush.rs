@@ -16,7 +16,7 @@ pub struct LinePoint {
 }
 
 /// The cells around a line, row-major with row 0 at the top. Cells beyond
-/// `reach` of every point hold `None`.
+/// `reach` of every point hold NaN.
 #[derive(Clone, Debug)]
 pub struct StrokeField {
     pub rows: usize,
@@ -24,10 +24,19 @@ pub struct StrokeField {
     /// Left and bottom edges of the grid.
     pub xmin: f64,
     pub ymin: f64,
-    /// For each reached cell: distance to the nearest point of the line,
-    /// that point's distance along the line, and the offset across the line
-    /// (positive to the left of travel).
-    pub cells: Vec<Option<(f64, f64, f64)>>,
+    /// Distance to the nearest point of the line.
+    pub d: Vec<f64>,
+    /// That point's distance along the line.
+    pub s: Vec<f64>,
+    /// The offset across the line, positive to the left of travel.
+    pub u: Vec<f64>,
+}
+
+impl StrokeField {
+    /// Cell `k`'s `(d, s, u)`, if it is within reach of the line.
+    pub fn cell(&self, k: usize) -> Option<(f64, f64, f64)> {
+        (!self.d[k].is_nan()).then(|| (self.d[k], self.s[k], self.u[k]))
+    }
 }
 
 /// Why a field cannot be built.
@@ -75,7 +84,7 @@ pub fn stroke_field(line: &[LinePoint], reach: f64) -> Result<StrokeField, Field
     let n_row = y_hi.ceil() - ymin + pad;
     let ymax = ymin + n_row;
     let cells_f = n_row * n_col;
-    if !(n_row >= 1.0 && n_col >= 1.0 && cells_f <= isize::MAX as f64 / 32.0) || !pad.is_finite() {
+    if !(n_row >= 1.0 && n_col >= 1.0 && cells_f <= isize::MAX as f64 / 8.0) || !pad.is_finite() {
         return Err(FieldError::Size);
     }
     let (rows, cols) = (n_row as usize, n_col as usize);
@@ -120,15 +129,19 @@ pub fn stroke_field(line: &[LinePoint], reach: f64) -> Result<StrokeField, Field
             }
         }
     }
-    let cells = (0..rows * cols)
-        .map(|k| d[k].is_finite().then(|| (d[k], s[k], u[k])))
-        .collect();
+    for v in &mut d {
+        if v.is_infinite() {
+            *v = f64::NAN;
+        }
+    }
     Ok(StrokeField {
         rows,
         cols,
         xmin,
         ymin,
-        cells,
+        d,
+        s,
+        u,
     })
 }
 

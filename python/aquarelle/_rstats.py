@@ -45,7 +45,7 @@ def _to_double(x: Fraction) -> float:
     try:
         return float(x)
     except OverflowError:
-        return math.copysign(math.inf, x)
+        return math.inf if x > 0 else -math.inf
 
 
 def long_double_product(a: float, b: float) -> float:
