@@ -17,7 +17,7 @@ dir.create(out, recursive = TRUE, showWarnings = FALSE)
 for (f in c(
   "utils.R", "noise.R", "distance.R", "colour.R", "paint.R", "paint-grob.R",
   "paint-settings.R", "wash.R", "wash-grob.R", "brush.R", "brush-grob.R",
-  "hachure.R", "hachure-grob.R"
+  "hachure.R", "hachure-grob.R", "page-shapes.R", "draw-key.R"
 )) {
   source(file.path(src, "R", f))
 }
@@ -25,6 +25,13 @@ for (f in c(
 for (e in parse(file.path(src, "R", "element-paper.R"))) {
   if (is.call(e) && identical(e[[2]], as.name("paper_raster"))) eval(e)
 }
+
+# geom-point-watercolor.R needs ggplot2 for its geom; only its settings are
+# used. ggplot2's .pt is 72.27 / 25.4, so a point's radius is 3/8 of its size.
+for (e in parse(file.path(src, "R", "geom-point-watercolor.R"))) {
+  if (is.call(e) && identical(e[[2]], as.name("point_paint_settings"))) eval(e)
+}
+point_radius <- function(size) size * 0.75 / 2
 
 # Base R has %||% from 4.4; ggwatercolor imports it from rlang.
 if (!exists("%||%")) `%||%` <- rlang::`%||%`
@@ -496,6 +503,104 @@ save_array("hachure_grob_segments", cbind(
 manifest$hachure_grob$col <- seg$gp$col
 manifest$hachure_grob$lineend <- seg$gp$lineend
 grDevices::dev.off()
+
+# ---- Charts: discs, strokes, keys and statistics --------------------------
+
+grDevices::pdf(NULL, width = 6, height = 5)
+grid::pushViewport(grid::viewport(width = grid::unit(80, "mm"), height = grid::unit(60, "mm")))
+
+# Discs of three sizes, two of them overlapping, and one off the panel's edge.
+k <- list(
+  x = c(0.2, 0.5, 0.53, 0.98), y = c(0.3, 0.6, 0.62, 0.1),
+  size = c(3.5, 6, 2, 4), fill = c("#B9794F", "#4E9DB5", "#B9794F", "#6A8F4E"),
+  alpha = c(0.55, 0.6, 0.4, 0.55), seed = 314, dpi = 150
+)
+g <- paint_grob(
+  NULL, fill = k$fill, alpha = k$alpha,
+  settings = point_paint_settings(seed = k$seed, dpi = k$dpi),
+  page_shapes = page_discs(k$x, k$y, point_radius(k$size))
+)
+save_children("discs", grid::makeContent(g))
+manifest$discs$args <- k
+
+# Strokes of a smooth: a curve and a short bent line.
+stroke_x <- seq(0.05, 0.95, length.out = 80)
+k <- list(
+  paths = list(
+    cbind(stroke_x, 0.4 + 0.25 * sin(stroke_x * 5)),
+    cbind(c(0.2, 0.3, 0.45), c(0.8, 0.9, 0.85))
+  ),
+  width = c(1.2, 2.5), fill = c("#4E9DB5", "#9B4E8F"), alpha = c(0.7, 0.5),
+  seed = 27, dpi = 150
+)
+g <- paint_grob(
+  NULL, fill = k$fill, alpha = k$alpha,
+  settings = stroke_settings(paint_settings(
+    pooling = 0.25, pooling_size = 12, rim = 0.1, rim_width = 0.5,
+    wobble = 0.25, wobble_size = 2.5, seed = k$seed, dpi = k$dpi
+  )),
+  page_shapes = page_strokes(k$paths, k$width)
+)
+save_children("strokes", grid::makeContent(g))
+manifest$strokes$args <- k
+grid::popViewport()
+
+# Legend keys, in a box of ggplot2's default key size (17.28 pt) by a little
+# less, with the settings their layers would give them.
+key_mm <- c(17.28, 14) * 25.4 / 72.27
+manifest$key_mm <- key_mm
+grid::pushViewport(grid::viewport(width = grid::unit(key_mm[[1]], "mm"), height = grid::unit(key_mm[[2]], "mm")))
+paint <- paint_settings(seed = 5, dpi = 300)
+save_children("key_fill", grid::makeContent(draw_key_watercolor(
+  data.frame(fill = "#6A8F4E", alpha = 0.6), list(paint = paint), NULL
+)))
+save_children("key_point", grid::makeContent(draw_key_point_watercolor(
+  data.frame(colour = "#B9794F", alpha = 0.55, size = 5),
+  list(paint = point_paint_settings(seed = 6, dpi = 300)), NULL
+)))
+key_smooth <- draw_key_smooth_watercolor(
+  data.frame(colour = "#4E9DB5", fill = NA, alpha = 0.3, linewidth = 1.2),
+  list(
+    paint = paint_settings(
+      pooling = 0.25, pooling_size = 12, rim = 0.1, rim_width = 0.5,
+      wobble = 0.25, wobble_size = 2.5, seed = 7, dpi = 300
+    ),
+    stroke_alpha = 0.7, se = TRUE
+  ),
+  NULL
+)
+# The band's key, then the stroke's.
+for (i in 1:2) {
+  save_children(sprintf("key_smooth_%d", i), grid::makeContent(key_smooth$children[[i]]))
+}
+grid::popViewport()
+grDevices::dev.off()
+
+# Statistics, as ggplot2's stat_density() and stat_smooth() call R.
+set.seed(42)
+stat_x <- rgamma(150, 2, 0.5)
+stat_y <- 3 + 1.5 * stat_x + rnorm(150, 0, 2)
+stat_w <- runif(150, 0.5, 2)
+at <- seq(min(stat_x), max(stat_x), length.out = 80)
+density_of <- function(w, bw, adjust) {
+  stats::density(stat_x, weights = w / sum(w), bw = bw, adjust = adjust,
+                 n = 512, from = min(stat_x), to = max(stat_x))$y
+}
+lm_fit <- stats::predict(stats::lm(stat_y ~ stat_x), data.frame(stat_x = at),
+                         se.fit = TRUE, level = 0.9, interval = "confidence")$fit
+lo <- stats::loess(stat_y ~ stat_x, span = 0.6)
+lo_fit <- stats::predict(lo, data.frame(stat_x = at), se = TRUE)
+lo_ci <- lo_fit$se.fit * stats::qt(0.95 / 2 + 0.5, lo_fit$df)
+manifest$stats <- list(
+  x = stat_x, y = stat_y, w = stat_w, at = at,
+  bw_nrd0 = stats::bw.nrd0(stat_x), bw_nrd = stats::bw.nrd(stat_x),
+  # A tie-heavy sample, whose IQR is 0.
+  ties = c(rep(2, 20), 3, 7), bw_ties = stats::bw.nrd0(c(rep(2, 20), 3, 7)),
+  density = density_of(rep(1, 150), "nrd0", 1),
+  density_weighted = density_of(stat_w, "nrd", 0.5),
+  lm = list(level = 0.9, fit = lm_fit[, "fit"], lwr = lm_fit[, "lwr"], upr = lm_fit[, "upr"]),
+  loess = list(span = 0.6, level = 0.95, fit = lo_fit$fit, lwr = lo_fit$fit - lo_ci, upr = lo_fit$fit + lo_ci)
+)
 
 manifest$versions <- list(
   R = R.version.string,
