@@ -21,6 +21,12 @@ Paper
 
 .. autoclass:: aquarelle.Paper
 
+Example data
+------------
+
+.. automodule:: aquarelle.datasets
+   :members:
+
 Warnings
 --------
 

@@ -47,3 +47,11 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 ## R's random number generator
 
 `crates/core/src/rrng.rs` reproduces the output of R's default generator (Mersenne-Twister with `set.seed()` scrambling, and rejection sampling for `sample()`). It is written from R's documentation and checked against R's output; it contains no code from R. The Mersenne Twister algorithm is by Makoto Matsumoto and Takuji Nishimura.
+
+## Example data
+
+`python/aquarelle/data/aran.geojson` contains Tailte Éireann data: the
+Islands and Landmask layers of the National 250k Map of Ireland, licensed
+under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). It has
+been clipped to the Aran Islands and the Clare coast beside them, and
+simplified to about 15 m.
