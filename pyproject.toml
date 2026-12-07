@@ -61,6 +61,26 @@ python-source = "python"
 module-name = "aquarelle._core"
 features = []
 
+[tool.cibuildwheel]
+# The extension uses the abi3 stable ABI: one CPython 3.11 wheel per platform covers 3.11 and later.
+build = "cp311-*"
+archs = ["native"]
+build-frontend = "build[uv]"
+test-requires = ["pytest", "hypothesis"]
+test-sources = ["tests", "pyproject.toml"]
+test-command = "pytest"
+# matplotlib has no CPython 3.11 wheel for musllinux on aarch64.
+test-skip = "*-musllinux_aarch64"
+
+[tool.cibuildwheel.linux]
+before-all = "curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal"
+environment = { PATH = "$HOME/.cargo/bin:$PATH" }
+
+# rustc supports macOS 10.12 and later on x86_64. The CPython 3.11 default is 10.9.
+[[tool.cibuildwheel.overrides]]
+select = "*-macosx_x86_64"
+environment = { MACOSX_DEPLOYMENT_TARGET = "10.12" }
+
 [tool.uv]
 cache-keys = [{ file = "pyproject.toml" }, { file = "Cargo.toml" }, { file = "crates/**/*.rs" }, { file = "crates/**/Cargo.toml" }]
 
