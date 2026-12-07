@@ -1,0 +1,189 @@
+# Reference outputs from R, for aquarelle's parity tests.
+#
+# Usage: Rscript scripts/r-fixtures.R PATH/TO/ggwatercolor tests/fixtures/r
+#
+# Needs R >= 4.3 with ambient, cli, jsonlite, rlang, sf, terra and withr.
+# Sources ggwatercolor's engine files directly, so ggplot2 is not needed.
+# Each array is written as gzipped little-endian float64 in row-major
+# order; manifest.json records shapes and versions.
+
+args <- commandArgs(trailingOnly = TRUE)
+stopifnot(length(args) == 2)
+src <- args[[1]]
+out <- args[[2]]
+dir.create(out, recursive = TRUE, showWarnings = FALSE)
+
+for (f in c(
+  "utils.R", "noise.R", "distance.R", "colour.R", "paint.R", "paint-grob.R",
+  "wash.R", "wash-grob.R", "brush.R", "hachure.R"
+)) {
+  source(file.path(src, "R", f))
+}
+
+manifest <- list()
+
+save_array <- function(name, x, ...) {
+  # Extra arguments must be named in full: R matches prefixes of `name`.
+  stopifnot(is.character(name))
+  x <- if (is.matrix(x)) x else matrix(x, nrow = 1)
+  storage.mode(x) <- "double"
+  con <- gzfile(file.path(out, paste0(name, ".f64.gz")), "wb")
+  writeBin(as.vector(t(x)), con, size = 8, endian = "little")
+  close(con)
+  manifest[[name]] <<- c(list(shape = dim(x)), list(...))
+}
+
+# ---- R's generator ------------------------------------------------------
+
+for (seed in c(1L, 42L, 1929L, -7L, 0L, 2147483647L)) {
+  set.seed(seed)
+  # 700 draws cross the first refill of the 624-word state.
+  u <- runif(700)
+  s <- sample(.Machine$integer.max, 25)
+  save_array(sprintf("rng_runif_%s", seed), u, seed = seed)
+  save_array(sprintf("rng_sample_%s", seed), s, seed = seed)
+}
+set.seed(3)
+save_array("rng_runif_bounds", runif(50, -2.5, 7), seed = 3, min = -2.5, max = 7)
+set.seed(11)
+save_array("rng_sample_small", replicate(40, sample.int(1000L, 1)), seed = 11, population = 1000)
+
+# ---- Noise --------------------------------------------------------------
+
+noise_cases <- list(
+  list(seed = 1L, dims = c(37, 53), size = 25, fractal = "fbm"),
+  list(seed = 2024L, dims = c(64, 40), size = 3.2, fractal = "none"),
+  list(seed = -5L, dims = c(20, 90), size = 140, fractal = "fbm")
+)
+for (i in seq_along(noise_cases)) {
+  k <- noise_cases[[i]]
+  set.seed(k$seed)
+  x <- ambient::noise_simplex(k$dims, frequency = 1 / k$size, fractal = k$fractal, octaves = 4)
+  save_array(sprintf("noise_simplex_%d", i), x, seed = k$seed, size = k$size, fractal = k$fractal)
+}
+
+gx <- seq(-6, 6, by = 0.5)
+gy <- rev(gx) * 0.7
+save_array("gen_simplex", ambient::gen_simplex(gx, gy, frequency = 1.3, seed = 99L),
+  xs = gx, ys = gy, frequency = 1.3, seed = 99
+)
+
+fields <- with_optional_seed(77, list(
+  reach = reach_field(c(30, 45), 12.5),
+  white = grain_field(c(30, 45), 0.8),
+  grain = grain_field(c(30, 45), 3)
+))
+save_array("field_reach", fields$reach, seed = 77, size = 12.5)
+save_array("field_white", fields$white, seed = 77, size = 0.8)
+save_array("field_grain", fields$grain, seed = 77, size = 3)
+
+# ---- Shapes on a frame --------------------------------------------------
+
+blob <- function(cx, cy, r, phase) {
+  t <- seq(0, 2 * pi, length.out = 61)[-61]
+  rr <- r * (1 + 0.25 * sin(3 * t + phase) + 0.1 * sin(7 * t + 2 * phase))
+  ring <- cbind(cx + rr * cos(t), cy + rr * sin(t))
+  rbind(ring, ring[1, ])
+}
+hole <- blob(14, 15, 3, 1)[61:1, ]
+shapes <- sf::st_sfc(
+  sf::st_polygon(list(blob(14, 15, 9, 0.3), hole)),
+  sf::st_polygon(list(blob(31, 11, 5, 2.1)))
+)
+land <- sf::st_sfc(sf::st_polygon(list(blob(30, 24, 4, 0.7))))
+manifest$shapes_wkt <- sf::st_as_text(shapes, digits = 17)
+manifest$land_wkt <- sf::st_as_text(land, digits = 17)
+
+frame <- wash_frame(c(40, 30), pad = 1.4, dpi = 150)
+manifest$frame <- frame
+mask <- rasterise_shapes(shapes, frame)
+save_array("frame_mask", mask)
+save_array("frame_mask_first", rasterise_shapes(shapes[1], frame))
+save_array("distance_out", distance_field(mask))
+save_array("distance_in", distance_field(!mask))
+
+cell <- frame$cell
+paint_cases <- list(
+  list(alpha = 0.5, pooling = 0.25, pooling_size = 12, rim = 0.25, rim_width = 0.5,
+       wobble = 0.4, wobble_size = 2.5, granulation = 0.35, grain_size = 0.25, seed = 1929),
+  list(alpha = 0.8, pooling = 0.6, pooling_size = 4, rim = 0, rim_width = 1,
+       wobble = 0, wobble_size = 1, granulation = 1.2, grain_size = 0.1, seed = 7)
+)
+for (i in seq_along(paint_cases)) {
+  k <- paint_cases[[i]]
+  a <- paint_alpha(
+    mask,
+    alpha = k$alpha, pooling = k$pooling, pooling_size = k$pooling_size / cell,
+    rim = k$rim, rim_width = k$rim_width / cell, wobble = k$wobble / cell,
+    wobble_size = k$wobble_size / cell, granulation = k$granulation,
+    grain_size = k$grain_size / cell, seed = k$seed
+  )
+  do.call(save_array, c(list(sprintf("paint_alpha_%d", i), a), k))
+}
+
+dry <- dry_cells(land, c(1, 1), frame, tolerance = 0.5)
+save_array("dry_mask", dry)
+first <- rasterise_shapes(shapes[1], frame)
+for (direction in c("out", "in", "both")) {
+  a <- shape_wash_alpha(
+    first,
+    blocked = mask | dry, dry = dry, direction = direction,
+    width = 4 / cell, alpha = 0.75, fade = 1.6, roughness = 0.6,
+    reach_size = 1.75 * 4 / cell, granulation = 0.5, grain_size = 0.25 / cell,
+    seed = 1929
+  )
+  save_array(sprintf("wash_%s", direction), a, direction = direction, seed = 1929)
+}
+
+# ---- Colour -------------------------------------------------------------
+
+colours <- c("#B9794F", "#4E9DB5", "#D9B25A", "#7A4A2A", "red", "white", "black", "#00FF00")
+grey <- grDevices::col2rgb(to_grey(colours))
+manifest$to_grey <- list(input = colours, output = to_grey(colours))
+
+window_a <- window_frame(frame, c(xmin = 4, ymin = 5, xmax = 24, ymax = 25), pad = 1.4)
+window_b <- window_frame(frame, c(xmin = 20, ymin = 3, xmax = 37, ymax = 18), pad = 1.4)
+manifest$windows <- list(a = window_a, b = window_b)
+layers <- list(
+  list(alpha = paint_alpha(rasterise_shapes(shapes[1], window_a), alpha = 0.6, seed = 1),
+       colour = "#B9794F", window = window_a),
+  list(alpha = paint_alpha(rasterise_shapes(shapes[2], window_b), alpha = 0.5, seed = 2),
+       colour = "#4E9DB5", window = window_b)
+)
+save_array("multiply_layer_a", layers[[1]]$alpha)
+save_array("multiply_layer_b", layers[[2]]$alpha)
+blended <- multiply_layers(layers)
+rgba <- grDevices::col2rgb(blended$raster, alpha = TRUE)
+dims <- dim(blended$raster)
+for (channel in 1:4) {
+  # as.raster stores by row; col2rgb reads in that order.
+  save_array(sprintf("multiply_rgba_%d", channel), matrix(rgba[channel, ], nrow = dims[[1]], byrow = TRUE))
+}
+manifest$multiply <- list(rows = blended$rows, cols = blended$cols)
+
+# ---- Brush and hachure (for later ports) --------------------------------
+
+knots <- seq(-3, 12, by = 1.5)
+set.seed(5)
+manifest$spline <- list(x = knots, y = runif(length(knots), -1, 1), xout = seq(-2, 11, by = 0.37))
+save_array("spline_fmm", stats::spline(manifest$spline$x, manifest$spline$y, xout = manifest$spline$xout)$y)
+
+path <- cbind(seq(10, 90, length.out = 30), 40 + 15 * sin(seq(0, 3, length.out = 30)))
+stroke <- brush_alpha(path, width = 9, alpha = 0.7, pigment_variation = 0.6, dry_brush = 0.5, seed = 31)
+save_array("brush_alpha", stroke$alpha, xmin = stroke$xmin, ymin = stroke$ymin)
+manifest$brush_path <- path
+
+z <- outer(seq(-1, 1, length.out = 48), seq(-1, 1, length.out = 64), \(a, b) 900 * exp(-3 * (a^2 + b^2)))
+z[1:4, 1:4] <- NA
+save_array("hachure_heights", z)
+lines <- hachure_lines(z, cell_size = 30, separation = 2, min_slope = 3, min_length = 3, seed = 1929)
+save_array("hachure_lines", as.matrix(lines[c("x", "y", "xend", "yend", "slope", "line")]))
+save_array("hachure_smooth", smooth_matrix(z, 1.3))
+
+manifest$versions <- list(
+  R = R.version.string,
+  ambient = as.character(packageVersion("ambient")),
+  terra = as.character(packageVersion("terra")),
+  sf = as.character(packageVersion("sf"))
+)
+jsonlite::write_json(manifest, file.path(out, "manifest.json"), auto_unbox = TRUE, digits = I(17), pretty = TRUE)
