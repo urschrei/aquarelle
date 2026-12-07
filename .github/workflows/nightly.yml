@@ -1,0 +1,23 @@
+name: Nightly
+
+# Every push runs a few hundred cases per property; this searches thousands.
+on:
+  schedule:
+    - cron: "17 3 * * *"
+  workflow_dispatch:
+
+jobs:
+  properties:
+    name: Properties, thorough
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: astral-sh/setup-uv@v10.4.2
+        with:
+          python-version: "3.14"
+          enable-cache: true
+      - run: uv sync --locked
+      - run: uv run pytest -n auto tests/test_properties_*.py
+        env:
+          HYPOTHESIS_PROFILE: thorough
