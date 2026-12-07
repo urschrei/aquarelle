@@ -1,5 +1,6 @@
 //! Property-based tests (Hegel).
 
+use aquarelle_core::hachure::{Field, Trace, hachure_lines};
 use aquarelle_core::rrng::RRng;
 use aquarelle_core::rstats::Spline;
 use aquarelle_core::simplex::{Fbm, Simplex, grid};
@@ -281,5 +282,95 @@ fn spline_eval_is_pointwise_between_knots(tc: TestCase) {
             spline.eval(&[*v]).unwrap()[0].to_bits(),
             together[k].to_bits()
         );
+    }
+}
+
+// ---- Hachure lines --------------------------------------------------------
+
+/// The block of `separation` cells holding `(x, y)`, as R's `block_index()`.
+fn block(x: f64, y: f64, separation: f64, rows: usize, cols: usize) -> (i64, i64) {
+    let (br, bc) = (
+        (rows as f64 / separation).ceil(),
+        (cols as f64 / separation).ceil(),
+    );
+    let row = (br - (y / separation).floor()).min(br).max(1.0);
+    let col = ((x / separation).floor() + 1.0).min(bc);
+    (row as i64, col as i64)
+}
+
+/// Lines stay on the grid, take steps of `step` down the field, are at least
+/// `min_steps` and at most `max_steps` long, and keep out of the blocks of
+/// the lines placed before them.
+#[hegel::test(test_cases = 1000)]
+fn hachure_lines_keep_apart(tc: TestCase) {
+    let rows = tc.draw(gs::integers::<usize>().min_value(1).max_value(16));
+    let cols = tc.draw(gs::integers::<usize>().min_value(1).max_value(16));
+    let n = rows * cols;
+    let mut slope = Vec::with_capacity(n);
+    let (mut dx, mut dy) = (Vec::with_capacity(n), Vec::with_capacity(n));
+    for _ in 0..n {
+        let flat = tc.draw(gs::booleans());
+        slope.push(if flat { f64::NAN } else { 10.0 });
+        let a = tc.draw(gs::floats::<f64>().min_value(0.0).max_value(6.3));
+        dx.push(a.cos());
+        dy.push(a.sin());
+    }
+    let field = Field {
+        slope: &slope,
+        dx: &dx,
+        dy: &dy,
+        rows,
+        cols,
+    };
+    let trace = Trace {
+        separation: tc.draw(gs::floats::<f64>().min_value(0.3).max_value(5.0)),
+        step: tc.draw(gs::floats::<f64>().min_value(0.05).max_value(2.0)),
+        max_steps: tc.draw(gs::integers::<usize>().max_value(300)),
+        min_steps: tc.draw(gs::integers::<usize>().min_value(1).max_value(5)),
+    };
+    let seeds = tc.draw(gs::integers::<usize>().max_value(40));
+    let (mut sx, mut sy) = (Vec::new(), Vec::new());
+    for _ in 0..seeds {
+        let x = tc.draw(gs::floats::<f64>().min_value(0.0).max_value(cols as f64));
+        let y = tc.draw(gs::floats::<f64>().min_value(0.0).max_value(rows as f64));
+        tc.assume(x < cols as f64 && y < rows as f64);
+        sx.push(x);
+        sy.push(y);
+    }
+    let lines = hachure_lines(&field, &sx, &sy, trace).unwrap();
+    let mut taken = std::collections::HashSet::new();
+    let mut i = 0;
+    while i < lines.x.len() {
+        let id = lines.line[i];
+        let mut j = i;
+        while j < lines.x.len() && lines.line[j] == id {
+            j += 1;
+        }
+        let steps = j - i;
+        assert!(steps >= trace.min_steps && steps <= trace.max_steps);
+        let mut mine = std::collections::HashSet::new();
+        for k in i..j {
+            assert!(lines.xend[k] >= 0.0 && lines.xend[k] < cols as f64);
+            assert!(lines.yend[k] >= 0.0 && lines.yend[k] < rows as f64);
+            let len = (lines.xend[k] - lines.x[k]).hypot(lines.yend[k] - lines.y[k]);
+            assert!((len - trace.step).abs() <= 1e-9 * trace.step.max(1.0));
+            if k + 1 < j {
+                assert_eq!(
+                    (lines.xend[k], lines.yend[k]),
+                    (lines.x[k + 1], lines.y[k + 1])
+                );
+            }
+            mine.insert(block(lines.x[k], lines.y[k], trace.separation, rows, cols));
+            mine.insert(block(
+                lines.xend[k],
+                lines.yend[k],
+                trace.separation,
+                rows,
+                cols,
+            ));
+        }
+        assert!(mine.is_disjoint(&taken));
+        taken.extend(mine);
+        i = j;
     }
 }

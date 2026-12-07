@@ -1,0 +1,166 @@
+"""The Hachure artist: inputs, drawing and coordinate systems."""
+
+import sys
+
+import matplotlib as mpl
+import numpy as np
+import pytest
+import shapely
+
+import aquarelle
+from aquarelle import Elevation, Hachure
+
+mpl.use("Agg")
+import matplotlib.pyplot as plt
+
+
+def hills(n=60):
+    """Return a hill on a slope, on a 100 m grid 6 km wide; the corner is sea."""
+    x = np.linspace(0, 6000, n)
+    y = np.linspace(6000, 0, n)
+    xx, yy = np.meshgrid(x, y)
+    z = 300 * np.exp(-((xx - 2500) ** 2 + (yy - 3200) ** 2) / 2e6) + 0.02 * xx
+    z[:8, :8] = np.nan
+    return Elevation(z, (0, 0, 6000, 6000))
+
+
+def draw(artist, size=(60, 60), limits=None):
+    fig = plt.figure(figsize=(size[0] / 25.4, size[1] / 25.4))
+    ax = fig.add_axes((0, 0, 1, 1))
+    ax.add_artist(artist)
+    if limits is None:
+        limits = artist.get_datalim().bounds
+        limits = (limits[0], limits[0] + limits[2], limits[1], limits[1] + limits[3])
+    ax.set(xlim=limits[:2], ylim=limits[2:])
+    fig.canvas.draw()
+    plt.close(fig)
+    return artist._cache[1]
+
+
+def test_hachures_are_drawn_and_cached(monkeypatch):
+    artist = Hachure(hills(), seed=1)
+    strokes = draw(artist)
+    assert len(strokes.segments) > 100
+    assert np.all((strokes.segments >= 0) & (strokes.segments <= 1))
+    lightest, heaviest = (w * 72.27 / 25.4 * 72 / 96 for w in (0.12, 0.6))
+    assert np.all(
+        (strokes.widths >= lightest - 1e-12) & (strokes.widths <= heaviest + 1e-12)
+    )
+    # A redraw at the same size reuses the lines.
+    calls = []
+    monkeypatch.setattr(artist, "_strokes", calls.append)
+    artist.figure.canvas.draw()
+    assert calls == []
+
+
+def test_same_seed_same_lines():
+    a = draw(Hachure(hills(), seed=7))
+    b = draw(Hachure(hills(), seed=7))
+    np.testing.assert_array_equal(a.segments, b.segments)
+    assert not np.array_equal(a.segments, draw(Hachure(hills(), seed=8)).segments)
+
+
+def test_lines_keep_out_of_the_sea_mask_and_clip():
+    elevation = hills()
+    whole = draw(Hachure(elevation, seed=3))
+    # The sea corner, at the top left, gets none.
+    top_left = (whole.segments[:, :, 0] < 7 / 60) & (whole.segments[:, :, 1] > 53 / 60)
+    assert not top_left.any()
+    assert len(draw(Hachure(elevation, clip=[], seed=3)).segments) == 0
+    everything = shapely.box(-1, -1, 6001, 6001)
+    assert len(draw(Hachure(elevation, mask=everything, seed=3)).segments) == 0
+    half = shapely.box(-1, -1, 3000, 6001)
+    right = draw(Hachure(elevation, clip=half, seed=3)).segments
+    assert len(right) and np.all(right[:, :, 0] <= 0.5 + 1 / 120)
+
+
+def test_light_and_exaggeration_change_the_weights():
+    base = draw(Hachure(hills(), seed=2))
+    lit = draw(Hachure(hills(), light=315, seed=2))
+    np.testing.assert_array_equal(base.segments, lit.segments)
+    assert not np.array_equal(base.widths, lit.widths)
+    steep = draw(Hachure(hills(), exaggeration=3, seed=2))
+    assert len(steep.segments) != len(base.segments) or not np.array_equal(
+        steep.widths, base.widths
+    )
+    assert len(draw(Hachure(hills(), exaggeration="auto", seed=2)).segments)
+
+
+def test_monochrome_draws_in_grey():
+    artist = Hachure(hills(), "#7A4A2A", 0.5, monochrome=True)
+    r, g, b, a = artist._rgba
+    assert r == g == b and a == 0.5
+
+
+def test_elevation_in_another_crs_is_reprojected():
+    pytest.importorskip("pyproj")
+    # A hill near Inis Mór, in Irish Transverse Mercator; the axes in
+    # longitude and latitude.
+    x = np.linspace(480000, 490000, 80)
+    y = np.linspace(708000, 700000, 64)
+    xx, yy = np.meshgrid(x, y)
+    z = 200 * np.exp(-((xx - 485000) ** 2 + (yy - 704000) ** 2) / 4e6)
+    elevation = Elevation(z, (480000, 700000, 490000, 708000), "EPSG:2157")
+    artist = Hachure(elevation, crs="EPSG:4326", seed=5)
+    x0, y0, w, h = artist.get_datalim().bounds
+    assert -9.9 < x0 < x0 + w < -9.6
+    assert 53.0 < y0 < y0 + h < 53.2
+    strokes = draw(artist)
+    assert len(strokes.segments) > 50
+
+
+def test_auto_limits_from_helper():
+    fig, ax = plt.subplots()
+    artist = aquarelle.hachure(ax, hills(), seed=1)
+    assert artist in ax.get_children()
+    assert ax.get_xlim() == pytest.approx((0, 6000), abs=400)
+    plt.close(fig)
+
+
+def test_crs_needs_pyproj(monkeypatch):
+    monkeypatch.setitem(sys.modules, "pyproj", None)
+    z = np.zeros((3, 3))
+    artist = Hachure(Elevation(z, (0, 0, 3, 3), "EPSG:2157"), crs="EPSG:4326")
+    with pytest.raises(ImportError, match=r"aquarelle\[geo\]"):
+        artist.get_datalim()
+
+
+@pytest.mark.parametrize(
+    ("kwargs", "error"),
+    [
+        ({"linewidth": (1,)}, "linewidth"),
+        ({"linewidth": (-1, 2)}, "linewidth"),
+        ({"separation": 0}, "separation"),
+        ({"steep_slope": 0}, "steep_slope"),
+        ({"min_slope": 91}, "min_slope"),
+        ({"exaggeration": "high"}, "exaggeration"),
+        ({"exaggeration": -1}, "exaggeration"),
+        ({"light_strength": 2}, "light_strength"),
+        ({"light": np.nan}, "light"),
+        ({"alpha": 1.5}, "alpha"),
+        ({"seed": 2.5}, "seed"),
+    ],
+)
+def test_bad_settings_are_refused(kwargs, error):
+    with pytest.raises(ValueError, match=error):
+        Hachure(hills(), **kwargs)
+
+
+@pytest.mark.parametrize(
+    ("heights", "bounds"),
+    [
+        (np.zeros(4), (0, 0, 1, 1)),
+        (np.full((2, 2), np.inf), (0, 0, 1, 1)),
+        (np.zeros((2, 2)), (0, 0, 1)),
+        (np.zeros((2, 2)), (1, 0, 0, 1)),
+        (np.zeros((2, 2)), (0, 0, np.nan, 1)),
+    ],
+)
+def test_bad_elevations_are_refused(heights, bounds):
+    with pytest.raises(ValueError):
+        Elevation(heights, bounds)
+
+
+def test_elevation_must_be_an_elevation():
+    with pytest.raises(TypeError, match="Elevation"):
+        Hachure(np.zeros((3, 3)))

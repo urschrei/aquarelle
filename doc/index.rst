@@ -23,6 +23,7 @@ The documentation follows the `Diátaxis <https://diataxis.fr>`_ framework:
    how-to/wash-coastline
    how-to/colour-shapes
    how-to/brush-lines
+   how-to/hachure-relief
    how-to/regenerate-fixtures
 
 .. toctree::

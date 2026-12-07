@@ -1,0 +1,437 @@
+"""Hachures for relief (ggwatercolor's ``geom-hachure.R`` and ``hachure-grob.R``).
+
+Lines are traced when the figure is drawn, on a grid that covers the axes
+with two cells for each gap between lines, so that their spacing is a
+length on the page.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+import numpy as np
+import shapely
+from matplotlib.artist import Artist, allow_rasterization
+from matplotlib.collections import LineCollection
+from matplotlib.colors import to_hex, to_rgba
+from matplotlib.transforms import Bbox
+
+from aquarelle._artist import _seed, as_shapes
+from aquarelle._colour import to_grey
+from aquarelle._hachure import (
+    auto_exaggeration,
+    check_heights,
+    hachure_lines,
+    light_weight,
+    smooth_heights,
+)
+from aquarelle._paint import check_number
+from aquarelle._raster import MM_PER_INCH, Frame, rasterise
+
+#: ggplot2's ``.pt``: R line widths are ``linewidth * .pt`` in units of
+#: 1/96 inch.
+_PT = 72.27 / 25.4
+
+#: Points per R line-width unit.
+_POINTS_PER_LWD = 72 / 96
+
+
+@dataclass(frozen=True, eq=False)
+class Elevation:
+    """A grid of heights in metres.
+
+    :param heights: a 2-D array whose first row is the north (top) edge; NaN
+        marks unknown heights, such as the sea
+    :param bounds: ``(xmin, ymin, xmax, ymax)``, the outer edges of the grid
+    :param crs: the coordinate reference system of ``bounds``, as anything
+        :meth:`pyproj.CRS.from_user_input` takes, or ``None`` if ``bounds``
+        are in the axes' coordinates and those are metres
+    """
+
+    heights: np.ndarray
+    bounds: tuple[float, float, float, float]
+    crs: object = None
+
+    def __post_init__(self) -> None:
+        heights = check_heights(self.heights)
+        bounds = tuple(float(b) for b in self.bounds)
+        if len(bounds) != 4 or not np.isfinite(bounds).all():
+            msg = "bounds must be four finite numbers: xmin, ymin, xmax, ymax"
+            raise ValueError(msg)
+        if not (bounds[0] < bounds[2] and bounds[1] < bounds[3]):
+            msg = "bounds must have xmin < xmax and ymin < ymax"
+            raise ValueError(msg)
+        object.__setattr__(self, "heights", heights)
+        object.__setattr__(self, "bounds", bounds)
+
+
+def sample_heights(elevation: Elevation, x: np.ndarray, y: np.ndarray) -> np.ndarray:
+    """Return heights at a grid of points in the elevation's coordinates, as
+    GDAL's warper resamples them bilinearly.
+
+    ``x`` and ``y`` are 2-D, one point per cell of the target grid. Where
+    the target's cells are larger than the elevation's, the kernel widens to
+    cover them, so that heights are averaged and not picked. Unknown cells
+    and cells beyond the edge drop out of the weights. A point in an unknown
+    cell, or outside the bounds, is unknown.
+    """
+    z = elevation.heights
+    rows, cols = z.shape
+    xmin, ymin, xmax, ymax = elevation.bounds
+    x, y = np.asarray(x, dtype=np.float64), np.asarray(y, dtype=np.float64)
+    # Positions in source cells; a cell's centre is at i + 0.5.
+    px = (x - xmin) / ((xmax - xmin) / cols)
+    py = (ymax - y) / ((ymax - ymin) / rows)
+    sx, sy = _kernel_scale(px, axis=1), _kernel_scale(py, axis=0)
+    total = np.zeros(px.shape)
+    weight = np.zeros(px.shape)
+    known = ~np.isnan(z)
+    ix, iy = np.floor(px - 0.5), np.floor(py - 0.5)
+    dx, dy = px - 0.5 - ix, py - 0.5 - iy
+    radius_x, radius_y = int(np.ceil(1 / sx)), int(np.ceil(1 / sy))
+    for j in range(1 - radius_y, radius_y + 1):
+        wy = np.maximum(1 - np.abs(j - dy) * sy, 0)
+        row = iy + j
+        for i in range(1 - radius_x, radius_x + 1):
+            wx = np.maximum(1 - np.abs(i - dx) * sx, 0)
+            col = ix + i
+            ok = (row >= 0) & (row < rows) & (col >= 0) & (col < cols)
+            r = np.where(ok, row, 0).astype(np.intp)
+            c = np.where(ok, col, 0).astype(np.intp)
+            ok &= known[r, c]
+            w = np.where(ok, wx * wy, 0.0)
+            total += w * np.where(ok, z[r, c], 0.0)
+            weight += w
+    with np.errstate(invalid="ignore", divide="ignore"):
+        out = np.where(weight > 1e-10, total / weight, np.nan)
+    # GDAL resamples only where the cell under the point has a height.
+    cx, cy = np.floor(px), np.floor(py)
+    inside = (cx >= 0) & (cx < cols) & (cy >= 0) & (cy < rows)
+    under = np.zeros(px.shape, dtype=bool)
+    under[inside] = known[cy[inside].astype(np.intp), cx[inside].astype(np.intp)]
+    return np.where(under, out, np.nan)
+
+
+def _kernel_scale(p: np.ndarray, axis: int) -> float:
+    """Return GDAL's kernel scale along an axis of the target grid: 1 where
+    target cells are no larger than source cells, otherwise their ratio."""
+    if p.ndim != 2 or p.shape[axis] < 2:
+        return 1.0
+    step = np.abs(np.diff(p, axis=axis))
+    step = step[np.isfinite(step)]
+    if len(step) == 0:
+        return 1.0
+    return float(min(1.0, 1 / max(np.median(step), 1e-12)))
+
+
+def _pyproj():
+    """Import pyproj, which coordinate reference systems need."""
+    try:
+        import pyproj  # noqa: PLC0415 (an optional dependency)
+    except ImportError as e:
+        msg = "elevation in a coordinate reference system needs pyproj: install aquarelle[geo]"
+        raise ImportError(msg) from e
+    return pyproj
+
+
+def ground_scale(crs, x: tuple[float, float], y: float, span_mm: float) -> float:
+    """Return the metres of ground in one mm of the page, between points
+    ``(x[0], y)`` and ``(x[1], y)`` that lie ``span_mm`` apart on the page.
+
+    With no ``crs``, coordinates are metres; otherwise the distance is
+    measured on the WGS 84 ellipsoid.
+    """
+    if crs is None:
+        return abs(x[1] - x[0]) / span_mm
+    pyproj = _pyproj()
+    to_lonlat = pyproj.Transformer.from_crs(
+        pyproj.CRS.from_user_input(crs), "EPSG:4326", always_xy=True
+    )
+    lon, lat = to_lonlat.transform(np.asarray(x, dtype=float), np.array([y, y]))
+    _, _, metres = pyproj.Geod(ellps="WGS84").inv(lon[0], lat[0], lon[1], lat[1])
+    return float(metres) / span_mm
+
+
+def covered_cells(shape: tuple[int, int], shapes: np.ndarray) -> np.ndarray:
+    """Mark the cells of a grid covering the unit square that ``shapes``,
+    in that square's coordinates, cover."""
+    rows, cols = shape
+    frame = Frame(cell=1, rows=rows, cols=cols, xmin=0, xmax=cols, ymin=0, ymax=rows)
+    scale = np.array([cols, rows], dtype=np.float64)
+    return rasterise(shapely.transform(shapes, lambda xy: xy * scale), frame)
+
+
+@dataclass(frozen=True)
+class Strokes:
+    """Segments in the axes' unit square, ``(n, 2, 2)``, and their widths in
+    points."""
+
+    segments: np.ndarray
+    widths: np.ndarray
+
+
+def hachure_strokes(heights: np.ndarray, cell: float, scale: float, s: dict) -> Strokes:
+    """Trace hachures on ``heights``, a grid of cells ``cell`` mm wide that
+    covers the axes, where one mm is ``scale`` metres of ground."""
+    cell_size = cell * scale
+    exaggeration = s["exaggeration"]
+    if exaggeration == "auto":
+        exaggeration = auto_exaggeration(heights, cell_size, s["steep_slope"])
+    lines = hachure_lines(
+        heights * exaggeration,
+        cell_size,
+        separation=2,
+        min_slope=s["min_slope"],
+        min_length=s["min_length"] / cell,
+        seed=s["seed"],
+    )
+    rows, cols = heights.shape
+    to_unit = np.array([1 / cols, 1 / rows])
+    segments = np.stack(
+        [
+            np.column_stack([lines.x, lines.y]) * to_unit,
+            np.column_stack([lines.xend, lines.yend]) * to_unit,
+        ],
+        axis=1,
+    )
+    light_lw, heavy_lw = s["linewidth"]
+    weight = light_lw + (heavy_lw - light_lw) * np.minimum(
+        lines.slope / s["steep_slope"], 1
+    )
+    if s["light"] is not None:
+        # Lines on lit slopes stay visible at half the lightest width.
+        weight = np.maximum(
+            weight * light_weight(lines, s["light"], s["light_strength"]),
+            light_lw / 2,
+        )
+    return Strokes(segments, weight * _PT * _POINTS_PER_LWD)
+
+
+class Hachure(Artist):
+    """Hachures: fine lines down each slope, heavier where the ground is steeper.
+
+    Lines are traced when the figure is drawn, so ``separation``,
+    ``smoothing`` and ``min_length`` are millimetres on the page. Cells of
+    unknown height get no lines: set the sea to NaN, or give the land as
+    ``clip``.
+
+    :param elevation: heights in metres, as an :class:`Elevation`
+    :param color: colour of the lines
+    :param alpha: opacity of the lines
+    :param crs: the coordinate reference system of the axes' data, or
+        ``None`` if it is the elevation's
+    :param linewidth: the widths of the lightest and heaviest lines, in
+        ggplot2's units (about 0.75 mm each)
+    :param separation: distance between neighbouring lines
+    :param min_slope: the gentlest slope that gets lines, in degrees
+    :param steep_slope: the slope at which lines reach their full weight
+    :param exaggeration: a number that multiplies the heights before the
+        slopes are measured, or ``"auto"`` to bring the steepest ground in
+        view to ``steep_slope``
+    :param light: the compass bearing the light comes from, in degrees
+        clockwise from the top of the axes, or ``None`` for light from above
+    :param light_strength: how much the light changes the weight of the
+        lines, from 0 to 1
+    :param mask: polygons, in the axes' data coordinates, that get no lines
+    :param clip: polygons outside which there are no lines
+    :param smoothing: how much to smooth the ground before tracing
+    :param min_length: the shortest line to keep
+    :param monochrome: draw in the grey of the same lightness
+    :param seed: an R integer seed, or ``None`` for a random one
+    :param kwargs: :class:`~matplotlib.artist.Artist` properties
+    """
+
+    zorder = 1.5
+
+    def __init__(
+        self,
+        elevation: Elevation,
+        color="#7A4A2A",
+        alpha: float = 0.85,
+        *,
+        crs=None,
+        linewidth: tuple[float, float] = (0.12, 0.6),
+        separation: float = 0.5,
+        min_slope: float = 3,
+        steep_slope: float = 35,
+        exaggeration: float | str = 1,
+        light: float | None = None,
+        light_strength: float = 0.6,
+        mask=None,
+        clip=None,
+        smoothing: float = 0.4,
+        min_length: float = 1,
+        monochrome: bool = False,
+        seed: int | None = None,
+        **kwargs,
+    ) -> None:
+        super().__init__()
+        if not isinstance(elevation, Elevation):
+            msg = f"elevation must be an Elevation, not {type(elevation).__name__}"
+            raise TypeError(msg)
+        check_number("alpha", alpha, high=1)
+        widths = np.asarray(linewidth, dtype=np.float64)
+        if widths.shape != (2,) or not np.isfinite(widths).all() or (widths < 0).any():
+            msg = "linewidth must be two finite, non-negative numbers"
+            raise ValueError(msg)
+        check_number("separation", separation, open_low=True)
+        check_number("min_slope", min_slope, high=90)
+        check_number("steep_slope", steep_slope, open_low=True, high=90)
+        if isinstance(exaggeration, str):
+            if exaggeration != "auto":
+                msg = f'exaggeration must be a number or "auto", not {exaggeration!r}'
+                raise ValueError(msg)
+        else:
+            check_number("exaggeration", exaggeration, open_low=True)
+        if light is not None:
+            check_number("light", light, low=-np.inf)
+        check_number("light_strength", light_strength, high=1)
+        check_number("smoothing", smoothing)
+        check_number("min_length", min_length)
+        self._elevation = elevation
+        self._crs = crs
+        colour = to_hex(color)
+        if monochrome:
+            colour = to_grey([colour])[0]
+        self._rgba = to_rgba(colour, alpha)
+        self._mask = None if mask is None else _polygons(mask)
+        self._clip = None if clip is None else _polygons(clip)
+        self._settings = {
+            "linewidth": tuple(sorted(float(w) for w in widths)),
+            "separation": float(separation),
+            "min_slope": float(min_slope),
+            "steep_slope": float(steep_slope),
+            "exaggeration": "auto"
+            if isinstance(exaggeration, str)
+            else float(exaggeration),
+            "light": None if light is None else float(light),
+            "light_strength": float(light_strength),
+            "smoothing": float(smoothing),
+            "min_length": float(min_length),
+            "seed": _seed(seed),
+        }
+        self._cache: tuple[object, Strokes | None] = (None, None)
+        self._internal_update(kwargs)
+
+    @property
+    def seed(self) -> int:
+        """The seed that fixes where the lines start."""
+        return self._settings["seed"]
+
+    def _to_elevation(self):
+        """Return a function from the axes' coordinates to the elevation's."""
+        source, target = self._crs, self._elevation.crs
+        if source is None or target is None:
+            return lambda x, y: (x, y)
+        pyproj = _pyproj()
+        source = pyproj.CRS.from_user_input(source)
+        target = pyproj.CRS.from_user_input(target)
+        if source == target:
+            return lambda x, y: (x, y)
+        return pyproj.Transformer.from_crs(source, target, always_xy=True).transform
+
+    def get_datalim(self, transData=None) -> Bbox:  # noqa: N803 (Matplotlib's name)
+        """Return the elevation's bounds in the axes' coordinates."""
+        bounds = self._elevation.bounds
+        source, target = self._crs, self._elevation.crs
+        if source is not None and target is not None:
+            pyproj = _pyproj()
+            bounds = pyproj.Transformer.from_crs(
+                pyproj.CRS.from_user_input(target),
+                pyproj.CRS.from_user_input(source),
+                always_xy=True,
+            ).transform_bounds(*bounds)
+        return Bbox.from_extents(*bounds)
+
+    def _cache_key(self, renderer) -> tuple:
+        ax = self.axes
+        return (
+            renderer.points_to_pixels(72.0),
+            tuple(ax.bbox.bounds),
+            tuple(ax.viewLim.bounds),
+            ax.get_xscale(),
+            ax.get_yscale(),
+        )
+
+    def _strokes(self, renderer) -> Strokes:
+        ax = self.axes
+        s = self._settings
+        per_mm = renderer.points_to_pixels(72.0) / MM_PER_INCH
+        panel_mm = (ax.bbox.width / per_mm, ax.bbox.height / per_mm)
+        # Two cells for each gap between lines.
+        cell = s["separation"] / 2
+        # Matplotlib's sizes carry rounding error: 60 mm can come back as
+        # 60.000000001, which would add a row.
+        rows = max(2, int(np.ceil(np.round(panel_mm[1] / cell, 9))))
+        cols = max(2, int(np.ceil(np.round(panel_mm[0] / cell, 9))))
+        to_data = ax.transAxes + ax.transData.inverted()
+        u, v = np.meshgrid(
+            (np.arange(cols) + 0.5) / cols, 1 - (np.arange(rows) + 0.5) / rows
+        )
+        xy = to_data.transform(np.column_stack([u.ravel(), v.ravel()]))
+        ex, ey = self._to_elevation()(xy[:, 0], xy[:, 1])
+        heights = sample_heights(self._elevation, np.asarray(ex), np.asarray(ey))
+        heights = heights.reshape(rows, cols)
+        to_unit = ax.transData + ax.transAxes.inverted()
+        if self._mask is not None:
+            mask = shapely.transform(self._mask, to_unit.transform)
+            heights[covered_cells(heights.shape, mask)] = np.nan
+        if self._clip is not None:
+            clip = shapely.transform(self._clip, to_unit.transform)
+            heights[~covered_cells(heights.shape, clip)] = np.nan
+        heights = smooth_heights(heights, s["smoothing"] / cell)
+        # The ground under one mm, measured across the middle of the axes.
+        ends = to_data.transform([[0.495, 0.5], [0.505, 0.5]])
+        crs = self._crs if self._crs is not None else self._elevation.crs
+        scale = ground_scale(
+            crs, (ends[0, 0], ends[1, 0]), ends[0, 1], panel_mm[0] / 100
+        )
+        return hachure_strokes(heights, cell, scale, s)
+
+    @allow_rasterization
+    def draw(self, renderer) -> None:
+        """Trace the lines for the axes' current size, then draw them."""
+        if not self.get_visible() or self.axes is None:
+            return
+        key = self._cache_key(renderer)
+        if self._cache[0] != key:
+            self._cache = (key, self._strokes(renderer))
+        strokes = self._cache[1]
+        if len(strokes.segments):
+            lines = LineCollection(
+                strokes.segments,
+                linewidths=strokes.widths,
+                colors=[self._rgba],
+                capstyle="round",
+                transform=self.axes.transAxes,
+            )
+            lines.set_figure(self.figure)
+            lines.set_clip_on(self.get_clip_on())
+            lines.set_clip_box(self.get_clip_box())
+            lines.set_clip_path(self.get_clip_path())
+            if self.get_alpha() is not None:
+                lines.set_alpha(self.get_alpha())
+            lines.draw(renderer)
+        self.stale = False
+
+
+def _polygons(shapes) -> np.ndarray:
+    shapes = as_shapes(shapes)
+    keep = ~(shapely.is_missing(shapes) | shapely.is_empty(shapes))
+    return shapes[keep]
+
+
+def hachure(
+    ax, elevation: Elevation, color="#7A4A2A", alpha: float = 0.85, **kwargs
+) -> Hachure:
+    """Draw hachures on ``ax``, and fit the axes' limits to the elevation.
+
+    Takes the arguments of :class:`Hachure`.
+    """
+    artist = Hachure(elevation, color, alpha, **kwargs)
+    ax.add_artist(artist)
+    limits = artist.get_datalim()
+    if np.isfinite(limits.bounds).all():
+        ax.update_datalim(limits.get_points())
+        ax.autoscale_view()
+    return artist

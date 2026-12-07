@@ -98,4 +98,5 @@ Next steps
 * :doc:`../how-to/wash-coastline` shows how to keep washes off land
 * :doc:`../how-to/colour-shapes` colours shapes from data and blends overlapping paint
 * :doc:`../how-to/brush-lines` paints lines from data, and dry-brush strokes
+* :doc:`../how-to/hachure-relief` shows the relief of the land with hachures
 * :doc:`../explanation/page` explains why lengths are millimetres on the page

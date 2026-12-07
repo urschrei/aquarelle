@@ -17,7 +17,7 @@ dir.create(out, recursive = TRUE, showWarnings = FALSE)
 for (f in c(
   "utils.R", "noise.R", "distance.R", "colour.R", "paint.R", "paint-grob.R",
   "paint-settings.R", "wash.R", "wash-grob.R", "brush.R", "brush-grob.R",
-  "hachure.R"
+  "hachure.R", "hachure-grob.R"
 )) {
   source(file.path(src, "R", f))
 }
@@ -25,6 +25,9 @@ for (f in c(
 for (e in parse(file.path(src, "R", "element-paper.R"))) {
   if (is.call(e) && identical(e[[2]], as.name("paper_raster"))) eval(e)
 }
+
+# Base R has %||% from 4.4; ggwatercolor imports it from rlang.
+if (!exists("%||%")) `%||%` <- rlang::`%||%`
 
 manifest <- list()
 
@@ -406,6 +409,93 @@ save_array("hachure_heights", z)
 lines <- hachure_lines(z, cell_size = 30, separation = 2, min_slope = 3, min_length = 3, seed = 1929)
 save_array("hachure_lines", as.matrix(lines[c("x", "y", "xend", "yend", "slope", "line")]))
 save_array("hachure_smooth", smooth_matrix(z, 1.3))
+
+# Hachure cases: rough ground, fractional separation and step, a plateau
+# with tied heights (seed order), level ground and a short step budget.
+set.seed(77)
+rough <- z + matrix(runif(length(z), -40, 40), nrow(z))
+rough[20:26, 30:40] <- NA
+plateau <- outer(1:30, 1:41, \(i, j) pmin(500, 40 * abs(i - 15) + 25 * abs(j - 20)))
+level <- matrix(100, 12, 15)
+level[, 9:15] <- rep(seq(100, 160, length.out = 7), each = 12)
+hachure_cases <- list(
+  rough = list(z = rough, args = list(cell_size = 25, separation = 3.5, min_slope = 5, min_length = 2, step = 0.7, seed = 11)),
+  plateau = list(z = plateau, args = list(cell_size = 40, separation = 2, min_slope = 0, min_length = 0, seed = 12)),
+  level = list(z = level, args = list(cell_size = 10, separation = 2, min_slope = 1, min_length = 1, seed = 13)),
+  budget = list(z = z, args = list(cell_size = 30, separation = 1.5, min_slope = 2, min_length = 0.5, step = 0.25, max_steps = 7, seed = 14))
+)
+for (case in names(hachure_cases)) {
+  k <- hachure_cases[[case]]
+  lines <- do.call(hachure_lines, c(list(k$z), k$args))
+  save_array(paste0("hachure_", case, "_z"), k$z)
+  save_array(paste0("hachure_", case), as.matrix(lines[c("x", "y", "xend", "yend", "slope", "line")]))
+  manifest[[paste0("hachure_", case)]]$args <- k$args
+}
+field <- slope_field(rough, 25)
+save_array("hachure_slope", field$slope)
+save_array("hachure_dx", field$dx)
+save_array("hachure_dy", field$dy)
+manifest$hachure_exaggeration <- list(
+  z = auto_exaggeration(z, 30, 35),
+  rough = auto_exaggeration(rough, 25, 20, prob = 0.9),
+  level = auto_exaggeration(matrix(5, 4, 4), 1, 35)
+)
+lines <- hachure_lines(rough, cell_size = 25, separation = 3.5, min_slope = 5, min_length = 2, step = 0.7, seed = 11)
+save_array("hachure_light", light_weight(lines, 315, 0.6))
+save_array("hachure_smooth_rough", smooth_matrix(rough, 2.2))
+
+# A hachure grob on an 80 x 60 mm panel: synthetic hills on a 100 m grid in
+# Irish Transverse Mercator, a panel inside it, a mask and a clip in npc.
+# Each stage is saved: heights on the panel grid, the scale, the
+# exaggeration, and the segments drawn.
+hills <- outer(
+  seq(708000, 700000, length.out = 80), seq(480000, 490000, length.out = 100),
+  \(y, x) 300 * exp(-((x - 484000)^2 + (y - 704000)^2) / 2e6) +
+    180 * exp(-((x - 487500)^2 + (y - 702500)^2) / 8e5) + 0.004 * (x - 480000)
+)
+hills[1:6, 90:100] <- NA
+elevation <- terra::rast(hills, extent = terra::ext(480000, 490000, 700000, 708000), crs = "EPSG:2157")
+hachure_panel <- list(x_range = c(481000, 489000), y_range = c(701000, 707000))
+hachure_mask <- sf::st_sfc(sf::st_polygon(list(rbind(c(0.05, 0.05), c(0.3, 0.05), c(0.3, 0.25), c(0.05, 0.25), c(0.05, 0.05)))))
+hachure_clip <- sf::st_sfc(sf::st_polygon(list(rbind(c(0.02, 0.02), c(0.98, 0.1), c(0.9, 0.97), c(0.1, 0.9), c(0.02, 0.02)))))
+manifest$hachure_grob <- list(
+  hills_extent = c(480000, 490000, 700000, 708000),
+  x_range = hachure_panel$x_range, y_range = hachure_panel$y_range,
+  mask_wkt = sf::st_as_text(hachure_mask, digits = 17),
+  clip_wkt = sf::st_as_text(hachure_clip, digits = 17)
+)
+save_array("hachure_hills", hills)
+hachure_settings <- list(
+  colour = "#7A4A2A", alpha = 0.85, linewidth = c(0.12, 0.6), separation = 0.5,
+  min_slope = 3, steep_slope = 35, exaggeration = "auto", light = 315,
+  light_strength = 0.6, smoothing = 0.4, min_length = 1, monochrome = FALSE,
+  seed = 1929
+)
+manifest$hachure_grob$settings <- hachure_settings
+grDevices::pdf(NULL, width = 6, height = 5)
+grid::pushViewport(grid::viewport(width = grid::unit(80, "mm"), height = grid::unit(60, "mm")))
+cell <- hachure_settings$separation / 2
+dims <- pmax(2, ceiling(rev(c(80, 60)) / cell))
+heights <- panel_heights(elevation, "EPSG:2157", hachure_panel$x_range, hachure_panel$y_range, dims)
+save_array("hachure_grob_panel", heights)
+# A panel over the unknown corner and past the raster's edge.
+save_array("hachure_grob_edge", panel_heights(elevation, "EPSG:2157", c(487300, 491100), c(703900, 708700), c(37, 53)))
+heights <- smooth_matrix(clip_heights(mask_heights(heights, hachure_mask), hachure_clip), hachure_settings$smoothing / cell)
+save_array("hachure_grob_heights", heights)
+manifest$hachure_grob$map_scale <- map_scale("EPSG:2157", hachure_panel$x_range, hachure_panel$y_range, 80)
+manifest$hachure_grob$exaggeration <- auto_exaggeration(heights, cell * manifest$hachure_grob$map_scale, 35)
+g <- grid::makeContent(hachure_grob(
+  terra::wrap(elevation), crs = "EPSG:2157",
+  x_range = hachure_panel$x_range, y_range = hachure_panel$y_range,
+  settings = hachure_settings, mask = hachure_mask, clip = hachure_clip
+))
+seg <- g$children[[1]]
+save_array("hachure_grob_segments", cbind(
+  as.numeric(seg$x0), as.numeric(seg$y0), as.numeric(seg$x1), as.numeric(seg$y1), seg$gp$lwd
+))
+manifest$hachure_grob$col <- seg$gp$col
+manifest$hachure_grob$lineend <- seg$gp$lineend
+grDevices::dev.off()
 
 manifest$versions <- list(
   R = R.version.string,

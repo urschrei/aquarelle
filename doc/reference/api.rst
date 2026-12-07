@@ -19,6 +19,15 @@ Brush strokes
 
 .. autoclass:: aquarelle.Brush
 
+Hachures
+--------
+
+.. autofunction:: aquarelle.hachure
+
+.. autoclass:: aquarelle.Hachure
+
+.. autoclass:: aquarelle.Elevation
+
 Paper
 -----
 

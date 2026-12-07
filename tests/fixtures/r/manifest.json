@@ -3524,6 +3524,122 @@
   "hachure_smooth": {
     "shape": [48, 64]
   },
+  "hachure_rough_z": {
+    "shape": [48, 64]
+  },
+  "hachure_rough": {
+    "shape": [72417, 6],
+    "args": {
+      "cell_size": 25,
+      "separation": 3.5,
+      "min_slope": 5,
+      "min_length": 2,
+      "step": 0.69999999999999996,
+      "seed": 11
+    }
+  },
+  "hachure_plateau_z": {
+    "shape": [30, 41]
+  },
+  "hachure_plateau": {
+    "shape": [372, 6],
+    "args": {
+      "cell_size": 40,
+      "separation": 2,
+      "min_slope": 0,
+      "min_length": 0,
+      "seed": 12
+    }
+  },
+  "hachure_level_z": {
+    "shape": [12, 15]
+  },
+  "hachure_level": {
+    "shape": [61, 6],
+    "args": {
+      "cell_size": 10,
+      "separation": 2,
+      "min_slope": 1,
+      "min_length": 1,
+      "seed": 13
+    }
+  },
+  "hachure_budget_z": {
+    "shape": [48, 64]
+  },
+  "hachure_budget": {
+    "shape": [3700, 6],
+    "args": {
+      "cell_size": 30,
+      "separation": 1.5,
+      "min_slope": 2,
+      "min_length": 0.5,
+      "step": 0.25,
+      "max_steps": 7,
+      "seed": 14
+    }
+  },
+  "hachure_slope": {
+    "shape": [48, 64]
+  },
+  "hachure_dx": {
+    "shape": [48, 64]
+  },
+  "hachure_dy": {
+    "shape": [48, 64]
+  },
+  "hachure_exaggeration": {
+    "z": 0.37405008016863572,
+    "rough": 0.15797711224342828,
+    "level": 1
+  },
+  "hachure_light": {
+    "shape": [1, 72417]
+  },
+  "hachure_smooth_rough": {
+    "shape": [48, 64]
+  },
+  "hachure_grob": {
+    "hills_extent": [480000, 490000, 700000, 708000],
+    "x_range": [481000, 489000],
+    "y_range": [701000, 707000],
+    "mask_wkt": "POLYGON ((0.050000000000000003 0.050000000000000003, 0.29999999999999999 0.050000000000000003, 0.29999999999999999 0.25, 0.050000000000000003 0.25, 0.050000000000000003 0.050000000000000003))",
+    "clip_wkt": "POLYGON ((0.02 0.02, 0.97999999999999998 0.10000000000000001, 0.90000000000000002 0.96999999999999997, 0.10000000000000001 0.90000000000000002, 0.02 0.02))",
+    "settings": {
+      "colour": "#7A4A2A",
+      "alpha": 0.84999999999999998,
+      "linewidth": [0.12, 0.59999999999999998],
+      "separation": 0.5,
+      "min_slope": 3,
+      "steep_slope": 35,
+      "exaggeration": "auto",
+      "light": 315,
+      "light_strength": 0.59999999999999998,
+      "smoothing": 0.40000000000000002,
+      "min_length": 1,
+      "monochrome": false,
+      "seed": 1929
+    },
+    "map_scale": 99.67626788169963,
+    "exaggeration": 3.7526093936309115,
+    "col": "#7A4A2AD9",
+    "lineend": "round"
+  },
+  "hachure_hills": {
+    "shape": [80, 100]
+  },
+  "hachure_grob_panel": {
+    "shape": [240, 320]
+  },
+  "hachure_grob_edge": {
+    "shape": [37, 53]
+  },
+  "hachure_grob_heights": {
+    "shape": [240, 320]
+  },
+  "hachure_grob_segments": {
+    "shape": [31447, 5]
+  },
   "versions": {
     "R": "R version 4.3.3 (2024-02-29)",
     "ambient": "1.0.3.9000",

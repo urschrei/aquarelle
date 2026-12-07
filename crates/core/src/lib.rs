@@ -5,7 +5,9 @@
 //! - [`mt64`]: `std::mt19937_64`, which FastNoise uses to seed itself.
 //! - [`simplex`]: FastNoise's 2D simplex noise, as ambient computes it.
 //! - [`rstats`]: R's `spline()` (FMM).
+//! - [`hachure`]: hachure lines traced down a slope field.
 
+pub mod hachure;
 pub mod mt64;
 pub mod rrng;
 pub mod rstats;

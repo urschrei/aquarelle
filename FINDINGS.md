@@ -179,3 +179,44 @@ product and sums (16, 25) and the long-double cases left open in 31.
    26 ms instead of 278 ms. A Hypothesis test snaps vertices to half-cell
    steps, so that centres fall on edges, vertices and horizontal edges;
    it fails if any of the three tie rules is removed.
+
+## Hachures
+
+35. Parity: `hachure_lines()` matches R point for point on five fixture
+   surfaces (fractional separation and step, a plateau of tied heights,
+   level ground, a step budget, rough ground with unknown cells), and from
+   R's panel heights the drawn segments match to 1e-15 of the panel.
+   Positions are exact because the trace uses only divisions, additions and
+   floors that round the same in both; slopes go through `atan()` and agree
+   to 1e-12.
+36. `test_slope_field_points_downhill_at_a_slope` (a NaN cell between known
+   ones): ggwatercolor's central differences skip the centre, so an unknown
+   cell gets a slope, a seed can land there and a line can cross a one-cell
+   gap in a mask or clip. Fixed: unknown cells have no slope. No R fixture
+   changes.
+37. `test_smoothing_averages_known_heights` (sigma 1e-308): `2 * sigma^2`
+   underflows to 0 and R's weights are NaN, so the blur is NaN everywhere.
+   Fixed: weights from `(d / sigma)^2`, which gives no blur.
+38. Hypothesis found that slope fields and step lengths lose precision when
+   a gradient's square is subnormal (heights near 1e-160), as in R and in
+   the brush (24). The tests exclude those cells; the
+   surface strategy rounds heights to the micrometre.
+39. The artist's grid had 241 rows for a 60 mm panel: Matplotlib gives the
+   height as 60.000000001 mm. Fixed: the ratio to the cell is rounded to 9
+   decimals before `ceil`.
+40. Parity, heights: plain bilinear sampling differed from terra by up to
+   0.14 m where the page's cells were larger than the elevation's, and
+   filled five points that terra leaves unknown. GDAL's warper widens the
+   kernel by the ratio of cell sizes and resamples only where the cell under
+   the point is known. Fixed: both rules; heights now match terra to 2e-5 m
+   (single precision). With a wider kernel a plane is not reproduced
+   exactly: GDAL samples the tent at whole cells, asymmetrically about the
+   point. The property test for planes is limited to plain bilinear.
+41. Parity, scale: R's `map_scale()` gives 99.676 m per mm where the
+   ellipsoid gives 100.002: sf measures with s2 on a sphere. Kept the
+   ellipsoid. With `exaggeration="auto"` the slopes, and so the lines, are
+   the same.
+42. Not emulated: R stops with "wrong sign in 'by'" when the grid is
+   smaller than `separation`; here there are no seeds. Infinite heights,
+   which make R stop on a NaN position, are refused.
+
