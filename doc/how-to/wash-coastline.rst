@@ -46,7 +46,7 @@ A wash runs along every edge of its shapes, land borders included. Pass the land
    :context: close-figs
    :include-source:
 
-   fig, axs = plt.subplots(1, 2, figsize=(7, 4.5), layout="constrained")
+   fig, axs = plt.subplots(1, 2, figsize=(7, 4.5), layout="compressed")
    for ax, mask in zip(axs, [None, north]):
        aquarelle.wash(ax, republic, width=6, mask=mask, seed=2)
        aquarelle.fill(ax, republic, color="#D9B25A", by="fill", seed=2)
@@ -93,7 +93,7 @@ Change the wash
    ]
    coast = gpd.GeoSeries([island]).boundary
 
-   fig, axs = plt.subplots(1, 4, figsize=(7, 2.6), layout="constrained")
+   fig, axs = plt.subplots(1, 4, figsize=(7, 2.6), layout="compressed")
    for ax, setting in zip(axs, settings):
        aquarelle.wash(ax, island, seed=4, **setting)
        coast.plot(ax=ax, color="#5E4A36", linewidth=0.3)

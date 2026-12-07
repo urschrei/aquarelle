@@ -75,7 +75,7 @@ By default, later shapes are painted over earlier ones. ``blend="multiply"`` mul
    ).to_crs("EPSG:2157")
    reach = cities.buffer(70_000)
 
-   fig, axs = plt.subplots(1, 2, figsize=(7, 4.5), layout="constrained")
+   fig, axs = plt.subplots(1, 2, figsize=(7, 4.5), layout="compressed")
    for ax, blend in zip(axs, ["over", "multiply"]):
        aquarelle.fill(ax, counties, color="#D9B25A", alpha=0.3, by="fill", seed=3)
        aquarelle.fill(ax, reach, color="#4E9DB5", alpha=0.5, blend=blend, seed=3)
