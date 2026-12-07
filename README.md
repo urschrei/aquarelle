@@ -18,6 +18,8 @@ aquarelle is a port of Kieran Healy's R package [ggwatercolor](https://github.co
 
 `uv add aquarelle` **or** `pip install aquarelle`
 
+For loess smooths, add the `smooth` extra: `pip install aquarelle[smooth]`.
+
 ## Development
 
 You need [uv](https://docs.astral.sh/uv/) and a stable Rust toolchain.

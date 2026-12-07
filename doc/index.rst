@@ -8,6 +8,7 @@ aquarelle draws maps and charts in Matplotlib as if they were painted in waterco
    :maxdepth: 1
 
    tutorials/first-map
+   tutorials/first-chart
 
 .. toctree::
    :caption: How-to guides
@@ -17,6 +18,10 @@ aquarelle draws maps and charts in Matplotlib as if they were painted in waterco
    how-to/colour-shapes
    how-to/brush-lines
    how-to/hachure-relief
+   how-to/bars-and-areas
+   how-to/distributions
+   how-to/smooth-trends
+   how-to/legends
    how-to/regenerate-fixtures
 
 .. toctree::
