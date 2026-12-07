@@ -161,6 +161,9 @@ def test_stacked_areas_tile_without_overlap(x, data):
     areas = _charts._matplotlibs("stackplot", x, *ys)
     for area, y in zip(areas, ys, strict=True):
         assert area.is_valid
-        assert area.area == pytest.approx(np.trapezoid(y, x), abs=1e-9)
+        # Outlines are rounded to 2^-40 of their extent.
+        assert area.area == pytest.approx(np.trapezoid(y, x), rel=1e-9, abs=1e-9)
     union = shapely.union_all(list(areas))
-    assert union.area == pytest.approx(np.trapezoid(np.sum(ys, axis=0), x), abs=1e-9)
+    assert union.area == pytest.approx(
+        np.trapezoid(np.sum(ys, axis=0), x), rel=1e-9, abs=1e-9
+    )
