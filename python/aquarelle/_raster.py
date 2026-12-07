@@ -1,0 +1,178 @@
+"""Grids of cells on the page (ggwatercolor's ``wash-grob.R`` and ``paint-grob.R``).
+
+Paint is computed on a grid of square cells whose size is set by ``dpi``.
+Lengths are millimetres on the page; the origin is the bottom left of the
+panel. Row 0 is the top row.
+"""
+
+from __future__ import annotations
+
+import warnings
+from dataclasses import dataclass
+
+import numpy as np
+import shapely
+from aquarelle._core import proximity, rasterise_rings
+
+MM_PER_INCH = 25.4
+
+#: The default largest number of cells in one grid, as ggwatercolor's
+#: ``ggwatercolor.max_cells`` option.
+MAX_CELLS = 2.5e7
+
+
+class ResolutionWarning(UserWarning):
+    """Paint was drawn at a lower resolution than requested."""
+
+
+@dataclass(frozen=True)
+class Frame:
+    """A grid of cells covering ``[xmin, xmax] x [ymin, ymax]`` millimetres.
+
+    ``row_start`` and ``col_start`` locate a window in the frame it was cut
+    from; they are 0 for a whole frame.
+    """
+
+    cell: float
+    rows: int
+    cols: int
+    xmin: float
+    xmax: float
+    ymin: float
+    ymax: float
+    row_start: int = 0
+    col_start: int = 0
+
+    @property
+    def shape(self) -> tuple[int, int]:
+        """The grid's shape, as ``(rows, cols)``."""
+        return (self.rows, self.cols)
+
+
+def capped_dpi(
+    size_mm: tuple[float, float], dpi: float, max_cells: float = MAX_CELLS
+) -> float:
+    """Return ``dpi``, lowered if a grid of ``size_mm`` would exceed ``max_cells``."""
+    cells = (size_mm[0] / MM_PER_INCH * dpi) * (size_mm[1] / MM_PER_INCH * dpi)
+    if cells <= max_cells:
+        return dpi
+    capped = dpi * np.sqrt(max_cells / cells)
+    warnings.warn(
+        f"Drawing at {round(capped)} dpi instead of {round(dpi)} dpi to keep the "
+        "image to a manageable size. Lower dpi, or raise max_cells.",
+        ResolutionWarning,
+        stacklevel=3,
+    )
+    return float(capped)
+
+
+def wash_frame(
+    panel_mm: tuple[float, float], pad: float, dpi: float, max_cells: float = MAX_CELLS
+) -> Frame:
+    """Return the frame that covers a panel and a margin of ``pad`` mm around it."""
+    padded = (panel_mm[0] + 2 * pad, panel_mm[1] + 2 * pad)
+    cell = MM_PER_INCH / capped_dpi(padded, dpi, max_cells)
+    cols = max(1, int(np.ceil(padded[0] / cell)))
+    rows = max(1, int(np.ceil(padded[1] / cell)))
+    return Frame(
+        cell=cell,
+        rows=rows,
+        cols=cols,
+        xmin=-pad,
+        xmax=-pad + cols * cell,
+        ymin=-pad,
+        ymax=-pad + rows * cell,
+    )
+
+
+def sub_frame(frame: Frame, rows: tuple[int, int], cols: tuple[int, int]) -> Frame:
+    """Return the part of ``frame`` covering rows and columns ``[start, stop)``."""
+    cell = frame.cell
+    return Frame(
+        cell=cell,
+        rows=rows[1] - rows[0],
+        cols=cols[1] - cols[0],
+        xmin=frame.xmin + cols[0] * cell,
+        xmax=frame.xmin + cols[1] * cell,
+        ymin=frame.ymax - rows[1] * cell,
+        ymax=frame.ymax - rows[0] * cell,
+        row_start=frame.row_start + rows[0],
+        col_start=frame.col_start + cols[0],
+    )
+
+
+def window_frame(
+    frame: Frame, bounds: tuple[float, float, float, float], pad: float
+) -> Frame | None:
+    """Cut the cells around ``bounds`` (xmin, ymin, xmax, ymax), padded, out of ``frame``.
+
+    Returns ``None`` when the padded bounds lie outside the frame.
+    """
+    xmin, ymin, xmax, ymax = bounds
+    cell = frame.cell
+    # R's 1-based first cell, less one, is the 0-based start.
+    col_start = max(1, int(np.floor((xmin - pad - frame.xmin) / cell)) + 1) - 1
+    col_stop = min(frame.cols, int(np.ceil((xmax + pad - frame.xmin) / cell)))
+    row_start = max(1, int(np.floor((frame.ymax - ymax - pad) / cell)) + 1) - 1
+    row_stop = min(frame.rows, int(np.ceil((frame.ymax - ymin + pad) / cell)))
+    if col_start >= col_stop or row_start >= row_stop:
+        return None
+    return sub_frame(frame, (row_start, row_stop), (col_start, col_stop))
+
+
+def _rings(geoms: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Return every ring's coordinates, the ring offsets, and each ring's feature."""
+    geoms = np.asarray(geoms, dtype=object).ravel()
+    kinds = shapely.get_type_id(geoms)
+    polygonal = (
+        np.isin(kinds, [3, 6]) | shapely.is_empty(geoms) | shapely.is_missing(geoms)
+    )
+    if not np.all(polygonal):
+        msg = "shapes must be polygons or multipolygons"
+        raise TypeError(msg)
+    parts, part_feature = shapely.get_parts(geoms, return_index=True)
+    rings, ring_part = shapely.get_rings(parts, return_index=True)
+    coords, point_ring = shapely.get_coordinates(rings, return_index=True)
+    counts = np.bincount(point_ring, minlength=len(rings))
+    offsets = np.concatenate([[0], np.cumsum(counts)]).astype(np.int64)
+    return coords, offsets, part_feature[ring_part].astype(np.int64)
+
+
+def rasterise(geoms: np.ndarray, frame: Frame) -> np.ndarray:
+    """Mark the cells of ``frame`` whose centres lie in any of ``geoms``.
+
+    Each geometry is filled on its own, by the even-odd rule across all of
+    its rings, as ``terra::rasterize()`` fills each feature.
+    """
+    coords, offsets, owners = _rings(geoms)
+    if len(owners) == 0:
+        return np.zeros(frame.shape, dtype=bool)
+    # GDAL maps coordinates to pixels with the inverse of the geotransform.
+    xres = (frame.xmax - frame.xmin) / frame.cols
+    yres = (frame.ymax - frame.ymin) / frame.rows
+    pixels = np.column_stack(
+        [
+            -frame.xmin / xres + coords[:, 0] * (1.0 / xres),
+            -frame.ymax / -yres + coords[:, 1] * (1.0 / -yres),
+        ]
+    )
+    return rasterise_rings(
+        np.ascontiguousarray(pixels), offsets, owners, frame.rows, frame.cols
+    )
+
+
+def distance_field(mask: np.ndarray) -> np.ndarray:
+    """Return each cell's distance, in cells, to the nearest cell of ``mask``.
+
+    Distances are between cell centres: 0 inside the shape, and infinite
+    everywhere when the shape is empty. They follow GDAL's proximity
+    algorithm, as ``terra::distance()`` does, which offers each cell only
+    the nearest shape cells found for its neighbours: a few cells come out
+    a fraction of a cell further than the exact Euclidean distance.
+    """
+    mask = np.asarray(mask, dtype=bool)
+    if not mask.any():
+        return np.full(mask.shape, np.inf)
+    if mask.all():
+        return np.zeros(mask.shape)
+    return proximity(np.ascontiguousarray(mask))

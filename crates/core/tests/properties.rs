@@ -1,5 +1,7 @@
 //! Property-based tests (Hegel).
 
+use aquarelle_core::kernels::{Paint, Wash, r_pow};
+use aquarelle_core::raster::{proximity, rasterise};
 use aquarelle_core::rrng::RRng;
 use aquarelle_core::simplex::{Fbm, Simplex, grid};
 use hegel::TestCase;
@@ -199,4 +201,280 @@ fn grid_samples_columns_as_x(tc: TestCase) {
             assert_eq!(g[i * cols + j], want);
         }
     }
+}
+
+// ---- Rasterisation -----------------------------------------------------
+
+/// Even-odd test of cell `col`'s centre on the line `py`, by counting the
+/// edges that cross that line at or before the cell. An edge covers
+/// `[ymin, ymax)`, and a crossing at `x` counts from cell `floor(x + 0.5)`:
+/// GDAL's rule, in which the sum rounds, so a crossing up to an ulp left of
+/// a centre can count as on it.
+fn inside_even_odd(rings: &[Vec<(f64, f64)>], col: usize, py: f64) -> bool {
+    let mut inside = false;
+    for ring in rings {
+        let n = ring.len();
+        for i in 0..n {
+            let (xa, ya) = ring[if i == 0 { n - 1 } else { i - 1 }];
+            let (xb, yb) = ring[i];
+            let (y1, y2, x1, x2) = if ya < yb {
+                (ya, yb, xa, xb)
+            } else {
+                (yb, ya, xb, xa)
+            };
+            if y1 == y2 || !(py >= y1 && py < y2) {
+                continue;
+            }
+            let x = (py - y1) * (x2 - x1) / (y2 - y1) + x1;
+            if (x + 0.5).floor() <= col as f64 {
+                inside = !inside;
+            }
+        }
+    }
+    inside
+}
+
+fn ring(tc: &TestCase, rows: usize, cols: usize) -> Vec<(f64, f64)> {
+    let n = tc.draw(gs::integers::<usize>().min_value(3).max_value(9));
+    (0..n)
+        .map(|_| {
+            let x = tc.draw(
+                gs::floats::<f64>()
+                    .min_value(-3.0)
+                    .max_value(cols as f64 + 3.0),
+            );
+            let y = tc.draw(
+                gs::floats::<f64>()
+                    .min_value(-3.0)
+                    .max_value(rows as f64 + 3.0),
+            );
+            // A vertex on a row's centre line makes a horizontal edge there,
+            // which GDAL fills by its own rule; that case is pinned elsewhere.
+            tc.assume((y - y.floor() - 0.5).abs() > 1e-9);
+            (x, y)
+        })
+        .collect()
+}
+
+/// A cell is filled exactly when its centre is inside the feature by the
+/// even-odd rule, for any rings (self-intersecting or not).
+#[hegel::test(test_cases = 3000)]
+fn rasterise_fills_cells_whose_centres_are_inside(tc: TestCase) {
+    let rows = tc.draw(gs::integers::<usize>().min_value(1).max_value(12));
+    let cols = tc.draw(gs::integers::<usize>().min_value(1).max_value(12));
+    let k = tc.draw(gs::integers::<usize>().min_value(1).max_value(3));
+    let rings: Vec<_> = (0..k).map(|_| ring(&tc, rows, cols)).collect();
+    let mask = rasterise(std::slice::from_ref(&rings), rows, cols).unwrap();
+    for r in 0..rows {
+        for c in 0..cols {
+            let want = inside_even_odd(&rings, c, r as f64 + 0.5);
+            assert_eq!(mask[r * cols + c], want, "cell ({r}, {c})");
+        }
+    }
+}
+
+/// Features are filled one by one, so the result is their union.
+#[hegel::test(test_cases = 1000)]
+fn rasterise_is_union_of_features(tc: TestCase) {
+    let rows = tc.draw(gs::integers::<usize>().min_value(1).max_value(10));
+    let cols = tc.draw(gs::integers::<usize>().min_value(1).max_value(10));
+    let a = vec![ring(&tc, rows, cols)];
+    let b = vec![ring(&tc, rows, cols)];
+    let both = rasterise(&[a.clone(), b.clone()], rows, cols).unwrap();
+    let (ma, mb) = (
+        rasterise(&[a], rows, cols).unwrap(),
+        rasterise(&[b], rows, cols).unwrap(),
+    );
+    for i in 0..rows * cols {
+        assert_eq!(both[i], ma[i] || mb[i]);
+    }
+}
+
+/// A horizontal edge on a centre line, drawn right to left, fills the cells
+/// whose centres it spans; drawn left to right, it does not (GDAL's rule).
+#[test]
+fn rasterise_horizontal_edge_rule() {
+    // A degenerate ring that runs along row 1's centre line and back.
+    let there_and_back = vec![vec![(0.2, 1.5), (3.7, 1.5)]];
+    let mask = rasterise(&[there_and_back], 3, 5).unwrap();
+    let row1: Vec<bool> = mask[5..10].to_vec();
+    assert_eq!(row1, vec![true, true, true, true, false]);
+    assert!(mask[..5].iter().chain(&mask[10..]).all(|&v| !v));
+}
+
+// ---- Proximity ---------------------------------------------------------
+
+fn mask(tc: &TestCase) -> (Vec<bool>, usize, usize) {
+    let rows = tc.draw(gs::integers::<usize>().min_value(1).max_value(20));
+    let cols = tc.draw(gs::integers::<usize>().min_value(1).max_value(20));
+    let p = tc.draw(gs::floats::<f64>().min_value(0.0).max_value(0.5));
+    let cells = (0..rows * cols)
+        .map(|_| tc.draw(gs::floats::<f64>().min_value(0.0).max_value(1.0)) < p)
+        .collect();
+    (cells, rows, cols)
+}
+
+fn targets(mask: &[bool], cols: usize) -> Vec<(i64, i64)> {
+    (0..mask.len())
+        .filter(|&i| mask[i])
+        .map(|i| ((i % cols) as i64, (i / cols) as i64))
+        .collect()
+}
+
+/// Every proximity is the `f32` distance to an actual target cell, no less
+/// than the exact nearest distance, and 0 exactly on targets.
+#[hegel::test(test_cases = 2000)]
+fn proximity_is_distance_to_some_target(tc: TestCase) {
+    let (m, rows, cols) = mask(&tc);
+    let t = targets(&m, cols);
+    tc.assume(!t.is_empty());
+    let prox = proximity(&m, rows, cols).unwrap();
+    for i in 0..rows * cols {
+        let (x, y) = ((i % cols) as i64, (i / cols) as i64);
+        let d = prox[i].expect("every cell is reached when there is a target");
+        let dists: Vec<f32> = t
+            .iter()
+            .map(|&(tx, ty)| (((tx - x).pow(2) + (ty - y).pow(2)) as f64).sqrt() as f32)
+            .collect();
+        let exact = dists.iter().copied().fold(f32::INFINITY, f32::min);
+        assert!(dists.contains(&d), "cell {i}: {d} is no target's distance");
+        assert!(d >= exact, "cell {i}: {d} < {exact}");
+        assert_eq!(d == 0.0, m[i]);
+    }
+}
+
+/// With no target, no cell is reached.
+#[hegel::test(test_cases = 200)]
+fn proximity_without_targets_reaches_nothing(tc: TestCase) {
+    let rows = tc.draw(gs::integers::<usize>().max_value(20));
+    let cols = tc.draw(gs::integers::<usize>().max_value(20));
+    let prox = proximity(&vec![false; rows * cols], rows, cols).unwrap();
+    assert!(prox.iter().all(Option::is_none));
+}
+
+/// A single target gives the exact distance: nothing nearer can be missed.
+#[hegel::test(test_cases = 1000)]
+fn proximity_to_one_target_is_exact(tc: TestCase) {
+    let rows = tc.draw(gs::integers::<usize>().min_value(1).max_value(30));
+    let cols = tc.draw(gs::integers::<usize>().min_value(1).max_value(30));
+    let at = tc.draw(gs::integers::<usize>().max_value(rows * cols - 1));
+    let mut m = vec![false; rows * cols];
+    m[at] = true;
+    let (tx, ty) = ((at % cols) as i64, (at / cols) as i64);
+    let prox = proximity(&m, rows, cols).unwrap();
+    for (i, &d) in prox.iter().enumerate() {
+        let (x, y) = ((i % cols) as i64, (i / cols) as i64);
+        let want = (((tx - x).pow(2) + (ty - y).pow(2)) as f64).sqrt() as f32;
+        assert_eq!(d, Some(want));
+    }
+}
+
+// ---- Paint and wash kernels --------------------------------------------
+
+fn unit() -> impl hegel::generators::PrintableGenerator<f64> {
+    gs::floats::<f64>().min_value(-1.0).max_value(1.0)
+}
+
+fn paint(tc: &TestCase) -> Paint {
+    Paint {
+        alpha: tc.draw(gs::floats::<f64>().min_value(0.0).max_value(1.0)),
+        pooling: tc.draw(gs::floats::<f64>().min_value(0.0).max_value(5.0)),
+        rim: tc.draw(gs::floats::<f64>().min_value(0.0).max_value(5.0)),
+        rim_width: tc.draw(gs::floats::<f64>().min_value(1e-6).max_value(1e3)),
+        wobble: tc.draw(gs::floats::<f64>().min_value(0.0).max_value(100.0)),
+        granulation: tc.draw(gs::floats::<f64>().min_value(0.0).max_value(5.0)),
+    }
+}
+
+fn wash(tc: &TestCase) -> Wash {
+    Wash {
+        width: tc.draw(gs::floats::<f64>().min_value(1e-6).max_value(1e4)),
+        alpha: tc.draw(gs::floats::<f64>().min_value(0.0).max_value(1.0)),
+        fade: tc.draw(gs::floats::<f64>().min_value(1e-3).max_value(10.0)),
+        roughness: tc.draw(gs::floats::<f64>().min_value(0.0).max_value(1.0)),
+        granulation: tc.draw(gs::floats::<f64>().min_value(0.0).max_value(5.0)),
+    }
+}
+
+fn distance() -> impl hegel::generators::PrintableGenerator<f64> {
+    gs::floats::<f64>().min_value(0.0).allow_nan(false)
+}
+
+/// Paint opacity lies in [0, 1] for any distances (including infinite) and
+/// noise in [-1, 1].
+#[hegel::test(test_cases = 5000)]
+fn paint_alpha_is_an_opacity(tc: TestCase) {
+    let p = paint(&tc);
+    let (out, inside) = if tc.draw(gs::booleans()) {
+        (tc.draw(distance()), 0.0)
+    } else {
+        (0.0, tc.draw(distance()))
+    };
+    let a = p.alpha(
+        out,
+        inside,
+        tc.draw(unit()),
+        tc.draw(unit()),
+        tc.draw(unit()),
+    );
+    assert!((0.0..=1.0).contains(&a), "{a}");
+}
+
+/// Paint stops a cell or more beyond its edge.
+#[hegel::test(test_cases = 3000)]
+fn paint_is_clear_beyond_its_edge(tc: TestCase) {
+    let p = paint(&tc);
+    let (edge, pool, grain) = (tc.draw(unit()), tc.draw(unit()), tc.draw(unit()));
+    let out = tc.draw(distance());
+    tc.assume(out + p.wobble * edge >= 1.0);
+    assert_eq!(p.alpha(out, 0.0, edge, pool, grain), 0.0);
+}
+
+/// Deep inside, with flat noise and no rim, paint has its typical opacity.
+#[hegel::test(test_cases = 2000)]
+fn paint_deep_inside_is_alpha(tc: TestCase) {
+    let mut p = paint(&tc);
+    p.rim = 0.0;
+    let inside = tc.draw(gs::floats::<f64>().min_value(1.0).allow_nan(false));
+    assert_eq!(p.alpha(0.0, inside, 0.0, 0.0, 0.0), p.alpha);
+}
+
+/// Wash opacity lies in [0, 1].
+#[hegel::test(test_cases = 5000)]
+fn wash_alpha_is_an_opacity(tc: TestCase) {
+    let w = wash(&tc);
+    let a = w.alpha(tc.draw(distance()), tc.draw(unit()), tc.draw(unit()));
+    assert!((0.0..=1.0).contains(&a), "{a}");
+}
+
+/// A wash never darkens further from the shape.
+#[hegel::test(test_cases = 5000)]
+fn wash_fades_with_distance(tc: TestCase) {
+    let w = wash(&tc);
+    let (reach, grain) = (tc.draw(unit()), tc.draw(unit()));
+    let a = tc.draw(distance());
+    let b = tc.draw(distance());
+    let (near, far) = if a <= b { (a, b) } else { (b, a) };
+    assert!(w.alpha(near, reach, grain) >= w.alpha(far, reach, grain));
+}
+
+/// At the shape's edge, with flat noise, a wash has its peak opacity; at
+/// its full reach and beyond, none.
+#[hegel::test(test_cases = 3000)]
+fn wash_runs_from_alpha_to_clear(tc: TestCase) {
+    let w = wash(&tc);
+    assert_eq!(w.alpha(0.0, 0.0, 0.0), w.alpha);
+    let reach = tc.draw(unit());
+    let beyond = tc.draw(gs::floats::<f64>().min_value(1.0).max_value(1e6));
+    let local = (w.width * (1.0 + w.roughness * reach)).max(f64::EPSILON);
+    assert_eq!(w.alpha(local * beyond, reach, tc.draw(unit())), 0.0);
+}
+
+/// R's `^` squares exactly and treats `x ^ 0` and `1 ^ y` as 1.
+#[hegel::test(test_cases = 2000)]
+fn r_pow_special_cases(tc: TestCase) {
+    let x = tc.draw(finite());
+    assert_eq!(r_pow(x, 2.0).to_bits(), (x * x).to_bits());
+    assert_eq!(r_pow(x, 0.0), 1.0);
+    assert_eq!(r_pow(1.0, tc.draw(finite())), 1.0);
 }

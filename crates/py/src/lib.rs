@@ -1,9 +1,11 @@
 //! Python bindings for aquarelle-core.
 
+use aquarelle_core::kernels::{Paint, Wash};
+use aquarelle_core::raster::{Feature, proximity as gdal_proximity, rasterise};
 use aquarelle_core::rrng::RRng;
 use aquarelle_core::simplex::{Fbm, Simplex, grid};
 use numpy::ndarray::Array2;
-use numpy::{IntoPyArray, PyArray1, PyArray2, PyReadonlyArray1};
+use numpy::{IntoPyArray, PyArray1, PyArray2, PyReadonlyArray1, PyReadonlyArray2};
 use pyo3::exceptions::{PyMemoryError, PyValueError};
 use pyo3::prelude::*;
 
@@ -133,10 +135,197 @@ fn simplex_points<'py>(
     Ok(values.into_pyarray(py))
 }
 
+/// Rasterise polygons by cell centre, as ``terra::rasterize()`` does.
+///
+/// ``coords`` holds every ring's points in pixel/line space (x right, y
+/// down), ``ring_offsets`` the start of each ring in ``coords`` plus the end,
+/// and ``ring_feature`` the feature each ring belongs to, in ascending order.
+/// Rings of one feature are filled together by the even-odd rule.
+#[pyfunction]
+fn rasterise_rings<'py>(
+    py: Python<'py>,
+    coords: PyReadonlyArray2<'py, f64>,
+    ring_offsets: PyReadonlyArray1<'py, i64>,
+    ring_feature: PyReadonlyArray1<'py, i64>,
+    rows: usize,
+    cols: usize,
+) -> PyResult<Bound<'py, PyArray2<bool>>> {
+    let coords = coords.as_array();
+    let (offsets, owners) = (ring_offsets.as_slice()?, ring_feature.as_slice()?);
+    if coords.ncols() != 2 {
+        return Err(PyValueError::new_err("coords must have two columns"));
+    }
+    if offsets.len() != owners.len() + 1 {
+        return Err(PyValueError::new_err(
+            "ring_offsets must have one more entry than ring_feature",
+        ));
+    }
+    let n = coords.nrows() as i64;
+    if offsets.windows(2).any(|w| w[0] > w[1])
+        || offsets.first().is_some_and(|&o| o < 0)
+        || offsets.last().is_some_and(|&o| o > n)
+    {
+        return Err(PyValueError::new_err(
+            "ring_offsets must rise within coords",
+        ));
+    }
+    if owners.windows(2).any(|w| w[0] > w[1]) {
+        return Err(PyValueError::new_err(
+            "ring_feature must be in ascending order",
+        ));
+    }
+    check_cells(rows, cols)?;
+    let mut features: Vec<Feature> = Vec::new();
+    let mut current: Option<i64> = None;
+    for (k, &owner) in owners.iter().enumerate() {
+        let ring: Vec<(f64, f64)> = (offsets[k]..offsets[k + 1])
+            .map(|i| (coords[[i as usize, 0]], coords[[i as usize, 1]]))
+            .collect();
+        if current == Some(owner) {
+            features.last_mut().expect("a feature is open").push(ring);
+        } else {
+            features.push(vec![ring]);
+            current = Some(owner);
+        }
+    }
+    let mask = py
+        .detach(|| rasterise(&features, rows, cols))
+        .map_err(|e| PyMemoryError::new_err(e.to_string()))?;
+    let array = Array2::from_shape_vec((rows, cols), mask)
+        .map_err(|e| PyValueError::new_err(e.to_string()))?;
+    Ok(array.into_pyarray(py))
+}
+
+/// Refuse grids whose cell count does not fit in memory's address space.
+fn check_cells(rows: usize, cols: usize) -> PyResult<usize> {
+    rows.checked_mul(cols)
+        .filter(|&n| n <= isize::MAX as usize)
+        .ok_or_else(|| PyMemoryError::new_err("grid is too large"))
+}
+
+/// Distance from each cell to the nearest ``True`` cell of ``mask``, in
+/// cells, as GDAL's proximity algorithm measures it; NaN where unreached.
+#[pyfunction]
+fn proximity<'py>(
+    py: Python<'py>,
+    mask: PyReadonlyArray2<'py, bool>,
+) -> PyResult<Bound<'py, PyArray2<f64>>> {
+    let (rows, cols) = mask.as_array().dim();
+    check_cells(rows, cols)?;
+    let cells: Vec<bool> = mask.as_array().iter().copied().collect();
+    let dist = py
+        .detach(|| gdal_proximity(&cells, rows, cols))
+        .map_err(|e| PyMemoryError::new_err(e.to_string()))?;
+    let values = dist
+        .into_iter()
+        .map(|d| d.map_or(f64::NAN, f64::from))
+        .collect();
+    let array = Array2::from_shape_vec((rows, cols), values)
+        .map_err(|e| PyValueError::new_err(e.to_string()))?;
+    Ok(array.into_pyarray(py))
+}
+
+/// Refuse arrays whose shapes differ from the first.
+fn same_shape(arrays: &[&PyReadonlyArray2<'_, f64>]) -> PyResult<(usize, usize)> {
+    let dim = arrays[0].as_array().dim();
+    if arrays.iter().any(|a| a.as_array().dim() != dim) {
+        return Err(PyValueError::new_err("arrays must all have the same shape"));
+    }
+    Ok(dim)
+}
+
+/// Opacity of a painted fill, cell by cell, from distances outside and
+/// inside the shape and the edge, pool and grain noise.
+#[pyfunction]
+#[allow(clippy::too_many_arguments)]
+fn paint_kernel<'py>(
+    py: Python<'py>,
+    outside: PyReadonlyArray2<'py, f64>,
+    inside: PyReadonlyArray2<'py, f64>,
+    edge: PyReadonlyArray2<'py, f64>,
+    pool: PyReadonlyArray2<'py, f64>,
+    grain: PyReadonlyArray2<'py, f64>,
+    alpha: f64,
+    pooling: f64,
+    rim: f64,
+    rim_width: f64,
+    wobble: f64,
+    granulation: f64,
+) -> PyResult<Bound<'py, PyArray2<f64>>> {
+    let dim = same_shape(&[&outside, &inside, &edge, &pool, &grain])?;
+    let paint = Paint {
+        alpha,
+        pooling,
+        rim,
+        rim_width,
+        wobble,
+        granulation,
+    };
+    let (o, i, e, p, g) = (
+        outside.as_array(),
+        inside.as_array(),
+        edge.as_array(),
+        pool.as_array(),
+        grain.as_array(),
+    );
+    let values: Vec<f64> = py.detach(|| {
+        o.iter()
+            .zip(i.iter())
+            .zip(e.iter())
+            .zip(p.iter())
+            .zip(g.iter())
+            .map(|((((&o, &i), &e), &p), &g)| paint.alpha(o, i, e, p, g))
+            .collect()
+    });
+    let array =
+        Array2::from_shape_vec(dim, values).map_err(|e| PyValueError::new_err(e.to_string()))?;
+    Ok(array.into_pyarray(py))
+}
+
+/// Opacity of a wash, cell by cell, from distances to the shape and the
+/// reach and grain noise.
+#[pyfunction]
+#[allow(clippy::too_many_arguments)]
+fn wash_kernel<'py>(
+    py: Python<'py>,
+    distance: PyReadonlyArray2<'py, f64>,
+    reach: PyReadonlyArray2<'py, f64>,
+    grain: PyReadonlyArray2<'py, f64>,
+    width: f64,
+    alpha: f64,
+    fade: f64,
+    roughness: f64,
+    granulation: f64,
+) -> PyResult<Bound<'py, PyArray2<f64>>> {
+    let dim = same_shape(&[&distance, &reach, &grain])?;
+    let wash = Wash {
+        width,
+        alpha,
+        fade,
+        roughness,
+        granulation,
+    };
+    let (d, r, g) = (distance.as_array(), reach.as_array(), grain.as_array());
+    let values: Vec<f64> = py.detach(|| {
+        d.iter()
+            .zip(r.iter())
+            .zip(g.iter())
+            .map(|((&d, &r), &g)| wash.alpha(d, r, g))
+            .collect()
+    });
+    let array =
+        Array2::from_shape_vec(dim, values).map_err(|e| PyValueError::new_err(e.to_string()))?;
+    Ok(array.into_pyarray(py))
+}
+
 #[pymodule]
 fn _core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<RRandom>()?;
     m.add_function(wrap_pyfunction!(simplex_grid, m)?)?;
     m.add_function(wrap_pyfunction!(simplex_points, m)?)?;
+    m.add_function(wrap_pyfunction!(rasterise_rings, m)?)?;
+    m.add_function(wrap_pyfunction!(proximity, m)?)?;
+    m.add_function(wrap_pyfunction!(paint_kernel, m)?)?;
+    m.add_function(wrap_pyfunction!(wash_kernel, m)?)?;
     Ok(())
 }
