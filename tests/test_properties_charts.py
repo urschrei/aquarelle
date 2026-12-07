@@ -1,5 +1,7 @@
 """Properties of the statistics and shapes of charts (Hypothesis)."""
 
+import itertools
+
 import matplotlib as mpl
 import matplotlib.pyplot as plt
 import numpy as np
@@ -77,8 +79,10 @@ def test_densities_are_positive_and_hold_at_most_one(x, adjust):
 @given(samples(max_size=40), st.floats(0.1, 10))
 def test_equal_weights_are_no_weights(x, w):
     assume(spread(x))
+    want = _stats.kde(x)[1]
+    # The FFT's rounding is a few units in the last place of the peak.
     np.testing.assert_allclose(
-        _stats.kde(x, np.full(len(x), w))[1], _stats.kde(x)[1], rtol=1e-12, atol=1e-300
+        _stats.kde(x, np.full(len(x), w))[1], want, rtol=0, atol=1e-13 * want.max()
     )
 
 
@@ -148,3 +152,41 @@ def test_areas_measure_their_integrals(x, data):
         assert area._shapes[0].area == pytest.approx(want, rel=1e-9, abs=1e-6)
     finally:
         plt.close(fig)
+
+
+@given(
+    st.lists(st.integers(-50, 50).map(lambda i: i / 4), min_size=2, max_size=12),
+    st.data(),
+    st.booleans(),
+)
+def test_stacked_areas_tile_without_overlap(x, data, reverse):
+    # Areas on shared positions, some missing: as ggplot2 stacks them, at
+    # each position they cover from the sum of the negatives to the sum of
+    # the positives, each once.
+    x = np.array(x)
+    k = data.draw(st.integers(2, 4))
+    series = []
+    for _ in range(k):
+        y = data.draw(
+            arrays(np.float64, len(x), elements=st.integers(-20, 20).map(float))
+        )
+        keep = data.draw(arrays(bool, len(x)))
+        series.append((x[keep], y[keep]))
+    stacked = _stats.stack_areas(_stats.align_areas(series), reverse=reverse)
+    spans = {}
+    for area in stacked:
+        if area is None:
+            continue
+        at, lo, hi = area
+        assert (lo <= hi).all()
+        for p, a, b in zip(at, lo, hi, strict=True):
+            spans.setdefault(p, []).append((a, b))
+    for here in spans.values():
+        here.sort()
+        tol = 1e-9 * max(1.0, *(abs(v) for span in here for v in span))
+        # None overlaps another, and they leave no gap, about 0.
+        for (_, top), (bottom, _) in itertools.pairwise(here):
+            assert bottom >= top - tol
+        lo, hi = here[0][0], max(b for _, b in here)
+        assert lo <= tol and hi >= -tol
+        assert sum(b - a for a, b in here) == pytest.approx(hi - lo, abs=tol)

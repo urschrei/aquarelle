@@ -573,6 +573,10 @@ key_smooth <- draw_key_smooth_watercolor(
 for (i in 1:2) {
   save_children(sprintf("key_smooth_%d", i), grid::makeContent(key_smooth$children[[i]]))
 }
+save_children("key_line", grid::makeContent(draw_key_line_watercolor(
+  data.frame(colour = "#4E9DB5", alpha = 0.7, linewidth = 1.2),
+  list(brush = brush_settings(seed = 8, dpi = 300)), NULL
+)))
 grid::popViewport()
 grDevices::dev.off()
 
@@ -602,10 +606,61 @@ manifest$stats <- list(
   loess = list(span = 0.6, level = 0.95, fit = lo_fit$fit, lwr = lo_fit$fit - lo_ci, upr = lo_fit$fit + lo_ci)
 )
 
+# loess past 500 points, where R still computes the trace exactly, and on
+# ties, where it warns and carries on.
+set.seed(7)
+big_x <- stats::runif(600, 0, 10)
+big_y <- sin(big_x) + stats::rnorm(600, 0, 0.3)
+big_at <- seq(min(big_x), max(big_x), length.out = 80)
+big_fit <- stats::predict(stats::loess(big_y ~ big_x), data.frame(big_x = big_at), se = TRUE)
+big_ci <- big_fit$se.fit * stats::qt(0.95 / 2 + 0.5, big_fit$df)
+ties_x <- c(1, 1, 1, 2, 2, 2, 3, 3, 3, 4)
+ties_y <- sin(ties_x) + (0:9) / 10
+ties_at <- seq(1, 4, length.out = 80)
+ties_fit <- suppressWarnings(
+  stats::predict(stats::loess(ties_y ~ ties_x), data.frame(ties_x = ties_at))
+)
+manifest$stats$loess_big <- list(
+  x = big_x, y = big_y, at = big_at, fit = big_fit$fit,
+  lwr = big_fit$fit - big_ci, upr = big_fit$fit + big_ci
+)
+manifest$stats$loess_ties <- list(x = ties_x, y = ties_y, at = ties_at, fit = ties_fit)
+
+# Areas and bars as ggplot2 stacks them: areas that cross 0, one with a
+# missing value, one narrower with two values at one position; bars at
+# shared positions, and counted bars, whose width counts 0 as a position.
+areas <- data.frame(
+  x = c(1, 2, 3, 4, 5, 1, 2, 3, 4, 5, 2, 3, 3, 4),
+  y = c(1, 3, -2, 2, 1, 2, NA, 1, 3, 2, 1, 2, 4, 1),
+  g = rep(c("a", "b", "c"), c(5, 5, 4))
+)
+stacked <- suppressWarnings(ggplot2::layer_data(
+  ggplot2::ggplot(areas, ggplot2::aes(x, y, fill = g)) + ggplot2::geom_area()
+))
+manifest$areas <- lapply(1:3, \(i) {
+  given <- areas[areas$g == c("a", "b", "c")[[i]] & !is.na(areas$y), ]
+  got <- stacked[stacked$group == i, ]
+  list(x = given$x, y = given$y, at = got$x, ymin = got$ymin, ymax = got$ymax)
+})
+bars <- data.frame(x = c(1, 1, 2, 1, 1), y = c(2, -1, 3, 1, -2))
+stacked <- ggplot2::layer_data(ggplot2::ggplot(bars, ggplot2::aes(x, y)) + ggplot2::geom_col())
+counted <- ggplot2::layer_data(
+  ggplot2::ggplot(data.frame(x = c(0.5, 3, 3, 4.5)), ggplot2::aes(x)) + ggplot2::geom_bar()
+)
+manifest$bars <- list(
+  x = bars$x, y = bars$y, xmin = stacked$xmin, xmax = stacked$xmax,
+  ymin = stacked$ymin, ymax = stacked$ymax,
+  counted = list(
+    x = c(0.5, 3, 3, 4.5), at = counted$x, count = counted$count,
+    xmin = counted$xmin, xmax = counted$xmax
+  )
+)
+
 manifest$versions <- list(
   R = R.version.string,
   ambient = as.character(packageVersion("ambient")),
   terra = as.character(packageVersion("terra")),
-  sf = as.character(packageVersion("sf"))
+  sf = as.character(packageVersion("sf")),
+  ggplot2 = as.character(packageVersion("ggplot2"))
 )
 jsonlite::write_json(manifest, file.path(out, "manifest.json"), auto_unbox = TRUE, digits = I(17), pretty = TRUE)
