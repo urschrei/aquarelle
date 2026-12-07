@@ -3,7 +3,8 @@
 # Usage: Rscript scripts/r-fixtures.R PATH/TO/ggwatercolor tests/fixtures/r
 #
 # Needs R >= 4.3 with ambient, cli, jsonlite, rlang, sf, terra and withr.
-# Sources ggwatercolor's engine files directly, so ggplot2 is not needed.
+# Sources ggwatercolor's engine files directly, so ggplot2 and S7 are not
+# needed.
 # Each array is written as gzipped little-endian float64 in row-major
 # order; manifest.json records shapes and versions.
 
@@ -15,9 +16,13 @@ dir.create(out, recursive = TRUE, showWarnings = FALSE)
 
 for (f in c(
   "utils.R", "noise.R", "distance.R", "colour.R", "paint.R", "paint-grob.R",
-  "wash.R", "wash-grob.R", "brush.R", "hachure.R"
+  "paint-settings.R", "wash.R", "wash-grob.R", "brush.R", "hachure.R"
 )) {
   source(file.path(src, "R", f))
+}
+# element-paper.R needs S7 for its theme element; only paper_raster() is used.
+for (e in parse(file.path(src, "R", "element-paper.R"))) {
+  if (is.call(e) && identical(e[[2]], as.name("paper_raster"))) eval(e)
 }
 
 manifest <- list()
@@ -264,6 +269,69 @@ for (channel in 1:4) {
   save_array(sprintf("multiply_rgba_%d", channel), matrix(rgba[channel, ], nrow = dims[[1]], byrow = TRUE))
 }
 manifest$multiply <- list(rows = blended$rows, cols = blended$cols)
+
+# ---- Grobs: what is drawn for a panel of known size ---------------------
+
+# Each child raster is saved as rows x (4 * cols) RGBA bytes, with its frame
+# in mm from the panel's bottom left.
+save_children <- function(name, grob) {
+  kids <- grob$children
+  frames <- list()
+  for (k in seq_along(kids)) {
+    kid <- kids[[k]]
+    rgba <- grDevices::col2rgb(kid$raster, alpha = TRUE)
+    dims <- dim(kid$raster)
+    save_array(
+      sprintf("%s_%d", name, k),
+      matrix(as.vector(rgba), nrow = dims[[1]], byrow = TRUE)
+    )
+    frames[[k]] <- list(
+      x = as.numeric(kid$x), y = as.numeric(kid$y),
+      width = as.numeric(kid$width), height = as.numeric(kid$height)
+    )
+  }
+  manifest[[name]] <<- list(children = length(kids), frames = frames)
+}
+
+grDevices::pdf(NULL, width = 6, height = 5)
+grid::pushViewport(grid::viewport(width = grid::unit(80, "mm"), height = grid::unit(60, "mm")))
+panel_mm <- c(
+  grid::convertWidth(grid::unit(1, "npc"), "mm", valueOnly = TRUE),
+  grid::convertHeight(grid::unit(1, "npc"), "mm", valueOnly = TRUE)
+)
+manifest$panel_mm <- panel_mm
+# The fixture shapes, scaled into npc of a 45 x 35 area.
+npc <- c(shapes, land) * diag(c(1 / 45, 1 / 35))
+manifest$npc_wkt <- sf::st_as_text(npc, digits = 17)
+fills <- c("#B9794F", "#4E9DB5", "#B9794F")
+
+grob_cases <- list(
+  paint_over = list(by = "feature", blend = "over", monochrome = FALSE, seed = 1929, dpi = 150),
+  paint_multiply = list(by = "fill", blend = "multiply", monochrome = FALSE, seed = 7, dpi = 120),
+  paint_grey = list(by = "feature", blend = "over", monochrome = TRUE, seed = 11, dpi = 100)
+)
+for (case in names(grob_cases)) {
+  k <- grob_cases[[case]]
+  settings <- do.call(paint_settings, k)
+  g <- paint_grob(npc, fill = fills, alpha = c(0.5, 0.6, 0.5), settings = settings)
+  save_children(case, grid::makeContent(g))
+  manifest[[case]]$settings <- k
+}
+
+wash_settings <- list(
+  width = 3, direction = "both", mask_tolerance = 0.5, monochrome = FALSE,
+  fade = 1.6, roughness = 0.6, reach_size = 5, granulation = 0.5,
+  grain_size = 0.25, dpi = 120, seed = 1929
+)
+g <- wash_grob(npc[1:2], fill = c("#4E9DB5", "#D9B25A"), alpha = c(0.75, 0.6),
+               settings = wash_settings, mask = npc[3])
+save_children("wash_grob", grid::makeContent(g))
+manifest$wash_grob$settings <- wash_settings
+grDevices::dev.off()
+
+paper <- paper_raster(c(37, 52), colour = "#F4F3ED", texture = 0.3, grain_size = 2.5, seed = 4)
+rgba <- grDevices::col2rgb(paper, alpha = TRUE)
+save_array("paper_raster", matrix(as.vector(rgba), nrow = 37, byrow = TRUE))
 
 # ---- Brush and hachure (for later ports) --------------------------------
 

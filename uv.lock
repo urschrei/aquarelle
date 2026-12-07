@@ -55,6 +55,7 @@ dev = [
     { name = "pytest" },
 ]
 doc = [
+    { name = "geopandas" },
     { name = "sphinx", version = "9.0.4", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.12'" },
     { name = "sphinx", version = "9.1.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version == '3.12.*'" },
     { name = "sphinx", version = "9.2.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.13'" },
@@ -81,6 +82,7 @@ dev = [
     { name = "pytest", specifier = ">=9.0" },
 ]
 doc = [
+    { name = "geopandas", specifier = ">=1.1" },
     { name = "sphinx", specifier = ">=9.0" },
     { name = "sphinx-rtd-theme", specifier = ">=3.1" },
 ]
