@@ -5,7 +5,7 @@ from hypothesis import given, settings
 from hypothesis import strategies as st
 from hypothesis.extra.numpy import arrays
 
-from aquarelle._brush import brush_alpha, densify_path
+from aquarelle._brush import brush_alpha, densify_path, stroke_field
 from aquarelle._r import INTEGER_MAX
 
 paths = arrays(
@@ -64,3 +64,31 @@ def test_densified_points_are_evenly_spaced_unit_tangents(path):
     # The line runs from the first point to the last.
     finite = path[~np.isnan(path).any(axis=1)]
     np.testing.assert_allclose([line.x[0], line.y[0]], finite[0], atol=1e-9)
+
+
+@settings(max_examples=300)
+@given(paths, st.floats(0.5, 6))
+def test_stroke_field_finds_the_nearest_point_within_reach(path, reach):
+    line = densify_path(path, 0.5)
+    if line is None:
+        return
+    field = stroke_field(line, reach)
+    rows, cols = field.d.shape
+    ymax = field.ymin + rows
+    cx = field.xmin + np.arange(cols)[None, :] + 0.5
+    cy = ymax - np.arange(rows)[:, None] - 0.5
+    distances = np.hypot(cx[..., None] - line.x, cy[..., None] - line.y)
+    nearest = distances.min(axis=-1)
+    reached = nearest <= reach
+    np.testing.assert_array_equal(~np.isnan(field.d), reached)
+    np.testing.assert_allclose(field.d[reached], nearest[reached], rtol=1e-12)
+    # s and u come from a nearest point.
+    k = np.flatnonzero(reached.ravel())
+    is_nearest = np.isclose(
+        distances.reshape(-1, len(line.s))[k],
+        nearest.ravel()[k, None],
+        rtol=1e-12,
+        atol=0,
+    )
+    s_ok = (line.s == field.s.ravel()[k, None]) & is_nearest
+    assert s_ok.any(axis=1).all()

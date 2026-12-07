@@ -1,17 +1,9 @@
-"""R's numerics as the brush uses them: outputs equal R's, bit for bit."""
+"""R's numerics as the brush uses them: ``seq`` equals R's; interpolation is
+within rounding of R's."""
 
 import numpy as np
-import pytest
 
-from aquarelle import _rstats
-from aquarelle._rstats import (
-    approx,
-    long_double_add,
-    long_double_cumsum,
-    r_mean,
-    seq_by,
-    spline,
-)
+from aquarelle._rstats import approx, seq_by, spline
 
 
 def vec(values) -> np.ndarray:
@@ -22,14 +14,6 @@ def vec(values) -> np.ndarray:
     )
 
 
-@pytest.fixture(params=["native", "exact"])
-def long_double(request, monkeypatch):
-    """Run with NumPy's long double, and with the exact fallback."""
-    if request.param == "native" and not _rstats.NATIVE_LONG_DOUBLE:
-        pytest.skip("NumPy's long double is not x87 extended precision here")
-    monkeypatch.setattr(_rstats, "NATIVE_LONG_DOUBLE", request.param == "native")
-
-
 def test_seq_by_matches_r(meta):
     for k in meta["seq_cases"]:
         np.testing.assert_array_equal(
@@ -37,16 +21,22 @@ def test_seq_by_matches_r(meta):
         )
 
 
-@pytest.mark.usefixtures("long_double")
+def close(got, want):
+    np.testing.assert_allclose(
+        got, want, rtol=1e-12, atol=1e-12 * np.nanmax(np.abs(want))
+    )
+
+
 def test_approx_and_spline_match_r(meta):
-    # Some cases have unsorted or tied x, averaged with R's mean().
+    # Some cases have unsorted or tied x, averaged as R's mean() does.
     for k in meta["approx_cases"]:
         x, y, xout = vec(k["x"]), vec(k["y"]), vec(k["xout"])
-        np.testing.assert_array_equal(approx(x, y, xout), vec(k["linear"]))
-        np.testing.assert_array_equal(spline(x, y, xout), vec(k["spline"]))
+        close(approx(x, y, xout), vec(k["linear"]))
+        close(spline(x, y, xout), vec(k["spline"]))
 
 
 def test_spline_matches_r_at_knots_and_beyond(meta, r):
+    # Without ties, the spline follows R's arithmetic exactly.
     for k in meta["spline_cases"]:
         got = spline(vec(k["x"]), vec(k["y"]), vec(k["xout"]))
         np.testing.assert_array_equal(got, vec(k["out"]))
@@ -54,14 +44,3 @@ def test_spline_matches_r_at_knots_and_beyond(meta, r):
     np.testing.assert_array_equal(
         spline(vec(s["x"]), vec(s["y"]), vec(s["xout"])), r("spline_fmm").ravel()
     )
-
-
-@pytest.mark.usefixtures("long_double")
-def test_long_double_sums_match_r(meta):
-    k = meta["long_double"]
-    np.testing.assert_array_equal(long_double_cumsum(vec(k["terms"])), vec(k["cumsum"]))
-    np.testing.assert_array_equal(
-        long_double_add(vec(k["a"]), vec(k["b"])), vec(k["row_sums"])
-    )
-    got = [r_mean(vec(g)) for g in k["groups"]]
-    np.testing.assert_array_equal(got, vec(k["means"]))

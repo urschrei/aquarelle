@@ -125,47 +125,8 @@ save_array("frame_mask", mask)
 save_array("frame_mask_first", rasterise_shapes(shapes[1], frame))
 save_array("distance_out", distance_field(mask))
 
-# Shapes whose vertices lie on cell edges and on rows of cell centres, where
-# GDAL's ring orientation, its filling of each multipolygon part on its own
-# and its casts to C int decide the cells.
-set.seed(2157)
-half_box <- function(rows, cols, step, ccw) {
-  x0 <- sample(-2:(2 * cols), 1) * step
-  y0 <- sample(-2:(2 * rows), 1) * step
-  x1 <- x0 + sample(1:(2 * cols + 2), 1) * step
-  y1 <- y0 + sample(1:(2 * rows + 2), 1) * step
-  ring <- rbind(c(x0, y0), c(x1, y0), c(x1, y1), c(x0, y1), c(x0, y0))
-  if (ccw) ring else ring[5:1, ]
-}
-half_ring <- function(rows, cols, step) {
-  n <- sample(3:7, 1)
-  k <- 2 * max(rows, cols) + 2
-  ring <- cbind(sample(-2:k, n, TRUE), sample(-2:k, n, TRUE)) * step
-  rbind(ring, ring[1, ])
-}
-raster_cases <- lapply(seq_len(300), function(i) {
-  cell <- sample(c(1, 0.5, 0.25), 1)
-  rows <- sample(2:9, 1)
-  cols <- sample(2:9, 1)
-  fr <- list(cell = cell, dims = c(rows, cols), xmin = 0, xmax = cols * cell, ymin = 0, ymax = rows * cell)
-  step <- cell / 2
-  geoms <- lapply(seq_len(sample(1:3, 1)), function(j) {
-    ring <- if (runif(1) < 0.4) half_box(rows, cols, step, runif(1) < 0.5) else half_ring(rows, cols, step)
-    if (runif(1) < 0.1) ring[, 1] <- ring[, 1] + sample(c(-3e9, 3e9), 1)
-    if (runif(1) < 0.3) {
-      sf::st_multipolygon(list(list(ring), list(half_box(rows, cols, step, runif(1) < 0.5))))
-    } else {
-      sf::st_polygon(list(ring))
-    }
-  })
-  shapes <- sf::st_sfc(geoms)
-  list(frame = fr, wkt = sf::st_as_text(shapes, digits = 17),
-       mask = as.integer(t(rasterise_shapes(shapes, fr))))
-})
-manifest$rasterise_cases <- raster_cases
-
-# prod() multiplies in a long double: keep sizes where that changes the
-# product, and so the capped dpi.
+# prod() multiplies in a long double: sizes where that changes the product,
+# and so the capped dpi in its last bit.
 set.seed(254)
 dpi_cases <- list()
 while (length(dpi_cases) < 200) {
@@ -399,24 +360,6 @@ spline_cases <- lapply(1:5, function(n) {
   list(x = x, y = y, xout = xout, out = stats::spline(x, y, xout = xout)$y)
 })
 manifest$spline_cases <- spline_cases
-
-# Long double sums: magnitudes far apart, where rounding twice matters.
-set.seed(78)
-terms <- runif(400, -1, 1) * 10^sample(-20:20, 400, replace = TRUE)
-a <- runif(300) * 2^sample(-30:30, 300, TRUE)
-b <- runif(300) * 2^sample(-60:0, 300, TRUE) * a
-# Pairs whose exact sum lies a quarter of a long double ulp from a tie
-# between two doubles, so that rounding twice differs from rounding once.
-k <- sample(0:2^20, 200, TRUE)
-e <- 2^sample(-40:40, 200, TRUE)
-a <- c(a, (1 + k * 2^-52) * e)
-b <- c(b, sample(c(-1, 1), 200, TRUE) * (2^-53 + sample(c(-1, 1), 200, TRUE) * 2^-65) * e)
-groups <- lapply(1:40, function(i) runif(sample(2:6, 1)) * 10^sample(-5:300, 1))
-manifest$long_double <- list(
-  terms = terms, cumsum = cumsum(terms),
-  a = a, b = b, row_sums = rowSums(cbind(a, b)),
-  groups = groups, means = vapply(groups, mean, 0)
-)
 
 # ---- Brush and hachure (for later ports) --------------------------------
 

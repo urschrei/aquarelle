@@ -7,9 +7,8 @@ from __future__ import annotations
 
 import numpy as np
 
-from aquarelle._core import wash_kernel
 from aquarelle._noise import grain_field, reach_field
-from aquarelle._paint import check_mask, check_number, session
+from aquarelle._paint import check_mask, check_number, clamp, session
 from aquarelle._raster import Frame, distance_field, rasterise
 
 DIRECTIONS = ("out", "in", "both")
@@ -58,16 +57,9 @@ def wash_alpha(
     reach = reach_field(r, distance.shape, reach_size)
     grain = grain_field(r, distance.shape, grain_size)
 
-    return wash_kernel(
-        np.ascontiguousarray(distance),
-        reach,
-        grain,
-        width,
-        alpha,
-        fade,
-        roughness,
-        granulation,
-    )
+    local = np.maximum(width * (1 + roughness * reach), np.finfo(np.float64).eps)
+    strength = np.maximum(1 - distance / local, 0) ** fade
+    return clamp(alpha * strength * (1 + granulation * grain))
 
 
 def shape_wash_alpha(

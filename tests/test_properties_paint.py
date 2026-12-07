@@ -1,7 +1,6 @@
 """Properties of grids, paint, washes and colour (Hypothesis)."""
 
 import math
-from fractions import Fraction
 
 import numpy as np
 import pytest
@@ -9,10 +8,8 @@ import shapely
 from hypothesis import assume, given
 from hypothesis import strategies as st
 from hypothesis.extra.numpy import arrays
-from scipy.ndimage import distance_transform_edt
 
 from aquarelle._colour import grey_bytes, to_grey
-from aquarelle._rstats import long_double_product as _long_double_product
 from aquarelle._paint import Layer, multiply_layers, paint_alpha, paint_units
 from aquarelle._r import INTEGER_MAX
 from aquarelle._raster import (
@@ -80,31 +77,25 @@ def centres(frame):
     return np.meshgrid(cols, rows)
 
 
-@pytest.mark.filterwarnings("ignore:divide by zero:RuntimeWarning")
 @given(st.data())
 def test_rasterise_marks_cells_whose_centres_are_inside(data):
     frame = data.draw(frames())
-    polygon = data.draw(star_polygons(frame))
+    polygons = data.draw(st.lists(star_polygons(frame), min_size=1, max_size=3))
     x, y = centres(frame)
-    # Away from the boundary, where rounding cannot decide the answer.
-    near = shapely.distance(shapely.points(x, y), polygon.boundary) < 1e-9 * (
-        1 + frame.cell
-    )
-    want = shapely.contains_xy(polygon, x, y)
-    got = rasterise(np.array([polygon]), frame)
-    np.testing.assert_array_equal(got[~near], want[~near])
+    want = np.logical_or.reduce([shapely.contains_xy(p, x, y) for p in polygons])
+    np.testing.assert_array_equal(rasterise(np.array(polygons), frame), want)
 
 
 @given(masks)
-def test_distance_is_zero_on_shape_and_never_below_exact(mask):
+def test_distance_is_to_the_nearest_shape_cell(mask):
     d = distance_field(mask)
     if not mask.any():
         assert np.all(np.isinf(d))
         return
-    assert np.all(d[mask] == 0)
-    assert np.all(d[~mask] >= 1)
-    exact = distance_transform_edt(~mask).astype(np.float32).astype(np.float64)
-    assert np.all(d >= exact)
+    rows, cols = np.indices(mask.shape)
+    tr, tc = np.nonzero(mask)
+    exact = np.hypot(rows[..., None] - tr, cols[..., None] - tc).min(axis=-1)
+    np.testing.assert_allclose(d, exact, rtol=1e-12)
 
 
 @given(masks, r_int)
@@ -263,19 +254,6 @@ def test_window_lies_in_frame_and_covers_bounds(data):
     assert w.xmax >= min(x1 + pad, frame.xmax) - tol
     assert w.ymin <= max(y0 - pad, frame.ymin) + tol
     assert w.ymax >= min(y1 + pad, frame.ymax) - tol
-
-
-@given(st.floats(1e-150, 1e150), st.floats(1e-150, 1e150))
-def test_long_double_product_is_within_an_ulp(a, b):
-    # Rounding through 64 bits, then 53, moves the result at most one ulp
-    # from the correctly rounded product, and only at a near tie.
-    got = _long_double_product(a, b)
-    assert abs(got - a * b) <= math.ulp(a * b)
-    if got != a * b:
-        exact = Fraction(a) * Fraction(b)
-        lo, hi = sorted([got, a * b])
-        mid = (Fraction(lo) + Fraction(hi)) / 2
-        assert abs(exact - mid) <= Fraction(math.ulp(a * b)) / 2**11
 
 
 @pytest.mark.parametrize("bad", [-0.1, 1.1, math.nan, math.inf])

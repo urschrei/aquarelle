@@ -150,3 +150,21 @@ images: no mismatch for inputs in range. Its findings:
    R errors; `cumsum(-0)` gives -0 where R gives +0. Not reachable from the
    brush. Left: the long-double emulation goes in the next change, which
    relaxes parity for numerics to a tolerance.
+
+## Relaxed parity
+
+Noise stays exact; everything built on it is now checked against R within a
+tolerance, using shapely, SciPy and NumPy in place of ports of R's and
+GDAL's arithmetic. Superseded: the GDAL proximity port (9, 11), the libm
+kernels (10), GDAL's rasterisation rules (12 to 15, 22), the long-double
+product and sums (16, 25) and the long-double cases left open in 31.
+
+32. Parity, distances: SciPy's exact distances differ from terra's by up to
+   0.18 cells on the fixture shapes; opacities then differ by more than one
+   8-bit level in under 0.1% of cells, and by at most 0.063. The tests allow
+   0.5% and 0.15, the bound terra's error implies. `dry_cells` differs in 2
+   of 49,082 cells, both at the tolerance's edge.
+33. `test_stroke_field_finds_the_nearest_point_within_reach` (path
+   `[[0, 1], [1, 1]]`, reach 0.5): cells exactly at reach were not reached.
+   SciPy's `distance_upper_bound` is strict; R's test is `<=`. Fixed: the
+   bound is the next float above reach.

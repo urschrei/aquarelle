@@ -1,16 +1,9 @@
-"""Brush strokes: opacities equal R's ``brush_alpha()``, bit for bit."""
-
-import sys
+"""Brush strokes: opacities close to R's ``brush_alpha()``, on the same grid."""
 
 import numpy as np
 import pytest
 
 from aquarelle._brush import brush_alpha
-
-pytestmark = pytest.mark.skipif(
-    not sys.platform.startswith("linux"),
-    reason="R's reference outputs were computed with glibc",
-)
 
 CASES = [
     "defaults",
@@ -32,7 +25,7 @@ def path(values) -> np.ndarray:
     )
 
 
-def test_dry_brush_stroke_matches_r(meta, r):
+def test_dry_brush_stroke_matches_r(meta, r, opacity_close):
     stroke = brush_alpha(
         np.array(meta["brush_path"]),
         9,
@@ -41,7 +34,7 @@ def test_dry_brush_stroke_matches_r(meta, r):
         dry_brush=0.5,
         seed=31,
     )
-    np.testing.assert_array_equal(stroke.alpha, r("brush_alpha"))
+    opacity_close(stroke.alpha, r("brush_alpha"))
     assert (stroke.xmin, stroke.ymin) == (
         meta["brush_alpha"]["xmin"],
         meta["brush_alpha"]["ymin"],
@@ -49,12 +42,12 @@ def test_dry_brush_stroke_matches_r(meta, r):
 
 
 @pytest.mark.parametrize("case", CASES)
-def test_stroke_matches_r(case, meta, r):
+def test_stroke_matches_r(case, meta, r, opacity_close):
     k = meta[f"brush_{case}"]
     args = dict(k["args"])
     width = args.pop("width")
     stroke = brush_alpha(path(k["path"]), width, **args)
-    np.testing.assert_array_equal(stroke.alpha, r(f"brush_{case}"))
+    opacity_close(stroke.alpha, r(f"brush_{case}"))
     assert (stroke.xmin, stroke.ymin) == (k["xmin"], k["ymin"])
 
 

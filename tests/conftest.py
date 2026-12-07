@@ -37,3 +37,28 @@ def r():
 @pytest.fixture
 def meta():
     return manifest()
+
+
+#: How closely opacities follow R's. Distances here are exact; terra's run up
+#: to about 0.27 cells long, which moves the soft edge of paint by half that,
+#: so a cell can differ by up to about 0.15. All but ``OPACITY_SHARE`` of
+#: cells must be within one 8-bit level.
+OPACITY_ATOL = 0.15
+OPACITY_SHARE = 0.005
+
+
+def assert_opacity_close(got, want, scale: float = 1.0):
+    """Assert that opacities are close to R's; ``scale=255`` for 8-bit channels."""
+    got = np.asarray(got, dtype=np.float64) / scale
+    want = np.asarray(want, dtype=np.float64) / scale
+    assert got.shape == want.shape
+    diff = np.abs(got - want)
+    assert np.isnan(got).sum() == np.isnan(want).sum() == np.isnan(diff).sum()
+    diff = diff[~np.isnan(diff)]
+    assert diff.max(initial=0) <= OPACITY_ATOL
+    assert np.mean(diff > 1 / 255 + 1e-12) <= OPACITY_SHARE
+
+
+@pytest.fixture
+def opacity_close():
+    return assert_opacity_close

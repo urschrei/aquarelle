@@ -1,9 +1,9 @@
-"""Artists: the images drawn for a panel equal ggwatercolor's grobs'.
+"""Artists: the images drawn for a panel are close to ggwatercolor's grobs'.
 
-The fixtures come from R's ``makeContent()`` for an 80 x 60 mm panel.
+The fixtures come from R's ``makeContent()`` for an 80 x 60 mm panel. Images
+are compared as they show over white, since the colour of a nearly clear
+cell means little.
 """
-
-import sys
 
 import numpy as np
 import pytest
@@ -12,10 +12,6 @@ import shapely
 from aquarelle._artist import Brush, Paint, Wash
 from aquarelle._paper import paper_raster
 
-pytestmark = pytest.mark.skipif(
-    not sys.platform.startswith("linux"),
-    reason="R's reference outputs were computed with glibc",
-)
 FILLS = ["#B9794F", "#4E9DB5", "#B9794F"]
 
 
@@ -32,11 +28,24 @@ def rgba(r, name):
     return a.reshape(a.shape[0], -1, 4).astype(np.uint8)
 
 
-def assert_images_match(images, name, r, meta):
+def over_white(image):
+    image = np.asarray(image, dtype=np.float64) / 255
+    image[..., :3] = 1 - image[..., 3:] * (1 - image[..., :3])
+    return image
+
+
+@pytest.fixture
+def assert_images_match(opacity_close):
+    return lambda images, name, r, meta: _images_match(
+        images, name, r, meta, opacity_close
+    )
+
+
+def _images_match(images, name, r, meta, opacity_close):
     frames = meta[name]["frames"]
     assert len(images) == meta[name]["children"]
     for k, (image, frame) in enumerate(images, start=1):
-        np.testing.assert_array_equal(image, rgba(r, f"{name}_{k}"))
+        opacity_close(over_white(image), over_white(rgba(r, f"{name}_{k}")))
         want = frames[k - 1]
         assert (frame.xmin, frame.ymin) == (want["x"], want["y"])
         assert frame.xmax - frame.xmin == want["width"]
@@ -44,7 +53,7 @@ def assert_images_match(images, name, r, meta):
 
 
 @pytest.mark.parametrize("case", ["paint_over", "paint_multiply", "paint_grey"])
-def test_paint_images_match_r(case, page, r, meta):
+def test_paint_images_match_r(case, page, r, meta, assert_images_match):
     k = meta[case]["settings"]
     panel, shapes = page
     artist = Paint(
@@ -60,7 +69,7 @@ def test_paint_images_match_r(case, page, r, meta):
     assert_images_match(artist._images(panel, shapes, None), case, r, meta)
 
 
-def test_wash_images_match_r(page, r, meta):
+def test_wash_images_match_r(page, r, meta, assert_images_match):
     k = dict(meta["wash_grob"]["settings"])
     panel, shapes = page
     artist = Wash(
@@ -80,7 +89,7 @@ def test_paper_raster_matches_r(r):
 
 
 @pytest.mark.parametrize("case", ["brush_grob", "brush_grob_dry"])
-def test_brush_images_match_r(case, r, meta):
+def test_brush_images_match_r(case, r, meta, opacity_close):
     settings = dict(meta[case]["settings"])
     panel = np.array(meta["panel_mm"])
     paths = [
@@ -98,7 +107,7 @@ def test_brush_images_match_r(case, r, meta):
     frames = meta[case]["frames"]
     assert len(images) == meta[case]["children"]
     for k, (image, frame) in enumerate(images, start=1):
-        np.testing.assert_array_equal(image, rgba(r, f"{case}_{k}"))
+        opacity_close(over_white(image), over_white(rgba(r, f"{case}_{k}")))
         want = frames[k - 1]
         assert (frame.xmin, frame.ymin) == (want["x"], want["y"])
         assert (frame.cols * frame.cell, frame.rows * frame.cell) == (
