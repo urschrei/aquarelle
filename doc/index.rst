@@ -11,13 +11,28 @@ The documentation follows the `Diátaxis <https://diataxis.fr>`_ framework:
 * **Explanation** discusses how and why aquarelle works.
 
 .. toctree::
+   :caption: Tutorials
+   :maxdepth: 1
+
+   tutorials/first-map
+
+.. toctree::
    :caption: How-to guides
    :maxdepth: 1
 
+   how-to/wash-coastline
+   how-to/colour-shapes
    how-to/regenerate-fixtures
+
+.. toctree::
+   :caption: Reference
+   :maxdepth: 1
+
+   reference/api
 
 .. toctree::
    :caption: Explanation
    :maxdepth: 1
 
+   explanation/page
    explanation/reproducibility

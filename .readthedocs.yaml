@@ -7,7 +7,7 @@ build:
     rust: "latest"
   jobs:
     post_install:
-      - python -m pip install sphinx sphinx-rtd-theme
+      - python -m pip install sphinx sphinx-rtd-theme geopandas
 
 python:
   install:
