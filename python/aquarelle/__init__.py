@@ -14,7 +14,7 @@ from aquarelle._charts import (
     stackplot,
 )
 from aquarelle._marks import Dots, Smooth
-from aquarelle._paper import Paper, add_paper, paper_style
+from aquarelle._paper import PIGMENTS, Paper, add_paper, paper_style
 from aquarelle._raster import ResolutionWarning
 from aquarelle._relief import Elevation, Hachure, hachure
 from aquarelle._stats import LoessWarning
@@ -22,6 +22,7 @@ from aquarelle._stats import LoessWarning
 __version__ = "0.1.0"
 
 __all__ = [
+    "PIGMENTS",
     "Brush",
     "Dots",
     "Elevation",
