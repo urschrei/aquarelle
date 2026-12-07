@@ -8,9 +8,9 @@ What a key shows
 
 Each key is painted with the layer's colour, opacity, settings and seed, as ggwatercolor's keys are:
 
-* fills, bars, areas and densities: a swatch, inset from the key's edges
+* fills, bars, areas and densities: a swatch, inset from the key's edges; each labelled area of a stack has its own
 * points: a disc of the points' size
-* smooths: a stroke across the key, over a swatch of the band if there is one
+* smooths: a stroke across the key, over a swatch of the band if the layer was asked for one (``se=True``)
 * brush strokes and lines: a short stroke, with a taper of at most 1 mm
 * washes: a flat rectangle
 
@@ -49,3 +49,9 @@ Pass layers as ``handles`` to choose them, in your own order:
    ax.legend(handles=[fit, dots], labels=["trend", "measured"])
 
 Artists made with the classes, such as :class:`aquarelle.Paint`, and added with ``ax.add_artist()``, aren't found by ``ax.legend()``; pass them as handles.
+
+Keys are the size of the legend's handle box, as Matplotlib's are, so a large disc or a wide stroke can overflow its key. ``handleheight`` and ``handlelength`` make the box larger:
+
+.. code-block:: python
+
+   ax.legend(handleheight=2.5, handlelength=3)

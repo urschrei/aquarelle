@@ -21,12 +21,12 @@ Give :func:`aquarelle.bar` positions but no heights, and it counts how often eac
    fig, ax = plt.subplots(figsize=(5, 3))
    aquarelle.bar(ax, "kind", data=trees, seed=3)
 
-Categories are placed in order of appearance, as by ``ax.bar()``. Bars are 0.9 of the smallest gap between positions wide; ``width`` sets it, in data units.
+Categories are placed in order of appearance, as by ``ax.bar()``. Bars are 0.9 wide on an axis of categories. Elsewhere they are 0.9 of the smallest gap between positions wide, counting 0 as a position when counting, as ``geom_bar()`` does. ``width`` sets it, in data units, or as a timedelta on an axis of dates.
 
 Give heights, and stack
 -----------------------
 
-Pass heights to paint them as they are. ``bottom`` starts each bar where another ends, and :func:`aquarelle.barh` paints bars along x:
+Pass heights to paint them as they are. Bars at the same position stack in the order given, those below 0 downwards, as ``geom_col()`` stacks them. ``bottom`` starts each bar where you say instead, so a second layer can sit on the first, and :func:`aquarelle.barh` paints bars along x:
 
 .. plot::
    :include-source:
@@ -49,7 +49,7 @@ Pass heights to paint them as they are. ``bottom`` starts each bar where another
 Stack areas
 -----------
 
-:func:`aquarelle.stackplot` stacks series on each other, as ``geom_area()`` does. Each area takes a colour from Matplotlib's cycle unless ``colors`` says otherwise:
+:func:`aquarelle.stackplot` stacks series on each other, as ``geom_area()`` does. The first series is on top, as in ggplot2's legend order; ``reverse=True`` puts it at the bottom, as Matplotlib's ``ax.stackplot()`` does. Each area takes a colour from Matplotlib's cycle unless ``colors`` says otherwise, and each label gives an area an entry in the legend:
 
 .. plot::
    :include-source:
@@ -73,7 +73,7 @@ Stack areas
    )
    ax.legend(loc="upper left")
 
-A missing value counts as 0 in the stack.
+The areas are one layer, painted together as ggwatercolor paints a layer's groups: one ``seed`` covers them all. As ``geom_area()`` does, each area is interpolated at the others' positions and where any crosses 0; values below 0 stack downwards; and points with a missing value are dropped, so an area is painted over its own range of x and joined across gaps.
 
 Paint a ribbon
 --------------

@@ -37,10 +37,12 @@ Hachures are traced as ggwatercolor traces them: from the same heights, a seed g
 
 The statistics of charts are computed as ggplot2 computes them, with these differences:
 
-* Bandwidths are R's ``bw.nrd0()`` and ``bw.nrd()``, exactly. The density is then exact, where R's ``density()`` bins the sample onto a grid and convolves by FFT; the two differ by about a thousandth of the peak
+* Bandwidths are R's ``bw.nrd0()`` and ``bw.nrd()``, and the density is R's ``density()``: the sample binned onto a grid and convolved with the kernel by FFT, on the grid R uses from 4.4. With ``old_coords=True`` (:func:`~aquarelle.density`'s, as R's ``old.coords = TRUE``), the grid of R 4.3 and before, it matches R 4.3 to rounding; the two grids differ by about a thousandth of the peak
 * Straight lines and their bands match R's ``lm()`` and ``predict()`` to rounding. Loess is R's own Fortran, through scikit-misc, and matches as closely
 * ggplot2 fits a generalised additive model to 1000 points or more; aquarelle fits loess unless asked for ``method="lm"``
 * A bar's width follows ggplot2 4's ``resolution()``, which ignores gaps under about 1.5e-8, so bars that close overlap, as they do in R
+* Bars and areas stack as ``position_stack()`` stacks them, and areas are aligned as ``stat_align()`` aligns them; both match ggplot2's ``layer_data()`` to rounding
+* Where loess warns, R carries on and computes a band from the warned fit; scikit-misc refuses, and aquarelle leaves the band out
 
 How this is checked
 -------------------

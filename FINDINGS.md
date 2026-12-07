@@ -280,6 +280,92 @@ product and sums (16, 25) and the long-double cases left open in 31.
    convolves by FFT; aquarelle computes the sum exactly. They differ by up
    to about 1e-3 of the peak (`DENSITY_RTOL`). Bandwidths, `lm()` bands
    and loess (R's own Fortran, through scikit-misc) match to rounding.
+   Superseded by 61.
 56. Not emulated: ggplot2 fits a GAM (mgcv) to 1000 points or more. There
    is no port of mgcv's penalised regression splines; aquarelle fits loess
    unless asked for `method="lm"`, and says so in the docs.
+57. Review: `smooth()` evaluated integer x at each distinct value, as
+   `stat_smooth()` appears to. But ggplot2's position scales make every
+   position a double (`as.numeric` in `ScaleContinuousPosition$map`), so
+   that branch never runs and R always uses `n` points. Fixed to follow it.
+58. Review: `stackplot()` was not `geom_area()`. It counted a missing value
+   as 0, did not align areas, stacked negatives on positives, put the
+   first series at the bottom, and painted each area as its own layer with
+   its own seed. Fixed: areas are aligned as `stat_align()` and stacked as
+   `position_stack()`, with the first series on top (`reverse=True` gives
+   Matplotlib's order). They are painted as one layer, with a legend entry
+   per label, keyed with the layer's seed. It returns that one `Paint`, and
+   `baseline` is gone. Checked against ggplot2's `layer_data()`
+   (`test_areas_stack_as_ggplot2`).
+59. Review: bars at one position overlapped; `geom_col()` stacks them, in
+   order, negatives downwards. Fixed when `bottom` is not given. Counted
+   bars were 0.9 of the smallest gap wide; `stat_count()` counts 0 as a
+   position. Bars on categories are now 0.9 wide, whichever categories a
+   call uses. Checked against `layer_data()`.
+60. Review: `density()` silently dropped values with a missing weight, and
+   weights summing to 0 gave NaN. R refuses weights that are not finite,
+   or are negative. Fixed: values with a missing x are dropped with their
+   weights, as in ggplot2, then the rest are checked. `n` must be a whole
+   number.
+61. Review: the density is now R's own algorithm: the sample binned onto a
+   grid and convolved by FFT (NumPy) with SciPy's normal density. It matches
+   R 4.3 to about 1e-15 with `old_coords=True`, and uses R 4.4's wider grid
+   by default; the grids differ by up to 1.3e-3 of the peak. Replaces the
+   exact sum of 55. Libraries considered: statsmodels' `KDEUnivariate`
+   (FFT) is 1.2-1.9e-3 from R, and needs pandas; KDEpy's `FFTKDE` is
+   0.8-1.4e-3 from R, and has no musllinux wheels.
+62. Review: `span=0.01` with 20 points crashed Python. scikit-misc checks
+   loess's `span * n >= 1` only after the Fortran has failed. Fixed: the
+   check is made first. Where R's loess only warns (ties, few points),
+   scikit-misc raised `ValueError` with a bytes message; now
+   `LoessWarning`, R's line, and no band where scikit-misc cannot estimate
+   one. scikit-misc approximates the trace from 500 points, where R
+   computes it exactly; now exact (`test_loess_past_500_points_matches_r`).
+63. Review: `smooth()` refused fewer than two points, and a `level` of 1 or
+   more gave infinite or NaN bands. Fixed: fewer than two distinct x paint
+   nothing, as in ggplot2; `level` outside (0, 1) and `n` under 1 are
+   refused. An `lm()` on x that barely varies is the mean, as R's pivoting
+   gives. `fill_between()`'s docstring cited a `geom_ribbon_watercolor()`
+   that does not exist.
+64. Review: a smooth's key showed the band only if one was painted.
+   ggplot2's key shows it whenever `se = TRUE`. Fixed.
+65. Review: a log scale with `nonpositive="mask"`, or a logit scale, sent
+   vertices to NaN, and drawing raised a GEOSException (ring not closed).
+   Fixed: those vertices are dropped, and parts left with too few are
+   emptied.
+66. Review: paint was cached until the axes' limits or scale names changed,
+   so a polar axes' new offset or a FuncScale's new functions drew stale
+   paint. Fixed: the cache is keyed by where the shapes land.
+67. Review: bars on polar axes had straight sides; Matplotlib's curve, with
+   100 steps a side. Fixed: as many steps where the axes' transform is not
+   separable.
+68. Review: lengths with units, such as timedeltas from dates (a Gantt
+   chart), were converted as positions. Fixed: they are converted as
+   `ax.bar()` converts them, and the limits match Matplotlib's.
+69. Review: unpickling a figure broke its legend (the legend's container,
+   a tuple, was rebuilt from the wrong arguments), and an artist moved to
+   other axes kept its entry in the first. Fixed.
+70. Review, before this layer: zooming far into a stroke ran out of memory.
+   The brush's grid covered the whole stroke, at page size. Fixed: paths
+   are cut to the panel, plus the stroke's reach.
+71. Review: rasterising a jagged polygon (a ribbon over 1e6 noisy points)
+   ran out of memory, with every crossing of a row by an edge held at
+   once. Fixed: crossings in batches of 2^21, counted with `bincount`, with
+   columns found by arithmetic on the even grid (GEOS decides any centre
+   within rounding of a crossing, as before). 13 s and 0.8 GB.
+72. Review: confusing errors on `None` or NA among categories, `data` as a
+   dict, `stackplot(colors="red")` (a colour per letter), `labels="ab"`,
+   and `size="s"` with no data. Fixed: missing categories are dropped;
+   `data` is read by name, as Matplotlib's `data=` reads it; one colour or
+   one label is taken as such; clear messages otherwise. `bar()` takes
+   `color` and `alpha` from columns, as `scatter()` does.
+73. `test_stacked_areas_tile_without_overlap` (repeated, unsorted positions
+   0 and 0.25): ggplot2's `adjust` fell under a unit in the last place, so
+   a padding point fell on a real one, and one value overwrote the other.
+   R stacks every row in turn; so does this now where positions repeat.
+74. `test_equal_weights_are_no_weights`, after 61: the FFT's rounding is a
+   few units in the last place of the peak, not of each value. Bug in the
+   test: its tolerance is now relative to the peak.
+75. Review, kept: points and bars are painted one unit at a time, 4-5 ms
+   each, as ggwatercolor paints each feature. Ten thousand points take
+   about 40 s.
