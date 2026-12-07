@@ -50,4 +50,6 @@ Tune the curve
    aquarelle.smooth(ax, x, y, span=0.3, level=0.99, seed=1)
    aquarelle.smooth(ax, x, y, se=False, color="#B9794F", width=0.8, seed=2)
 
-The line is evaluated at 80 points across the range of x, or at each distinct value when x holds integers. ``width`` is the stroke's width in mm, and ``stroke_alpha`` its opacity; ``alpha`` is the band's.
+The line is evaluated at ``n`` points, 80 by default, across the range of x. With fewer than two distinct values of x, nothing is painted, as in ggplot2. ``width`` is the stroke's width in mm, and ``stroke_alpha`` its opacity; ``alpha`` is the band's.
+
+Where R's ``loess()`` warns, on few points or many ties, aquarelle warns too, with :class:`aquarelle.LoessWarning`. The line is R's; if the band cannot be estimated, it is left out.

@@ -72,3 +72,5 @@ Warnings
 --------
 
 .. autoexception:: aquarelle.ResolutionWarning
+
+.. autoexception:: aquarelle.LoessWarning
