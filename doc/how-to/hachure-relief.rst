@@ -51,7 +51,7 @@ Light the land from one side
    land = gpd.read_file(aran_islands()).to_crs("EPSG:2157")
    heights = aran_elevation()
 
-   fig, axs = plt.subplots(2, 1, figsize=(7, 7), layout="constrained")
+   fig, axs = plt.subplots(2, 1, figsize=(7, 7), layout="compressed")
    for ax, light in zip(axs, [None, 315]):
        aquarelle.hachure(ax, heights, crs="EPSG:2157", light=light, seed=1)
        land.boundary.plot(ax=ax, color="#5E4A36", linewidth=0.3)
@@ -97,7 +97,7 @@ Here is the island of Ireland, from the heights that come with aquarelle, with i
    coast = gpd.GeoSeries([island]).boundary
 
    settings = [{}, {"exaggeration": "auto", "smoothing": 1, "min_slope": 10}]
-   fig, axs = plt.subplots(1, 2, figsize=(7, 4.5), layout="constrained")
+   fig, axs = plt.subplots(1, 2, figsize=(7, 4.5), layout="compressed")
    for ax, setting in zip(axs, settings):
        aquarelle.wash(ax, island, width=3, seed=2)
        aquarelle.hachure(ax, ireland_elevation(), crs="EPSG:2157", light=315, mask=lakes, seed=2, **setting)

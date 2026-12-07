@@ -61,7 +61,7 @@ The same settings work on a map:
        "Default": {},
        "Strong": {"pooling": 0.6, "rim": 0.5, "wobble": 0.8},
    }
-   fig, axs = plt.subplots(1, 3, figsize=(7, 3.6), layout="constrained")
+   fig, axs = plt.subplots(1, 3, figsize=(7, 3.6), layout="compressed")
    for ax, (title, look) in zip(axs, looks.items()):
        aquarelle.fill(ax, counties, color=colours, by="fill", seed=1, **look)
        ax.set(title=title, aspect="equal")
