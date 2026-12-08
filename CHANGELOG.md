@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.4.0
 
 - **Breaking:** aquarelle needs Matplotlib 3.11 or later, where it took 3.10
 - Paint and paper drawn at a lower resolution than their `dpi`, as on screen or in `savefig(dpi=100)`, are averaged into the figure's pixels: each pixel is the mean of the cells it covers, so the grain looks as it does at `dpi`. Matplotlib sampled the cells before, and the grain looked about one and a half times as rough at 100 to 150 dpi. `antialiased=False`, or `set_antialiased(False)`, draws as before. Figures drawn at the grid's resolution are unchanged
