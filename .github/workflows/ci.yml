@@ -75,8 +75,7 @@ jobs:
         with:
           python-version: "3.11"
           enable-cache: true
-      # The oldest versions pyproject.toml allows, such as Matplotlib 3.10,
-      # which resamples images differently from the locked one.
+      # The oldest versions pyproject.toml allows.
       - run: uv sync --resolution lowest-direct
       - run: uv run --no-sync pytest -n auto
 

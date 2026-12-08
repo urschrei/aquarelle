@@ -694,36 +694,15 @@ def test_many_layers_are_drawn_as_one_image():
     assert len(dots._cache[1]) == 1
 
 
-class _Padded:
-    """A layer padded, in its own colour, to the cells of the image it is laid
-    into, made as Matplotlib takes it, one layer at a time."""
+def _draw_layers_alone(monkeypatch) -> None:
+    """Draw each layer that would be laid into an image as an image of its
+    own, as aquarelle 0.1.0 drew it."""
+    composite = aquarelle._artist.composite
 
-    def __init__(self, rgba: np.ndarray, at: tuple[int, int], shape: tuple) -> None:
-        self.rgba, self.at, self.shape = rgba, at, shape
+    def alone(run, box, grid):
+        return [(image, frame) for image, frame, _ in run]
 
-    def __array__(self, dtype=None, copy=None) -> np.ndarray:
-        out = np.zeros(self.shape, dtype=np.uint8)
-        out[..., :3] = self.rgba[0, 0, :3]
-        (row, col), (rows, cols) = self.at, self.rgba.shape[:2]
-        out[row : row + rows, col : col + cols] = self.rgba
-        return out
-
-
-def _draw_layers_padded(monkeypatch) -> None:
-    """Draw each layer that would be laid into an image on its own, padded to
-    that image's cells, so that it is placed as that image is."""
-    composite, flatten = aquarelle._artist.composite, aquarelle._artist._flatten
-
-    def padded(run, box, grid):
-        rgba, frame = flatten(run, box, grid)
-        if len(run) == 1:
-            return [(rgba, frame)]
-        return [
-            (_Padded(image, (row - box[0], col - box[1]), rgba.shape), frame)
-            for image, _, (row, col) in run
-        ]
-
-    monkeypatch.setattr("aquarelle._artist._flatten", padded)
+    monkeypatch.setattr("aquarelle._artist._flatten", alone)
     monkeypatch.setattr(
         "aquarelle._artist.composite",
         lambda images: [layer for part in composite(images) for layer in part],
@@ -751,14 +730,11 @@ def _dots_in_four_colours(ax):
 )
 def test_one_image_draws_as_its_layers_did(monkeypatch, paint, size, dpi):
     # Laid over one another before Matplotlib resamples them, rather than
-    # after: the same but at the edges of paint over paint. Each layer is
-    # drawn padded to the cells of its image: Matplotlib before 3.11 places
-    # an image only to within a pixel, by its size, and does not weight
-    # colour by opacity as it resamples, so clear cells' colour shows.
+    # after: the same but at the edges of paint over paint.
     images = []
     for each in (False, True):
         if each:
-            _draw_layers_padded(monkeypatch)
+            _draw_layers_alone(monkeypatch)
         fig, ax = plt.subplots(figsize=size, dpi=dpi)
         paint(ax)
         images.append(render(fig))

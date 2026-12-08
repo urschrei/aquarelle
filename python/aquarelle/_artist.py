@@ -195,8 +195,7 @@ def composite(
     halved, and each half tried in turn. Drawn, the result differs only in
     rounding to bytes, and in Matplotlib resampling one image rather than
     each. Its clear cells have the colour of a layer covering them, as each
-    layer's do, for Matplotlib before 3.11, which resamples colour without
-    weighting it by opacity.
+    layer's do, for a resampler that does not weight colour by opacity.
     """
     out, run = [], []
     for rgba, frame in images:
@@ -475,8 +474,7 @@ def data_bounds(shapes: np.ndarray, transform: Transform, data: Transform) -> Bb
     """Return the bounds of shapes placed by ``transform``, in the
     coordinates the axes' data transform ``data`` takes; a null box if
     ``transform`` doesn't lead there, as for Matplotlib's collections."""
-    # Matplotlib's alias: contains_branch_separately is new in 3.11.
-    if not any(transform.contains_branch_seperately(data)):
+    if not any(transform.contains_branch_separately(data)):
         return Bbox.null()
     shapes = moved(shapes, transform - data)
     shapes = shapes[~shapely.is_empty(shapes)]
@@ -1665,8 +1663,7 @@ def fit_limits(ax, artist: _Bounded, *, autoscale: bool = True) -> None:
     :func:`make_room`.
     """
     transform = artist.get_transform()
-    # Matplotlib's alias: contains_branch_separately is new in 3.11.
-    update_x, update_y = transform.contains_branch_seperately(ax.transData)
+    update_x, update_y = transform.contains_branch_separately(ax.transData)
     if ax.name != "rectilinear":
         # As Matplotlib's axvspan and axhspan on polar axes.
         update_x = update_x and transform != ax.get_yaxis_transform()
