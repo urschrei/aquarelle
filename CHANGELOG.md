@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.3.0
 
 - `scatter`, `fill` and `brush` colour shapes from values, as Matplotlib's `scatter()` does: `c` takes numbers, or the name of a column of `data` or of a GeoDataFrame, with `cmap`, `norm`, `vmin` and `vmax`. `Paint`, `Brush` and `Dots` are Matplotlib `ScalarMappable`s, so `fig.colorbar(layer)` draws a colorbar for them, and `set_array()`, `set_cmap()`, `set_norm()` and `set_clim()` change their colours. A shape with a missing value is not painted, unless the colormap has a colour for missing values
 - `fill` and `brush` take the axes' next colour by default, as Matplotlib's `ax.fill()` and `ax.plot()` do, so they follow `paper_style()`'s pigments; they painted `#B9794F` and `#4E9DB5` before. `wash` and `hachure` keep their colours, and so do the classes
