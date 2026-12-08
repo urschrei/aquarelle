@@ -13,9 +13,11 @@ from __future__ import annotations
 
 import inspect
 import re
+from collections.abc import Mapping
 from types import MappingProxyType
 
 import numpy as np
+from matplotlib.artist import Artist
 
 
 def arguments(values: dict) -> dict:
@@ -94,7 +96,7 @@ def _accessors(cls: type, name: str, text: str | None):
     return setter, getter
 
 
-class Settable:
+class Settable(Artist):
     """A Matplotlib artist with a setter and a getter for each argument of
     its constructor that sets what it draws.
 
@@ -110,7 +112,7 @@ class Settable:
     #: Classes whose docstrings describe arguments this one passes on.
     _described_by: tuple[type, ...] = ()
     #: The constructor's arguments, as the getters return them.
-    _args = MappingProxyType({})
+    _args: Mapping = MappingProxyType({})
     #: Changes held back while several properties are set at once.
     _pending: dict | None = None
 
@@ -159,11 +161,12 @@ class Settable:
         # Matplotlib's set(), update() and setp() come here. Arguments set
         # together are checked together, so that new shapes can come with
         # a colour for each, and a refused value changes none of them.
+        # Matplotlib's stub leaves out _update_props.
         if self._pending is not None:
-            return super()._update_props(props, errfmt)
+            return super()._update_props(props, errfmt)  # ty: ignore[missing-attribute]
         self._pending = {}
         try:
-            out = super()._update_props(props, errfmt)
+            out = super()._update_props(props, errfmt)  # ty: ignore[missing-attribute]
             changes = self._pending
         finally:
             del self._pending

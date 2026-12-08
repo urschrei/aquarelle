@@ -82,6 +82,9 @@ class Dots(Paint):
     # Dots paint points, not shapes: set them with set_offsets().
     set_shapes = get_shapes = None
 
+    # Set by _check() from the arguments.
+    _radii: np.ndarray
+
     def __init__(
         self,
         x: ArrayLike,
@@ -158,13 +161,16 @@ class Dots(Paint):
         discs = shapely.buffer(centres, self._radii, quad_segs=QUAD_SEGS)
         return _finite_or_empty(discs)
 
-    def _legend_key(self, width: float, height: float) -> Dots:
-        """Return a key for a legend box: the first dot, in its middle."""
+    def _legend_key(
+        self, width: float, height: float, *, color=None, opacity=None
+    ) -> Dots:
+        """Return a key for a legend box: the first dot, or one of ``color``,
+        in its middle."""
         return Dots(
             [width / 2],
             [height / 2],
-            self._colours[0],
-            self._alphas[0],
+            self._colours[0] if color is None else color,
+            self._alphas[0] if opacity is None else opacity,
             size=2 * self._radii[0],
             monochrome=self._monochrome,
             dpi=self._dpi,
@@ -215,6 +221,14 @@ class Smooth(_PageArtist):
     )
     _described_by = (Paint,)
     _uncached = frozenset({"_keys", "_has_band", "_key_band"})
+
+    # Set by _check() from the arguments.
+    _blend: str
+    _width: float
+    _has_band: bool
+    _key_band: bool
+    _band_style: tuple[str, float]
+    _stroke_style: tuple[str, float]
 
     def __init__(
         self,

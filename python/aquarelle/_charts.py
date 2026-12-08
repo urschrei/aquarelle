@@ -30,7 +30,7 @@ from matplotlib.figure import Figure
 from matplotlib.path import Path
 
 from collections.abc import Callable, Sequence
-from typing import Literal
+from typing import Literal, cast
 from matplotlib.axes import Axes
 from matplotlib.ticker import Locator
 from matplotlib.typing import ColorType
@@ -236,7 +236,7 @@ _SNAP = 2.0**-40
 def _rings(path: Path) -> list[np.ndarray]:
     """Return the sub-paths of a Matplotlib path, each begun by a MOVETO,
     with their closing vertices; those of fewer than four are left out."""
-    rings = [path.vertices]
+    rings = [np.asarray(path.vertices)]
     if path.codes is not None:
         starts = np.flatnonzero(path.codes == Path.MOVETO)
         rings = np.split(path.vertices, starts[starts > 0])
@@ -550,7 +550,9 @@ def hist(
     data: Data = None,
     opacity: Opacities | None = None,
     **kwargs,
-) -> tuple[np.ndarray, np.ndarray, Paint | Brush | list[Paint | Brush]]:
+) -> tuple[
+    np.ndarray | list[np.ndarray], np.ndarray, Paint | Brush | list[Paint | Brush]
+]:
     """Paint a histogram of ``x``, as :meth:`matplotlib.axes.Axes.hist` draws
     one: Matplotlib bins and counts the values, and places the bars, so
     the counts, bins and limits are its own.
@@ -659,12 +661,14 @@ def hist(
     if log:
         scale = ax.set_yscale if along == "x" else ax.set_xscale
         scale("log", nonpositive="clip")
-    artists = [patches] if k == 1 else list(patches)
-    painted = [None] * k
+    # A step histogram of one dataset is a list of polygons too.
+    artists = [patches] if k == 1 else list(cast("list", patches))
+    painted: list = [None] * k
     # Matplotlib adds steps from the last dataset, so that the first lies on
     # top; the legend lists them in that order too.
+    # range is an argument of hist().
     order = np.arange(k) if histtype.startswith("bar") else np.arange(k)[::-1]
-    for i in order:
+    for i in order.tolist():
         layer = dict(kwargs)
         if seed is not None:
             layer["seed"] = (
@@ -714,6 +718,9 @@ class ContourPaint(Paint):
     # colours are fixed: give new ones with set_color().
     set_shapes = set_array = None
     _uncached = frozenset({"_keys", "_cmap"})
+
+    # Set by _check() from the arguments.
+    _cmap: ListedColormap
 
     def __init__(
         self,
@@ -769,13 +776,15 @@ class ContourPaint(Paint):
         """Whether bands reach below the lowest level and above the highest."""
         return self._extend
 
+    # The colours are fixed: set_color() gives new ones.
     @property
-    def cmap(self) -> ListedColormap:
+    def cmap(self) -> ListedColormap:  # ty: ignore[incompatible-property-override]
         """The bands' colours, at their typical opacity, from the lowest."""
         return self._cmap
 
+    # The levels are fixed: contourf() contours new ones.
     @property
-    def norm(self) -> BoundaryNorm:
+    def norm(self) -> BoundaryNorm:  # ty: ignore[incompatible-property-override]
         """The levels, as the boundaries of the colours of :attr:`cmap`."""
         return self._norm
 
@@ -981,7 +990,9 @@ def contourf(
     paths = [_rings(p) for p in cs.get_paths()]
     if move is not None:
         paths = _moved(paths, move)
-    colours = [to_hex(c) for c in cs.to_rgba(np.asarray(cs.cvalues))]
+    # Matplotlib's stub leaves out cvalues, which ContourSet documents.
+    cvalues = np.asarray(cs.cvalues)  # ty: ignore[missing-attribute]
+    colours = [to_hex(c) for c in cs.to_rgba(cvalues)]
     painted = ContourPaint(
         _areas(paths), colours, opacity, levels=cs.levels, extend=cs.extend, **kwargs
     )

@@ -27,6 +27,19 @@ jobs:
       - run: cargo fmt --all --check
       - run: cargo clippy --workspace --all-targets -- -D warnings
 
+  types:
+    name: Type check
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10.4.2
+        with:
+          enable-cache: true
+      # The dependencies only: ty reads the extension's stub, so the
+      # extension is not built.
+      - run: uv sync --locked --no-install-project
+      - run: uvx ty@1.0.0 check python --output-format github
+
   rust:
     name: Rust tests
     runs-on: ubuntu-latest

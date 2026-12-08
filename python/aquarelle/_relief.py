@@ -24,6 +24,7 @@ from aquarelle._artist import (
     as_shapes,
     check_axes,
     data_bounds,
+    drawn_axes,
     fit_limits,
     placed,
     with_coordinates,
@@ -514,6 +515,14 @@ class Hachure(Settable, Artist):
         "seed",
     )
 
+    # Set by _check() from the arguments.
+    _elevation: Elevation
+    _crs: object
+    _rgba: tuple[float, float, float, float]
+    _mask: np.ndarray | None
+    _clip: np.ndarray | None
+    _settings: dict
+
     def __init__(
         self,
         elevation: Elevation | DataArrayLike,
@@ -678,13 +687,13 @@ class Hachure(Settable, Artist):
     def _from_axes(self):
         """Return the transform from fractions of the axes to the
         coordinates the artist's transform takes."""
-        return self.axes.transAxes + self.get_transform().inverted()
+        return drawn_axes(self).transAxes + self.get_transform().inverted()
 
     def _grid(self, renderer) -> tuple[int, int, np.ndarray]:
         """Return the cells' rows and columns, and their centres in the
         transform's coordinates, one row of the grid after another from the
         top."""
-        ax = self.axes
+        ax = drawn_axes(self)
         per_mm = renderer.points_to_pixels(72.0) / MM_PER_INCH
         # Two cells for each gap between lines.
         cell = self._settings["separation"] / 2
@@ -705,7 +714,7 @@ class Hachure(Settable, Artist):
         # The cells' places in the transform's coordinates follow every
         # change of limits, scale and transform, a swapped FuncScale's
         # included.
-        ax = self.axes
+        ax = drawn_axes(self)
         return (
             renderer.points_to_pixels(72.0),
             tuple(ax.bbox.bounds),
@@ -713,7 +722,7 @@ class Hachure(Settable, Artist):
         )
 
     def _strokes(self, renderer, rows: int, cols: int, xy: np.ndarray) -> Strokes:
-        ax = self.axes
+        ax = drawn_axes(self)
         s = self._settings
         per_mm = renderer.points_to_pixels(72.0) / MM_PER_INCH
         panel_mm = (ax.bbox.width / per_mm, ax.bbox.height / per_mm)
@@ -753,12 +762,13 @@ class Hachure(Settable, Artist):
             return
         rows, cols, xy = self._grid(renderer)
         key = self._cache_key(renderer, xy)
-        if self._cache[0] != key:
-            self._cache = (key, self._strokes(renderer, rows, cols, xy))
         strokes = self._cache[1]
+        if self._cache[0] != key or strokes is None:
+            strokes = self._strokes(renderer, rows, cols, xy)
+            self._cache = (key, strokes)
         if len(strokes.segments):
             lines = LineCollection(
-                strokes.segments,
+                list(strokes.segments),
                 linewidths=strokes.widths,
                 colors=[self._rgba],
                 capstyle="round",

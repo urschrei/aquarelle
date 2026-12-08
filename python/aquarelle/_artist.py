@@ -15,7 +15,7 @@ import functools
 import warnings
 import weakref
 from dataclasses import dataclass
-from typing import Literal, TypeVar
+from typing import Literal, Protocol, TypeVar, cast, runtime_checkable
 
 import numpy as np
 import shapely
@@ -357,7 +357,7 @@ def _runs(path: Path) -> list[np.ndarray]:
     if codes is not None and np.isin(codes, (Path.CURVE3, Path.CURVE4)).any():
         path = path.cleaned(curves=False)
         codes = path.codes
-    xy = path.vertices
+    xy = np.asarray(path.vertices)
     if codes is None:
         codes = np.full(len(xy), Path.LINETO)
         codes[:1] = Path.MOVETO
@@ -497,6 +497,17 @@ class _PageArtist(Settable, Artist):
     #: Attributes the painted images don't depend on.
     _uncached: frozenset[str] = frozenset({"_keys"})
 
+    # Set by _check(), through _page_state(), from the arguments.
+    _shapes: np.ndarray
+    _colours: list[str]
+    _alphas: list[float]
+    _keys: list[tuple[str, float]]
+    _monochrome: bool
+    _dpi: float
+    _max_cells: float
+    _seed: int
+    _settings: dict
+
     def __init__(self, args: dict, kwargs: dict) -> None:
         super().__init__()
         if isinstance(self, ScalarMappable):
@@ -516,7 +527,7 @@ class _PageArtist(Settable, Artist):
 
     def __getstate__(self) -> dict:
         # Painted images are not pickled; they are painted again when drawn.
-        state = super().__getstate__()
+        state = cast("dict", super().__getstate__())
         state["_cache"] = state["_spare"] = (None, [])
         return state
 
@@ -580,7 +591,7 @@ class _PageArtist(Settable, Artist):
     def _bbox(self) -> Bbox:
         """Return the box painted in, in display units: the axes', or a key's."""
         if self._box is None:
-            return self.axes.bbox
+            return drawn_axes(self).bbox
         x0, y0, w, h = self._box
         return Bbox(self.get_transform().transform([[x0, y0], [x0 + w, y0 + h]]))
 
@@ -610,7 +621,8 @@ class _PageArtist(Settable, Artist):
     def in_box(self, box: tuple[float, float, float, float]) -> _PageArtist:
         """Paint in ``box``, (x0, y0, width, height) in the transform's units,
         with shapes in mm from its corner, as a legend key does."""
-        self._box = tuple(float(v) for v in box)
+        x0, y0, width, height = box
+        self._box = (float(x0), float(y0), float(width), float(height))
         return self
 
     def _images(
@@ -641,7 +653,7 @@ class _PageArtist(Settable, Artist):
         return (
             renderer.points_to_pixels(72.0),
             self._grid_dpi(renderer),
-            tuple(self.axes.bbox.bounds),
+            tuple(drawn_axes(self).bbox.bounds),
             *(hash(xy.tobytes()) for xy in landed),
         )
 
@@ -845,6 +857,10 @@ class Paint(_PageArtist, _Mapped):
         "max_cells",
         "seed",
     )
+
+    # Set by _check() from the arguments.
+    _by: str
+    _blend: str
 
     def __init__(
         self,
@@ -1085,6 +1101,10 @@ class Wash(_PageArtist):
         "seed",
     )
 
+    # Set by _check() from the arguments.
+    _direction: str
+    _mask: np.ndarray | None
+
     def __init__(
         self,
         shapes: Shapes,
@@ -1147,7 +1167,8 @@ class Wash(_PageArtist):
         # The room in the limits follows the reach; see make_room().
         fitted = self._fitted is not None and self.axes is not None
         if fitted and changed & {"_settings", "_direction"}:
-            self.axes.autoscale(enable=None)
+            # Matplotlib's stub leaves out None, which the method documents.
+            self.axes.autoscale(enable=None)  # ty: ignore[invalid-argument-type]
 
     def _reach(self) -> float:
         if self._direction == "in":
@@ -1170,7 +1191,7 @@ class Wash(_PageArtist):
         dry = None
         if mask is not None and len(mask):
             dry = dry_cells(mask, frame, s["mask_tolerance"])
-        blocked = np.logical_or.reduce(masks)
+        blocked = np.any(masks, axis=0)
         if dry is not None:
             blocked = blocked | dry
 
@@ -1340,6 +1361,9 @@ class Brush(_PageArtist, _Mapped):
         "max_cells",
         "seed",
     )
+
+    # Set by _check() from the arguments.
+    _widths: list[float]
 
     def __init__(
         self,
@@ -1537,14 +1561,25 @@ class Painted(Container):
         colour, alpha = self.artist._keys[self._shape]
         return {"color": colour, "opacity": alpha}
 
-    def get_label(self) -> str:
+    def get_label(self) -> str | None:
         """Return the label, or a hidden one once the artist has left the axes."""
         if self.artist.axes is None or self.artist.axes is not self._axes:
             return "_removed"
-        return super().get_label() if self._own_label else self.artist.get_label()
+        if self._own_label:
+            return super().get_label()
+        return cast("str | None", self.artist.get_label())
 
 
-def fit_limits(ax, artist: Artist, *, autoscale: bool = True) -> None:
+@runtime_checkable
+class _Bounded(Protocol):
+    """An artist with data limits, as Matplotlib's collections have."""
+
+    def get_transform(self) -> Transform: ...
+
+    def get_datalim(self, transData=None) -> Bbox: ...  # noqa: N803 (Matplotlib's name)
+
+
+def fit_limits(ax, artist: _Bounded, *, autoscale: bool = True) -> None:
     """Fit the limits of ``ax`` to ``artist``, which is on it, as Matplotlib
     fits them to a patch: only along the axes its transform leads to data
     coordinates on.
@@ -1599,7 +1634,7 @@ def relim(ax: Axes, visible_only: bool = False) -> None:
             artist._fitted = None
     for artist in ax.artists:
         counted = artist.get_visible() or not visible_only
-        if isinstance(artist, Settable) and hasattr(artist, "get_datalim") and counted:
+        if isinstance(artist, Settable) and isinstance(artist, _Bounded) and counted:
             fit_limits(ax, artist, autoscale=False)
 
 
@@ -1759,6 +1794,8 @@ def _along(ax, i: int, paint: list[_PageArtist]) -> _Along:
     along.data = data
     own = (ax.dataLim.intervalx, ax.dataLim.intervaly)[i]
     for artist in paint:
+        if artist._fitted is None:
+            continue
         bounds, fitted = artist._fitted
         lo, hi = (bounds.intervalx, bounds.intervaly)[i]
         # Paint left out of the data limits, as by relim(), gets no room.
@@ -1818,7 +1855,7 @@ def _make_room(ax, changed: int) -> None:
     grow = [False, False]
     for i, along in enumerate(alongs):
         if along.extents:
-            ends = np.ravel(along.padded(per_mm[i]))
+            ends = np.asarray(along.padded(per_mm[i]), dtype=float).ravel()
             lo, hi = along.scale.inverted().transform([ends.min(), ends.max()])
             own = (ax.dataLim.intervalx, ax.dataLim.intervaly)[i]
             points[:, i] = lo, hi
@@ -1841,6 +1878,15 @@ def check_axes(ax, function: str) -> None:
             f"such as one from plt.subplots(), not {type(ax).__name__}"
         )
         raise TypeError(msg)
+
+
+def drawn_axes(artist: Artist) -> Axes:
+    """Return the axes ``artist`` is drawn in."""
+    if artist.axes is None:
+        msg = f"{type(artist).__name__} is drawn only in an axes"
+        raise ValueError(msg)
+    # Matplotlib's stub gives _AxesBase, which only Axes subclasses.
+    return cast("Axes", artist.axes)
 
 
 def _add(ax, artist: _Layer, keys: list[Painted] | None = None) -> _Layer:
