@@ -35,7 +35,7 @@ A value is checked as the constructor checks it, and one it refuses raises the s
 Set the paint's opacity
 -----------------------
 
-The constructor's ``alpha`` is the paint's typical opacity, one value or one per shape. Set it with ``set_opacity()``. ``set_alpha()`` is Matplotlib's, and fades the whole layer, as it fades any artist:
+``opacity`` is the paint's typical opacity, one value or one per shape. Set it with ``set_opacity()``. ``alpha`` is Matplotlib's, in the constructor as in ``set_alpha()``, and fades the whole layer, as it fades any artist:
 
 .. code-block:: python
 

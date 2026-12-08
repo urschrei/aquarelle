@@ -128,7 +128,7 @@ def test_smooth_stroke_matches_r(r, meta, opacity_close):
         np.array(k["paths"][0]) * panel,
         None,
         k["fill"][0],
-        stroke_alpha=k["alpha"][0],
+        stroke_opacity=k["alpha"][0],
         width=k["width"][0],
         seed=k["seed"],
         dpi=k["dpi"],

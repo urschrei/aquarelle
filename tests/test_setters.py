@@ -152,7 +152,7 @@ CASES = {
         ("band", None),
         ("color", "#B9794F"),
         ("opacity", 0.6),
-        ("stroke_alpha", 0.3),
+        ("stroke_opacity", 0.3),
         ("width", 2.5),
         ("fill", "#D9B25A"),
         ("se", False),
@@ -195,7 +195,6 @@ CASES = {
 
 #: The constructor's arguments a property sets, where they differ from it.
 ARGUMENTS = {
-    "opacity": lambda value: {"alpha": value},
     "offsets": lambda value: {"x": value[:, 0], "y": value[:, 1]},
 }
 
@@ -242,7 +241,14 @@ def render(fig) -> np.ndarray:
 def test_every_setter_is_tested():
     for kind, cases in CASES.items():
         names = set(type(MAKERS[kind]()).set.__signature__.parameters) - {"self"}
-        own = {name for name in names if not hasattr(mpl.artist.Artist, f"set_{name}")}
+        # Matplotlib's own, and those of colours mapped from values, which
+        # test_mapping.py tests.
+        own = {
+            name
+            for name in names
+            if not hasattr(mpl.artist.Artist, f"set_{name}")
+            and not hasattr(mpl.cm.ScalarMappable, f"set_{name}")
+        }
         tested = {name for name, _ in cases}
         if kind == "contours":
             # Paint's own, tested as Paint's.
@@ -326,7 +332,7 @@ BAD = [
     ("dots", "size", -1),
     ("dots", "color", ["red"] * 3),
     ("smooth", "line", np.zeros((3, 3))),
-    ("smooth", "stroke_alpha", 2),
+    ("smooth", "stroke_opacity", 2),
     ("contours", "color", ["red"] * 3),
     ("hachure", "elevation", np.zeros((3, 3))),
     ("hachure", "linewidth", (1, -1)),

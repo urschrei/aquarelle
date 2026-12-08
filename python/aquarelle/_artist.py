@@ -12,15 +12,17 @@ default, as Matplotlib places its own artists.
 from __future__ import annotations
 
 import functools
+import warnings
 import weakref
 from dataclasses import dataclass
-from typing import Literal
+from typing import Literal, TypeVar
 
 import numpy as np
 import shapely
 from matplotlib import rcParams
 from matplotlib.artist import Artist, allow_rasterization
-from matplotlib.colors import to_hex
+from matplotlib.cm import ScalarMappable
+from matplotlib.colors import Normalize, to_hex
 from matplotlib.container import Container
 from matplotlib.image import BboxImage
 from matplotlib.path import Path
@@ -30,6 +32,7 @@ from aquarelle import _r
 from aquarelle._brush import brush_alpha
 from aquarelle._colour import colour_bytes, r_bytes, to_grey
 from aquarelle._core import composite_images
+from aquarelle._data import _is_missing, column
 from aquarelle._paint import (
     Layer,
     check_number,
@@ -90,17 +93,20 @@ def _colours(colour, n: int) -> list[str]:
     return [to_hex(c) for c in colours]
 
 
-def _page_state(args: dict, shapes, color, alpha) -> dict:
+def _page_state(args: dict, shapes, color, alpha, shown=None) -> dict:
     """Check the shapes an artist paints, their colours and opacities, and
     the arguments every painted artist takes; return the attributes they
-    set. The seed drawn for ``seed=None`` is put in ``args``."""
+    set. Shapes not ``shown`` are not painted, but keep their legend keys.
+    The seed drawn for ``seed=None`` is put in ``args``."""
     shapes = as_shapes(shapes)
     keep = ~(shapely.is_missing(shapes) | shapely.is_empty(shapes))
+    if shown is not None:
+        keep &= shown
     n = len(shapes)
     colours = _colours(color, n)
-    alphas = _per_shape(alpha, n, "alpha")
+    alphas = _per_shape(alpha, n, "opacity")
     for a in alphas:
-        check_number("alpha", a, high=1)
+        check_number("opacity", a, high=1)
     dpi = args["dpi"]
     if isinstance(dpi, str):
         if dpi != "figure":
@@ -492,6 +498,9 @@ class _PageArtist(Settable, Artist):
 
     def __init__(self, args: dict, kwargs: dict) -> None:
         super().__init__()
+        if isinstance(self, ScalarMappable):
+            # Matplotlib's Artist does not call the next __init__.
+            ScalarMappable.__init__(self)
         # The images last drawn, and those drawn before them: a figure
         # drawn on screen and saved, or zoomed and then reset, paints once.
         self._cache: tuple[object, list] = (None, [])
@@ -522,15 +531,15 @@ class _PageArtist(Settable, Artist):
         """The seed the noise is drawn from."""
         return self._seed
 
-    def set_opacity(self, alpha) -> None:
-        """Set the paint's typical opacity, as the constructor's ``alpha``
-        sets it. :meth:`~matplotlib.artist.Artist.set_alpha` fades the
-        whole layer instead, as it fades any Matplotlib artist."""
-        self._configure({"alpha": alpha})
+    def set_opacity(self, opacity) -> None:
+        """Set the paint's typical opacity, one value or one per shape.
+        :meth:`~matplotlib.artist.Artist.set_alpha` fades the whole layer
+        instead, as it fades any Matplotlib artist."""
+        self._configure({"opacity": opacity})
 
     def get_opacity(self):
-        """Return the paint's typical opacity, the constructor's ``alpha``."""
-        return kept(self._args["alpha"])
+        """Return the paint's typical opacity."""
+        return kept(self._args["opacity"])
 
     def _reach(self) -> float:
         """Return how far paint reaches past the shapes, in mm, that the
@@ -681,6 +690,88 @@ class _PageArtist(Settable, Artist):
         self.stale = False
 
 
+def _values(values) -> np.ma.MaskedArray:
+    """Return values to map to colours as a 1-D masked array of floats, with
+    missing values masked."""
+    if not isinstance(values, np.ma.MaskedArray):
+        values = column(values, name="array")
+    if values.ndim != 1:
+        msg = f"array must be one-dimensional, not of shape {values.shape}"
+        raise ValueError(msg)
+    if values.dtype == object:
+        values = np.array([np.nan if _is_missing(v) else v for v in values])
+    if values.dtype.kind not in "biuf":
+        msg = (
+            f"array must be numbers, not {values.dtype}; give colours, such as "
+            "categories mapped to colours with a dict, as color"
+        )
+        raise TypeError(msg)
+    return np.ma.masked_invalid(values.astype(np.float64))
+
+
+class _Mapped(Settable, ScalarMappable):
+    """Colours from values, as Matplotlib's collections map them.
+
+    With an ``array`` of values, one per shape, each shape takes its colour
+    from ``cmap`` and ``norm`` in place of ``color``, and ``fig.colorbar()``
+    draws a colorbar for the layer. The colour's own opacity multiplies the
+    paint's, and a shape whose colour is clear, as a missing value's is by
+    default, is not painted.
+    """
+
+    #: Whether the colours are being mapped now, when a change of the norm
+    #: must not start the mapping again.
+    _mapping = False
+    #: The values mapped, as Matplotlib's ScalarMappable keeps them.
+    _A: np.ma.MaskedArray | None
+
+    def set_array(self, A) -> None:  # noqa: N803 (Matplotlib's name)
+        """Set the values the shapes' colours are mapped from, one per
+        shape; or ``None`` to paint them in ``color``."""
+        self._configure({"array": None if A is None else _values(A)})
+
+    def get_array(self) -> np.ma.MaskedArray | None:
+        """Return the values the shapes' colours are mapped from, or ``None``."""
+        return self._A
+
+    def changed(self) -> None:
+        """Map the colours again, from a new colormap or norm, and tell the
+        layer's colorbar."""
+        if not self._mapping and self._args:
+            array = self._args.get("array")
+            if self._pending is not None:
+                array = self._pending.get("array", array)
+            self._configure({"array": array})
+        super().changed()
+
+    def _mapped(self, args: dict, color, alpha, n: int, each: str) -> tuple:
+        """Return a colour and an opacity for each of ``n`` shapes, which of
+        them are shown (``None`` for all), and the values mapped: from
+        ``args["array"]``, or else ``color`` and ``opacity``."""
+        values = args.get("array")
+        if values is None:
+            return _colours(color, n), _per_shape(alpha, n, "opacity"), None, None
+        if len(values) != n:
+            msg = f"array needs one value per {each} ({n}), not {len(values)}"
+            raise ValueError(msg)
+        alphas = _per_shape(alpha, n, "opacity")
+        for a in alphas:
+            check_number("opacity", a, high=1)
+        if n == 0:
+            return [], [], np.zeros(0, dtype=bool), values
+        self._mapping = True
+        try:
+            if not self.norm.scaled():
+                self.norm.autoscale_None(values)
+            rgba = self.to_rgba(values)
+        finally:
+            self._mapping = False
+        opacities = [
+            float(a) * float(c) for a, c in zip(alphas, rgba[:, 3], strict=True)
+        ]
+        return [to_hex(c) for c in rgba], opacities, rgba[:, 3] > 0, values
+
+
 #: The arguments of :func:`paint_settings`.
 PAINT_SETTINGS = (
     "by",
@@ -696,7 +787,7 @@ PAINT_SETTINGS = (
 )
 
 
-class Paint(_PageArtist):
+class Paint(_PageArtist, _Mapped):
     """Watercolour fills of polygons, painted when drawn.
 
     Lengths are millimetres on the page. Each shape, or each group of shapes
@@ -705,7 +796,7 @@ class Paint(_PageArtist):
     :param shapes: polygons in data coordinates, or in those of
         ``transform``: shapely geometries, a GeoSeries or a GeoDataFrame
     :param color: one colour, or one per shape
-    :param alpha: typical opacity, one value or one per shape
+    :param opacity: typical opacity, one value or one per shape
     :param by: ``"feature"`` paints each shape on its own; ``"fill"`` paints
         shapes of the same colour and opacity together
     :param blend: ``"over"`` lays paint over earlier paint; ``"multiply"``
@@ -730,7 +821,9 @@ class Paint(_PageArtist):
         shapes, as Matplotlib's artists are placed: the axes' data
         transform by default, ``ax.transAxes`` for fractions of the axes,
         or, on a Cartopy map, the shapes' coordinate reference system.
-        Paint is only computed within the axes.
+        Paint is only computed within the axes. Colours mapped from values
+        take ``array``, one value per shape, with ``cmap``, ``norm`` and
+        ``clim``, as Matplotlib's collections do.
     """
 
     _settable = (
@@ -747,7 +840,7 @@ class Paint(_PageArtist):
         self,
         shapes,
         color="#B9794F",
-        alpha=0.5,
+        opacity=0.5,
         *,
         by: str = "feature",
         blend: str = "over",
@@ -768,10 +861,16 @@ class Paint(_PageArtist):
         super().__init__(arguments(locals()), kwargs)
 
     def _check(self, args: dict) -> dict:
-        args["shapes"] = as_shapes(args["shapes"])
-        return self._painted(args, args["shapes"], args["color"], args["alpha"])
+        args["shapes"] = shapes = as_shapes(args["shapes"])
+        colours, alphas, shown, values = self._mapped(
+            args, args["color"], args["opacity"], len(shapes), "shape"
+        )
+        return {
+            "_A": values,
+            **self._painted(args, shapes, colours, alphas, shown),
+        }
 
-    def _painted(self, args: dict, shapes, color, alpha) -> dict:
+    def _painted(self, args: dict, shapes, color, alpha, shown=None) -> dict:
         """Check the paint's settings, and the shapes, colours and
         opacities it paints; return the attributes they set."""
         settings = paint_settings(**{name: args[name] for name in PAINT_SETTINGS})
@@ -779,11 +878,11 @@ class Paint(_PageArtist):
             "_by": args["by"],
             "_blend": args["blend"],
             "_settings": settings,
-            **_page_state(args, shapes, color, alpha),
+            **_page_state(args, shapes, color, alpha, shown),
         }
 
     def _legend_key(
-        self, width: float, height: float, *, color=None, alpha=None
+        self, width: float, height: float, *, color=None, opacity=None
     ) -> Paint:
         """Return a key for a legend box ``width`` by ``height`` mm: a square
         of the first colour, or of ``color``, inset a little, as
@@ -795,7 +894,7 @@ class Paint(_PageArtist):
         return Paint(
             square,
             self._colours[0] if color is None else color,
-            self._alphas[0] if alpha is None else alpha,
+            self._alphas[0] if opacity is None else opacity,
             by="feature",
             blend="over",
             monochrome=self._monochrome,
@@ -927,7 +1026,7 @@ class Wash(_PageArtist):
     :param shapes: polygons in data coordinates, or in those of
         ``transform``: shapely geometries, a GeoSeries or a GeoDataFrame
     :param color: one colour, or one per shape
-    :param alpha: peak opacity, one value or one per shape
+    :param opacity: peak opacity, one value or one per shape
     :param width: nominal reach of the wash
     :param direction: ``"out"`` (around the shapes), ``"in"`` (inside them,
         along their edges) or ``"both"``
@@ -977,7 +1076,7 @@ class Wash(_PageArtist):
         self,
         shapes,
         color="#4E9DB5",
-        alpha=0.75,
+        opacity=0.75,
         *,
         width: float = 4,
         direction: str = "out",
@@ -1027,7 +1126,7 @@ class Wash(_PageArtist):
             "_direction": direction,
             "_mask": mask,
             "_settings": settings,
-            **_page_state(args, args["shapes"], args["color"], args["alpha"]),
+            **_page_state(args, args["shapes"], args["color"], args["opacity"]),
         }
 
     def _changed(self, changed: set[str]) -> None:
@@ -1155,7 +1254,7 @@ def _within(path: np.ndarray, box: tuple[float, float, float, float]) -> list:
     return [p for p in map(shapely.get_coordinates, parts) if len(p) >= 2]
 
 
-class Brush(_PageArtist):
+class Brush(_PageArtist, _Mapped):
     """Lines painted as brush strokes, when drawn.
 
     Each path is one stroke, whose width varies along it and narrows towards
@@ -1169,7 +1268,7 @@ class Brush(_PageArtist):
         lines at the edge of a map, is one stroke per piece, with the
         line's seed.
     :param color: one colour, or one per line
-    :param alpha: typical opacity, one value or one per line
+    :param opacity: typical opacity, one value or one per line
     :param width: typical width of the stroke, one value or one per line
     :param width_variation: how much the width changes along the line, as a
         proportion of ``width``; 0 for a constant width
@@ -1178,7 +1277,7 @@ class Brush(_PageArtist):
     :param taper: distance from each end over which the stroke narrows; 0
         for no taper
     :param pigment_variation: how much the opacity changes along the line,
-        as a proportion of ``alpha``
+        as a proportion of ``opacity``
     :param dry_brush: strength of the streaks where the paint is thin, in
         [0, 1]; only with ``pigment_variation`` above 0
     :param monochrome: paint in greys of the same lightness
@@ -1199,7 +1298,9 @@ class Brush(_PageArtist):
         lines, as Matplotlib's artists are placed: the axes' data
         transform by default, ``ax.transAxes`` for fractions of the axes,
         or, on a Cartopy map, the lines' coordinate reference system.
-        Paint is only computed within the axes.
+        Paint is only computed within the axes. Colours mapped from values
+        take ``array``, one value per line, with ``cmap``, ``norm`` and
+        ``clim``, as Matplotlib's collections do.
     """
 
     zorder = 2
@@ -1229,7 +1330,7 @@ class Brush(_PageArtist):
         self,
         lines,
         color="#4E9DB5",
-        alpha=0.7,
+        opacity=0.7,
         *,
         width=1.2,
         width_variation: float = 0.35,
@@ -1280,17 +1381,23 @@ class Brush(_PageArtist):
         paths, owners = _paths(lines)
         # Each path takes its line's colour, opacity and width; with no
         # paths, none is checked.
-        colours, alphas, widths = [], [], []
+        colours, alphas, widths, values = [], [], [], args.get("array")
         if owners:
-            colours = _colours(args["color"], n)
-            alphas = _per_shape(args["alpha"], n, "alpha")
+            colours, alphas, shown, values = self._mapped(
+                args, args["color"], args["opacity"], n, "line"
+            )
             widths = _per_shape(args["width"], n, "width")
+            if shown is not None:
+                painted = shown[owners]
+                paths = paths[painted]
+                owners = [i for i, p in zip(owners, painted, strict=True) if p]
         colours = [colours[i] for i in owners]
         alphas = [alphas[i] for i in owners]
         widths = [widths[i] for i in owners]
         for w in widths:
             check_number("width", w, open_low=True)
         return {
+            "_A": values,
             "_settings": settings,
             "_widths": [float(w) for w in widths],
             **_page_state(args, paths, colours, alphas),
@@ -1413,7 +1520,7 @@ class Painted(Container):
         if self._shape is None:
             return {}
         colour, alpha = self.artist._keys[self._shape]
-        return {"color": colour, "alpha": alpha}
+        return {"color": colour, "opacity": alpha}
 
     def get_label(self) -> str:
         """Return the label, or a hidden one once the artist has left the axes."""
@@ -1478,6 +1585,9 @@ def relim(ax, visible_only: bool = False) -> None:
         counted = artist.get_visible() or not visible_only
         if isinstance(artist, Settable) and hasattr(artist, "get_datalim") and counted:
             fit_limits(ax, artist, autoscale=False)
+
+
+_Layer = TypeVar("_Layer", bound="_PageArtist")
 
 
 #: Axes whose limits make room for paint when they are autoscaled, and the
@@ -1707,7 +1817,7 @@ def _make_room(ax, changed: int) -> None:
         ax.autoscale(enable=None)
 
 
-def _add(ax, artist: _PageArtist, keys: list[Painted] | None = None) -> _PageArtist:
+def _add(ax, artist: _Layer, keys: list[Painted] | None = None) -> _Layer:
     """Add ``artist`` to ``ax``, with a legend entry, or the entries ``keys``."""
     ax.add_artist(artist)
     if keys is None:
@@ -1720,15 +1830,98 @@ def _add(ax, artist: _PageArtist, keys: list[Painted] | None = None) -> _PageArt
     return artist
 
 
-def fill(ax, shapes, color="#B9794F", alpha=0.5, **kwargs) -> Paint:
+def _next_fill_colour(ax, color):
+    """``color``, or the next of the axes' colours, as Matplotlib's fills
+    take it."""
+    return ax._get_patches_for_fill.get_next_color() if color is None else color
+
+
+def _next_line_colour(ax, color):
+    """``color``, or the next of the axes' colours, as Matplotlib's lines
+    take it."""
+    return ax._get_lines.get_next_color() if color is None else color
+
+
+def colour_mapping(c, color, frame, *, cmap, norm, vmin, vmax) -> dict:
+    """Return the properties that colour a layer from the values ``c``, an
+    array or a column of ``frame``, as Matplotlib's ``scatter()`` takes
+    ``c``, ``cmap``, ``norm``, ``vmin`` and ``vmax``; none without ``c``."""
+    given = {
+        name: value
+        for name, value in (
+            ("cmap", cmap),
+            ("norm", norm),
+            ("vmin", vmin),
+            ("vmax", vmax),
+        )
+        if value is not None
+    }
+    if c is None:
+        if given:
+            names = ", ".join(given)
+            warnings.warn(
+                f"no values to map to colours were given as c, so {names} "
+                f"{'is' if len(given) == 1 else 'are'} ignored",
+                stacklevel=3,
+            )
+        return {}
+    if color is not None:
+        msg = "give c, values mapped to colours, or color, not both"
+        raise ValueError(msg)
+    if isinstance(norm, Normalize) and (vmin is not None or vmax is not None):
+        msg = "give vmin and vmax to the norm, not as well as it"
+        raise ValueError(msg)
+    if isinstance(c, str) and frame is None:
+        msg = f"c {c!r} names a column, but there is no data"
+        raise ValueError(msg)
+    props = {name: given[name] for name in ("norm", "cmap") if name in given}
+    props["array"] = c if isinstance(c, np.ma.MaskedArray) else column(c, frame, "c")
+    if vmin is not None or vmax is not None:
+        props["clim"] = (vmin, vmax)
+    return props
+
+
+def fill(
+    ax,
+    shapes,
+    color=None,
+    opacity=0.5,
+    *,
+    c=None,
+    cmap=None,
+    norm=None,
+    vmin=None,
+    vmax=None,
+    **kwargs,
+) -> Paint:
     """Paint polygons on ``ax`` in watercolour, and fit the axes' limits to them.
 
-    Takes the arguments of :class:`Paint`.
+    :param shapes: polygons: shapely geometries, a GeoSeries or a
+        GeoDataFrame
+    :param color: one colour, or one per shape; the axes' next colour by
+        default, as :meth:`matplotlib.axes.Axes.fill` takes it
+    :param opacity: typical opacity, one value or one per shape
+    :param c: values to colour the shapes by, in place of ``color``: one
+        number per shape, or the name of a column of ``shapes``. ``cmap``
+        and ``norm`` map them to colours, as for
+        :meth:`matplotlib.axes.Axes.scatter`, and ``fig.colorbar()`` takes
+        the layer. Shapes with a missing value are not painted, unless the
+        colormap has a colour for them (``cmap.with_extremes(bad=...)``)
+    :param cmap: the colormap, or its name; ``rcParams["image.cmap"]`` by
+        default
+    :param norm: the norm that scales the values to the colormap, or the
+        name of a scale, such as ``"log"``
+    :param vmin, vmax: the values at the ends of the colormap; the least
+        and greatest of ``c`` by default
+    :param kwargs: the arguments of :class:`Paint`
     """
-    return _add(ax, Paint(shapes, color, alpha, **kwargs))
+    props = colour_mapping(c, color, shapes, cmap=cmap, norm=norm, vmin=vmin, vmax=vmax)
+    if not props:
+        props["color"] = _next_fill_colour(ax, color)
+    return _add(ax, Paint(shapes, opacity=opacity, **kwargs, **props))
 
 
-def wash(ax, shapes, color="#4E9DB5", alpha=0.75, **kwargs) -> Wash:
+def wash(ax, shapes, color="#4E9DB5", opacity=0.75, **kwargs) -> Wash:
     """Paint washes around polygons on ``ax``, and fit the axes' limits to
     them, with room for the wash.
 
@@ -1739,12 +1932,39 @@ def wash(ax, shapes, color="#4E9DB5", alpha=0.75, **kwargs) -> Wash:
 
     Takes the arguments of :class:`Wash`.
     """
-    return _add(ax, Wash(shapes, color, alpha, **kwargs))
+    return _add(ax, Wash(shapes, color, opacity, **kwargs))
 
 
-def brush(ax, lines, color="#4E9DB5", alpha=0.7, **kwargs) -> Brush:
+def brush(
+    ax,
+    lines,
+    color=None,
+    opacity=0.7,
+    *,
+    c=None,
+    cmap=None,
+    norm=None,
+    vmin=None,
+    vmax=None,
+    **kwargs,
+) -> Brush:
     """Paint lines on ``ax`` as brush strokes, and fit the axes' limits to them.
 
-    Takes the arguments of :class:`Brush`.
+    :param lines: lines: LineStrings or MultiLineStrings, ``(n, 2)`` arrays,
+        a sequence of them, a GeoSeries or a GeoDataFrame
+    :param color: one colour, or one per line; the axes' next colour by
+        default, as :meth:`matplotlib.axes.Axes.plot` takes it
+    :param opacity: typical opacity, one value or one per line
+    :param c: values to colour the lines by, in place of ``color``: one
+        number per line, or the name of a column of ``lines``; see
+        :func:`fill`
+    :param cmap: the colormap, or its name
+    :param norm: the norm that scales the values to the colormap, or the
+        name of a scale
+    :param vmin, vmax: the values at the ends of the colormap
+    :param kwargs: the arguments of :class:`Brush`
     """
-    return _add(ax, Brush(lines, color, alpha, **kwargs))
+    props = colour_mapping(c, color, lines, cmap=cmap, norm=norm, vmin=vmin, vmax=vmax)
+    if not props:
+        props["color"] = _next_line_colour(ax, color)
+    return _add(ax, Brush(lines, opacity=opacity, **kwargs, **props))

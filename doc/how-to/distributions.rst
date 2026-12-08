@@ -55,7 +55,7 @@ Each dataset is a layer of its own, and one ``seed`` covers them all. ``histtype
 Paint a density
 ---------------
 
-Paint each group as a layer of its own. Each takes the axes' next colour; a lower ``alpha`` keeps the overlaps easy to read:
+Paint each group as a layer of its own. Each takes the axes' next colour; a lower ``opacity`` keeps the overlaps easy to read:
 
 .. plot::
    :include-source:
@@ -72,7 +72,7 @@ Paint each group as a layer of its own. Each takes the axes' next colour; a lowe
 
    fig, ax = plt.subplots(figsize=(7, 4.5))
    for drive, group in cars.groupby("drv"):
-       aquarelle.density(ax, "hwy", data=group, alpha=0.4, label=drives[drive], seed=2)
+       aquarelle.density(ax, "hwy", data=group, opacity=0.4, label=drives[drive], seed=2)
    ax.set(xlabel="Highway miles per gallon", ylabel="Density")
    ax.legend(title="Drive")
 
@@ -95,7 +95,7 @@ The bandwidth comes from Scott's rule, SciPy's default. ``bw_method`` takes SciP
 
    fig, ax = plt.subplots(figsize=(7, 4.5))
    aquarelle.density(ax, "hwy", data=cars, label="Scott's rule", seed=1)
-   aquarelle.density(ax, "hwy", data=cars, bw_adjust=0.4, alpha=0.4, label="bw_adjust=0.4", seed=2)
+   aquarelle.density(ax, "hwy", data=cars, bw_adjust=0.4, opacity=0.4, label="bw_adjust=0.4", seed=2)
    ax.set(xlabel="Highway miles per gallon", ylabel="Density")
    ax.legend()
 
@@ -153,7 +153,7 @@ Change the scale
    fig, ax = plt.subplots(figsize=(7, 4.5))
    for drive, name in [("f", "front"), ("r", "rear")]:
        group = cars[cars["drv"] == drive]
-       aquarelle.density(ax, "cty", data=group, scale="count", alpha=0.4, label=name, seed=4)
+       aquarelle.density(ax, "cty", data=group, scale="count", opacity=0.4, label=name, seed=4)
    ax.set(xlabel="City miles per gallon", ylabel="Cars per mile per gallon")
    ax.legend(title="Drive")
 

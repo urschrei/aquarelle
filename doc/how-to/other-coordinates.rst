@@ -26,8 +26,8 @@ On a `Cartopy <https://scitools.org.uk/cartopy/>`_ map, give the coordinate refe
 
    fig, ax = plt.subplots(figsize=(3.5, 4.5), layout="compressed", subplot_kw={"projection": ccrs.LambertConformal(-8, 53.5)})
    aquarelle.wash(ax, counties.union_all(), width=5, transform=lonlat, seed=1)
-   aquarelle.fill(ax, counties, color="#D9B25A", alpha=0.4, transform=lonlat, seed=1)
-   aquarelle.hachure(ax, ireland_elevation(), alpha=0.6, light=315, exaggeration="auto", smoothing=1, min_slope=10, seed=1)
+   aquarelle.fill(ax, counties, color="#D9B25A", opacity=0.4, transform=lonlat, seed=1)
+   aquarelle.hachure(ax, ireland_elevation(), opacity=0.6, light=315, exaggeration="auto", smoothing=1, min_slope=10, seed=1)
    ax.add_geometries(counties.geometry, lonlat, facecolor="none", edgecolor="#5E4A36", linewidth=0.3)
    ax.gridlines(color="#5E4A36", alpha=0.3)
 

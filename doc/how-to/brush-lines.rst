@@ -6,7 +6,7 @@ Paint lines with a brush
 Paint rivers
 ------------
 
-Pass LineStrings, MultiLineStrings or a GeoSeries of them; each part of a MultiLineString is a stroke of its own. ``color``, ``alpha`` and ``width`` take one value, or one per line. Here are Ireland's larger rivers, the Shannon widest, and its lakes, from the data that comes with aquarelle:
+Pass LineStrings, MultiLineStrings or a GeoSeries of them; each part of a MultiLineString is a stroke of its own. ``color``, ``opacity`` and ``width`` take one value, or one per line. Here are Ireland's larger rivers, the Shannon widest, and its lakes, from the data that comes with aquarelle:
 
 .. plot::
    :include-source:
@@ -26,9 +26,9 @@ Pass LineStrings, MultiLineStrings or a GeoSeries of them; each part of a MultiL
    rivers = water[water["kind"] == "river"]
 
    fig, ax = plt.subplots(figsize=(3.5, 4.5), layout="compressed")
-   aquarelle.fill(ax, island, color="#D9B25A", alpha=0.3, seed=1)
-   aquarelle.fill(ax, lakes, color="#4E9DB5", alpha=0.7, seed=1)
-   aquarelle.brush(ax, rivers, width=(rivers["name"] == "Shannon") * 0.6 + 0.8, seed=1)
+   aquarelle.fill(ax, island, color="#D9B25A", opacity=0.3, seed=1)
+   aquarelle.fill(ax, lakes, color="#4E9DB5", opacity=0.7, seed=1)
+   aquarelle.brush(ax, rivers, color="#4E9DB5", width=(rivers["name"] == "Shannon") * 0.6 + 0.8, seed=1)
    gpd.GeoSeries([island]).boundary.plot(ax=ax, color="#5E4A36", linewidth=0.3)
    ax.set_axis_off()
 

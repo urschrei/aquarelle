@@ -8,6 +8,7 @@ import matplotlib.pyplot as plt
 import numpy as np
 import pytest
 import shapely
+from matplotlib.colors import to_hex
 from matplotlib.transforms import Affine2D
 
 import aquarelle
@@ -151,8 +152,8 @@ def test_geopandas_input():
         ({"by": "colour"}, "by"),
         ({"blend": "screen"}, "blend"),
         ({"color": ["red"] * 3}, "color"),
-        ({"alpha": [0.5] * 3}, "alpha"),
-        ({"alpha": 2}, "alpha"),
+        ({"opacity": [0.5] * 3}, "opacity"),
+        ({"opacity": 2}, "opacity"),
         ({"wobble": -1}, "wobble"),
         ({"dpi": 0}, "dpi"),
         ({"dpi": "screen"}, "dpi"),
@@ -268,7 +269,7 @@ def test_brush_refuses_what_is_not_a_line(lines, error, match):
         ({"dry_brush": -0.1}, "dry_brush"),
         ({"taper": -1}, "taper"),
         ({"variation_size": 0}, "variation_size"),
-        ({"alpha": 1.5}, "alpha"),
+        ({"opacity": 1.5}, "opacity"),
     ],
 )
 def test_brush_refuses_bad_settings(kwargs, match):
@@ -715,7 +716,7 @@ def _dots_in_four_colours(ax):
     rng = np.random.default_rng(1)
     colours = ["#D9B25A", "#4E9DB5", "#B9794F", "#3B5B2E"] * 30
     aquarelle.scatter(
-        ax, *rng.normal(size=(2, 120)), color=colours, alpha=0.9, size=4, seed=1
+        ax, *rng.normal(size=(2, 120)), color=colours, opacity=0.9, size=4, seed=1
     )
 
 
@@ -793,3 +794,55 @@ def test_pickled_paint_leaves_its_images_behind():
     assert again._cache == again._spare == (None, [])
     assert painted._cache[1]
     np.testing.assert_array_equal(render(copy), before)
+
+
+@pytest.mark.parametrize(
+    "make",
+    [
+        lambda ax, **kw: fill(ax, [shapely.box(0, 0, 1, 1)], seed=1, **kw),
+        lambda ax, **kw: aquarelle.scatter(ax, [0, 1], [0, 1], seed=1, **kw),
+        lambda ax, **kw: ax.add_artist(Paint([shapely.box(0, 0, 1, 1)], seed=1, **kw)),
+        lambda ax, **kw: aquarelle.hachure(
+            ax, aquarelle.Elevation(np.zeros((3, 3)), (0, 0, 3, 3)), seed=1, **kw
+        ),
+    ],
+    ids=["fill", "scatter", "Paint", "hachure"],
+)
+def test_alpha_fades_the_layer(make):
+    layer = make(plt.subplots()[1], alpha=0.4)
+    assert layer.get_alpha() == 0.4
+    assert layer.get_opacity() != 0.4
+
+
+def test_opacity_sets_the_paint_and_alpha_fades_it():
+    painted = Paint([shapely.box(0, 0, 1, 1)], opacity=0.3, seed=1)
+    assert painted.get_opacity() == 0.3
+    assert painted.get_alpha() is None
+    painted.set(alpha=0.5)
+    assert painted.get_opacity() == 0.3
+    assert painted.get_alpha() == 0.5
+
+
+def test_fill_and_brush_take_the_axes_next_colours_as_matplotlib():
+    ax, matplotlibs = plt.subplots(1, 2)[1]
+    square, path = shapely.box(0, 0, 1, 1), np.array([[0, 0], [1, 1]])
+    painted = [
+        fill(ax, square, seed=1),
+        fill(ax, square, color="#253171", seed=1),
+        fill(ax, square, seed=1),
+        brush(ax, path, seed=1),
+        brush(ax, path, seed=1),
+    ]
+    drawn = [
+        matplotlibs.fill([0, 1, 1], [0, 0, 1])[0].get_facecolor(),
+        matplotlibs.fill([0, 1, 1], [0, 0, 1], color="#253171")[0].get_facecolor(),
+        matplotlibs.fill([0, 1, 1], [0, 0, 1])[0].get_facecolor(),
+        matplotlibs.plot(*path.T)[0].get_color(),
+        matplotlibs.plot(*path.T)[0].get_color(),
+    ]
+    assert [p._colours[0] for p in painted] == [to_hex(c) for c in drawn]
+
+
+def test_layers_made_by_their_classes_keep_their_colours():
+    assert Paint(shapely.box(0, 0, 1, 1), seed=1)._colours == ["#b9794f"]
+    assert Brush(np.array([[0, 0], [1, 1]]), seed=1)._colours == ["#4e9db5"]

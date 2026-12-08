@@ -93,7 +93,7 @@ Give two series to paint the band between them. Here the band is the range of th
    year = us["psavert"].rolling(12, center=True)
 
    fig, ax = plt.subplots(figsize=(7, 4.5))
-   aquarelle.fill_between(ax, us["date"], year.min(), year.max(), color="#4E9DB5", alpha=0.35, seed=1)
+   aquarelle.fill_between(ax, us["date"], year.min(), year.max(), color="#4E9DB5", opacity=0.35, seed=1)
    aquarelle.line(ax, us["date"], year.mean(), color="#253171", seed=1)
    ax.set(ylabel="Personal savings rate (%)")
 

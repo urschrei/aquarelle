@@ -1,7 +1,7 @@
 Colour and blend shapes
 =======================
 
-``color`` and ``alpha`` take one value, or one per shape. The examples use the counties of Ireland that come with aquarelle, projected to Irish Transverse Mercator:
+``color`` and ``opacity`` take one value, or one per shape. The examples use the counties of Ireland that come with aquarelle, projected to Irish Transverse Mercator:
 
 .. plot::
    :context: reset
@@ -42,7 +42,7 @@ Each county is painted on its own, so the paint gathers along every border. ``by
 Colour shapes by value
 ----------------------
 
-Map a column of numbers to colours with a colormap and a norm, as Matplotlib does, and draw the colorbar from the same two. Here the Republic's counties are coloured by the number of people to a square kilometre, at the census of 2022, and Northern Ireland, which that census didn't count, is left grey:
+Give the numbers as ``c``, with a colormap and a norm, as Matplotlib's ``scatter()`` takes them. ``c`` may also name a column of the GeoDataFrame. ``fig.colorbar()`` takes the layer. Here the Republic's counties are coloured by the number of people to a square kilometre, at the census of 2022, and Northern Ireland, which that census didn't count, is left grey:
 
 .. plot::
    :context: close-figs
@@ -50,18 +50,16 @@ Map a column of numbers to colours with a colormap and a norm, as Matplotlib doe
    :scale: 50
    :align: center
 
-   from matplotlib.colors import LogNorm
-
    density = republic["population"] / (republic.area / 1e6)
-   norm = LogNorm(density.min(), density.max())
-   cmap = plt.get_cmap("YlOrBr")
 
    fig, ax = plt.subplots(figsize=(4.3, 4.5), layout="compressed")
-   aquarelle.fill(ax, republic, color=cmap(norm(density)), alpha=0.8, seed=2)
-   aquarelle.fill(ax, north, color="#B8B2A7", alpha=0.4, seed=2)
+   painted = aquarelle.fill(ax, republic, c=density, cmap="YlOrBr", norm="log", opacity=0.8, seed=2)
+   aquarelle.fill(ax, north, color="#B8B2A7", opacity=0.4, seed=2)
    counties.boundary.plot(ax=ax, color="#5E4A36", linewidth=0.3)
-   fig.colorbar(plt.cm.ScalarMappable(norm, cmap), ax=ax, shrink=0.6, label="People per km²")
+   fig.colorbar(painted, ax=ax, shrink=0.6, label="People per km²")
    ax.set_axis_off()
+
+A shape with a missing value is not painted, unless the colormap has a colour for missing values, as ``plt.get_cmap("YlOrBr").with_extremes(bad="#B8B2A7")`` gives. ``set_cmap()``, ``set_norm()`` and ``set_clim()`` change the colours afterwards, and the colorbar follows them.
 
 Blend overlapping paint
 -----------------------
@@ -81,8 +79,8 @@ By default, later shapes are painted over earlier ones. ``blend="multiply"`` mul
 
    fig, axs = plt.subplots(1, 2, figsize=(7, 4.5), layout="compressed")
    for ax, blend in zip(axs, ["over", "multiply"]):
-       aquarelle.fill(ax, counties, color="#D9B25A", alpha=0.3, by="fill", seed=3)
-       aquarelle.fill(ax, reach, color="#4E9DB5", alpha=0.5, blend=blend, seed=3)
+       aquarelle.fill(ax, counties, color="#D9B25A", opacity=0.3, by="fill", seed=3)
+       aquarelle.fill(ax, reach, color="#4E9DB5", opacity=0.5, blend=blend, seed=3)
        counties.boundary.plot(ax=ax, color="#5E4A36", linewidth=0.3)
        ax.set_title(f'blend="{blend}"')
        ax.set_axis_off()
@@ -101,7 +99,7 @@ Paint in grey
    :align: center
 
    fig, ax = plt.subplots(figsize=(3.5, 4.5), layout="compressed")
-   aquarelle.fill(ax, republic, color=cmap(norm(density)), alpha=0.8, monochrome=True, seed=2)
+   aquarelle.fill(ax, republic, c=density, cmap="YlOrBr", norm="log", opacity=0.8, monochrome=True, seed=2)
    counties.boundary.plot(ax=ax, color="#5E4A36", linewidth=0.3)
    ax.set_axis_off()
 
