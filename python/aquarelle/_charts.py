@@ -962,7 +962,8 @@ def contourf(
     :param crs: with an :class:`Elevation`, the coordinate reference system
         of the coordinates ``transform`` takes, as for :func:`hachure`: the
         bands are reprojected to it from the elevation's, which needs
-        pyproj (``pip install aquarelle[geo]``). If ``None``: a coordinate
+        pyproj (``uv add "aquarelle[geo]"`` or
+        ``pip install "aquarelle[geo]"``). If ``None``: a coordinate
         reference system given as ``transform``, as Cartopy's are; or else,
         on a Cartopy map, the map's projection; or else the elevation's
     :param opacity: typical opacity, one value or one per band
@@ -1199,7 +1200,8 @@ def smooth(
     :param method: ``"linear"``, a straight line by least squares, as
         seaborn's ``regplot()`` fits; or ``"loess"``, local regression as
         R's ``loess()``, which needs scikit-misc
-        (``pip install aquarelle[smooth]``)
+        (``uv add "aquarelle[smooth]"`` or
+        ``pip install "aquarelle[smooth]"``)
     :param ci: the confidence level of the band, in percent, as seaborn's
         ``ci``; ``None`` for no band
     :param span: the share of the points each local fit uses, for loess

@@ -6,7 +6,7 @@ Smooth a trend
 Choose a method
 ---------------
 
-``method="linear"``, the default, fits a straight line by least squares, as seaborn's ``regplot()`` does. ``method="loess"`` fits a local regression with R's own Fortran, through `scikit-misc <https://has2k1.github.io/scikit-misc/>`_; install it with ``pip install aquarelle[smooth]``:
+``method="linear"``, the default, fits a straight line by least squares, as seaborn's ``regplot()`` does. ``method="loess"`` fits a local regression with R's own Fortran, through `scikit-misc <https://has2k1.github.io/scikit-misc/>`_; install it with ``uv add "aquarelle[smooth]"`` or ``pip install "aquarelle[smooth]"``:
 
 .. plot::
    :include-source:

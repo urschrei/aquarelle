@@ -63,7 +63,7 @@ A ``label`` gives the layer one entry, as for the other charts.
 Tint relief under hachures
 --------------------------
 
-Hypsometric tints colour the land by its height. Give :func:`~aquarelle.contourf` an :class:`~aquarelle.Elevation` in place of ``X``, ``Y`` and ``Z``. Its heights are contoured at the centres of its cells, and the axes' limits fit its bounds, as they fit hachures. ``crs`` means what it means for :func:`~aquarelle.hachure`: the coordinate reference system the axes are drawn in. The bands are reprojected to it from the elevation's, which needs pyproj: ``pip install aquarelle[geo]``. Here is Inis Mór, the largest of the Aran Islands:
+Hypsometric tints colour the land by its height. Give :func:`~aquarelle.contourf` an :class:`~aquarelle.Elevation` in place of ``X``, ``Y`` and ``Z``. Its heights are contoured at the centres of its cells, and the axes' limits fit its bounds, as they fit hachures. ``crs`` means what it means for :func:`~aquarelle.hachure`: the coordinate reference system the axes are drawn in. The bands are reprojected to it from the elevation's, which needs pyproj: ``uv add "aquarelle[geo]"`` or ``pip install "aquarelle[geo]"``. Here is Inis Mór, the largest of the Aran Islands:
 
 .. plot::
    :include-source:

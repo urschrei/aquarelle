@@ -1,7 +1,7 @@
 Paint your first chart
 ======================
 
-In this tutorial you'll paint cars' fuel economy against the size of their engines, colour the cars by drive train, fit a trend through each group, and put the chart on paper. You'll need aquarelle and pandas installed: ``pip install aquarelle pandas``.
+In this tutorial you'll paint cars' fuel economy against the size of their engines, colour the cars by drive train, fit a trend through each group, and put the chart on paper. You'll need aquarelle and pandas installed: ``uv add aquarelle pandas`` or ``pip install aquarelle pandas``.
 
 Load the data
 -------------

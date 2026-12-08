@@ -1,7 +1,7 @@
 Paint your first map
 ====================
 
-In this tutorial you'll paint the Aran Islands, wash the sea around them, outline their coasts, and put the map on paper with its relief. You'll need aquarelle with its ``geo`` extra, which brings GeoPandas and pyproj: ``pip install aquarelle[geo]``.
+In this tutorial you'll paint the Aran Islands, wash the sea around them, outline their coasts, and put the map on paper with its relief. You'll need aquarelle with its ``geo`` extra, which brings GeoPandas and pyproj: ``uv add "aquarelle[geo]"`` or ``pip install "aquarelle[geo]"``.
 
 Load the islands
 ----------------

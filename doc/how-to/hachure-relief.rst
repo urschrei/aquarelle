@@ -67,7 +67,7 @@ Keep lines off some of the land
 Draw on a map in another coordinate system
 ------------------------------------------
 
-Give the elevation's coordinate reference system as ``crs`` of the :class:`~aquarelle.Elevation`, and the axes' as ``crs`` of :func:`~aquarelle.hachure`. The heights are resampled onto the axes' grid as GDAL's bilinear warper does. This needs pyproj: ``pip install aquarelle[geo]``.
+Give the elevation's coordinate reference system as ``crs`` of the :class:`~aquarelle.Elevation`, and the axes' as ``crs`` of :func:`~aquarelle.hachure`. The heights are resampled onto the axes' grid as GDAL's bilinear warper does. This needs pyproj: ``uv add "aquarelle[geo]"`` or ``pip install "aquarelle[geo]"``.
 
 .. code-block:: python
 

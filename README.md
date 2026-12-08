@@ -1,8 +1,8 @@
 # aquarelle
 
-Watercolour maps and charts for [Matplotlib](https://matplotlib.org): soft fills that pool and stray from their edges, coastal washes, brush strokes, hachures, and "paper".
+Watercolour maps and charts for [Matplotlib](https://matplotlib.org):
 
-aquarelle is a port of Kieran Healy's R package [ggwatercolor](https://github.com/kjhealy/ggwatercolor). Every length, stroke widths and dot sizes included, is in millimetres on the page, not in points or data units.
+aquarelle is a port of Kieran Healy's R package [ggwatercolor](https://github.com/kjhealy/ggwatercolor).
 
 <!-- The figures come from the documentation. To regenerate them, run scripts/readme-figures.sh. The links are absolute so that they also display on PyPI. -->
 
@@ -22,7 +22,7 @@ aquarelle is a port of Kieran Healy's R package [ggwatercolor](https://github.co
 
 `uv add aquarelle` **or** `pip install aquarelle`
 
-For maps in a coordinate reference system, and GeoPandas, add the `geo` extra: `pip install aquarelle[geo]`. For loess smooths, add the `smooth` extra: `pip install aquarelle[smooth]`.
+For maps in a coordinate reference system and GeoPandas compat, add the `geo` extra: `uv add "aquarelle[geo]"` or `pip install "aquarelle[geo]"`. For loess smooths, add the `smooth` extra: `uv add "aquarelle[smooth]"` or `pip install "aquarelle[smooth]"`.
 
 Documentation: <https://aquarelle.readthedocs.io>
 
