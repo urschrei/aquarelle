@@ -5,7 +5,7 @@ description = "Watercolour maps and charts for Matplotlib: a port of ggwatercolo
 readme = "README.md"
 requires-python = ">=3.11"
 dependencies = [
-    "matplotlib>=3.10",
+    "matplotlib>=3.11",
     "narwhals>=2.0",
     "numpy>=2.1",
     "scipy>=1.14",

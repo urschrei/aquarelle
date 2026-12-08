@@ -79,7 +79,7 @@ doc = [
 [package.metadata]
 requires-dist = [
     { name = "geopandas", marker = "extra == 'geo'", specifier = ">=1.1" },
-    { name = "matplotlib", specifier = ">=3.10" },
+    { name = "matplotlib", specifier = ">=3.11" },
     { name = "narwhals", specifier = ">=2.0" },
     { name = "numpy", specifier = ">=2.1" },
     { name = "pyproj", marker = "extra == 'geo'", specifier = ">=3.7" },

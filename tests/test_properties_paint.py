@@ -728,8 +728,8 @@ def _covering(
 def test_composite_has_only_its_layers_colours(stack, one_colour):
     # Where a window covers it, even where clear, a cell's colour lies
     # between those of the layers covering it, so that a resampler which
-    # does not weight colour by opacity, as Matplotlib's before 3.11, mixes
-    # nothing darker into the edges of paint. Paint in one colour is that
+    # does not weight colour by opacity mixes nothing darker into the edges
+    # of paint. Paint in one colour is that
     # colour throughout.
     if one_colour:
         stack = [Layer(layer.alpha, stack[0].colour, layer.window) for layer in stack]

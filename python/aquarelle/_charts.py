@@ -1006,8 +1006,7 @@ def contourf(
     _add(ax, painted)
     # No margin past the grid, as Matplotlib's filled contours have.
     (x0, y0), (x1, y1) = painted.get_datalim(ax.transData).get_points()
-    # Matplotlib's alias: contains_branch_separately is new in 3.11.
-    on_x, on_y = painted.get_transform().contains_branch_seperately(ax.transData)
+    on_x, on_y = painted.get_transform().contains_branch_separately(ax.transData)
     if on_x and np.isfinite([x0, x1]).all():
         painted.sticky_edges.x[:] = [x0, x1]
     if on_y and np.isfinite([y0, y1]).all():

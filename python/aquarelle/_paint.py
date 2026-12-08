@@ -416,8 +416,7 @@ def multiply_layers(layers: Sequence[Layer]) -> Blend:
     colour that gives the same result over white. A clear cell in a layer's
     window has the colour that layer's paint has alone, of the layer whose
     centre is nearest, as in composited images: a resampler that does not
-    premultiply by opacity, as Matplotlib's before 3.11, mixes it into the
-    paint beside it.
+    premultiply by opacity mixes it into the paint beside it.
     """
     if not layers:
         msg = "multiply_layers needs at least one layer"

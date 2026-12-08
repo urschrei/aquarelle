@@ -9,7 +9,7 @@ import pytest
 import shapely
 from hypothesis import given
 from hypothesis import strategies as st
-from matplotlib.colors import ListedColormap, LogNorm, Normalize, to_hex
+from matplotlib.colors import LogNorm, Normalize, to_hex
 
 import aquarelle as aq
 from aquarelle import Brush, ContourPaint, Dots, Paint
@@ -107,10 +107,7 @@ def test_missing_values_are_not_painted_unless_the_colormap_says(kind):
 
 @pytest.mark.parametrize("kind", MAKERS)
 def test_the_colormaps_opacity_multiplies_the_paints(kind):
-    # Colormap.with_alpha() is new in Matplotlib 3.11.
-    colours = mpl.colormaps["viridis"](np.linspace(0, 1, 256))
-    colours[:, 3] = 0.5
-    cmap = ListedColormap(colours)
+    cmap = mpl.colormaps["viridis"].with_alpha(0.5)
     artist = MAKERS[kind](array=VALUES, cmap=cmap, opacity=0.8)
     assert artist._alphas == pytest.approx([0.4] * 3)
 

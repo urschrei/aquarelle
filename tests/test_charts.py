@@ -506,11 +506,6 @@ def test_hist_refuses_bad_input(ax, kwargs, error, match):
         aq.hist(ax, [HA, HB], **kwargs)
 
 
-# Matplotlib 3.10.0 parses text and fonts with names that a later pyparsing
-# deprecates, and pyparsing warns of each.
-@pytest.mark.filterwarnings(
-    r"ignore:'\w+'( argument is)? deprecated:DeprecationWarning"
-)
 @pytest.mark.filterwarnings("error")
 def test_hist_draws_without_warnings(ax):
     aq.hist(ax, [HA, HB], histtype="stepfilled", log=True, seed=1)
