@@ -16,6 +16,10 @@ from matplotlib.collections import LineCollection
 from matplotlib.colors import to_hex, to_rgba
 from matplotlib.transforms import Bbox
 
+from typing import Literal
+from matplotlib.axes import Axes
+from matplotlib.typing import ColorType
+from aquarelle.typing import CRSLike, DataArrayLike, Shapes
 from aquarelle._artist import (
     as_shapes,
     check_axes,
@@ -512,20 +516,20 @@ class Hachure(Settable, Artist):
 
     def __init__(
         self,
-        elevation: Elevation,
-        color="#7A4A2A",
+        elevation: Elevation | DataArrayLike,
+        color: ColorType = "#7A4A2A",
         opacity: float = 0.85,
         *,
-        crs=None,
+        crs: CRSLike = None,
         linewidth: tuple[float, float] = (0.09, 0.45),
         separation: float = 0.5,
         min_slope: float = 3,
         steep_slope: float = 35,
-        exaggeration: float | str = 1,
+        exaggeration: float | Literal["auto"] = 1,
         light: float | None = None,
         light_strength: float = 0.6,
-        mask=None,
-        clip=None,
+        mask: Shapes | None = None,
+        clip: Shapes | None = None,
         smoothing: float = 0.4,
         min_length: float = 1,
         monochrome: bool = False,
@@ -776,7 +780,13 @@ def _polygons(shapes) -> np.ndarray:
     return shapes[keep]
 
 
-def hachure(ax, elevation, color="#7A4A2A", opacity: float = 0.85, **kwargs) -> Hachure:
+def hachure(
+    ax: Axes,
+    elevation: Elevation | DataArrayLike,
+    color: ColorType = "#7A4A2A",
+    opacity: float = 0.85,
+    **kwargs,
+) -> Hachure:
     """Draw hachures on ``ax``, and fit the axes' limits to the elevation.
 
     Takes the arguments of :class:`Hachure`.

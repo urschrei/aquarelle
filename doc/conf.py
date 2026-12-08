@@ -20,6 +20,9 @@ plot_formats = [("png", 200)]
 plot_html_show_formats = False
 plot_html_show_source_link = False
 autodoc_member_order = "bysource"
+# The docstrings describe each argument; the annotations are for type
+# checkers, and aquarelle.typing documents their names.
+autodoc_typehints = "none"
 intersphinx_mapping = {
     "python": ("https://docs.python.org/3", None),
     "matplotlib": ("https://matplotlib.org/stable", None),

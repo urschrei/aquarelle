@@ -144,6 +144,51 @@ Example data
 .. automodule:: aquarelle.datasets
    :members:
 
+Types
+-----
+
+.. automodule:: aquarelle.typing
+
+.. autodata:: aquarelle.typing.Values
+   :no-value:
+
+.. autodata:: aquarelle.typing.Data
+   :no-value:
+
+.. autodata:: aquarelle.typing.Shapes
+   :no-value:
+
+.. autoclass:: aquarelle.typing.Geometries()
+
+.. autodata:: aquarelle.typing.Lines
+   :no-value:
+
+.. autodata:: aquarelle.typing.Colors
+   :no-value:
+
+.. autodata:: aquarelle.typing.Opacities
+   :no-value:
+
+.. autodata:: aquarelle.typing.Colormapping
+   :no-value:
+
+.. autodata:: aquarelle.typing.Norming
+   :no-value:
+
+.. autodata:: aquarelle.typing.Blend
+   :no-value:
+
+.. autodata:: aquarelle.typing.Dpi
+   :no-value:
+
+.. autodata:: aquarelle.typing.Orientation
+   :no-value:
+
+.. autodata:: aquarelle.typing.CRSLike
+   :no-value:
+
+.. autoclass:: aquarelle.typing.DataArrayLike()
+
 Warnings
 --------
 
