@@ -1109,7 +1109,8 @@ class Wash(_PageArtist):
 
     A wash is strongest at a shape's edge and fades out over ``width``.
     Lengths are millimetres on the page. Shapes of the same colour and
-    opacity share a wash, and no wash is painted over any shape.
+    opacity share a wash. An outward wash runs on under its own shapes for
+    ``tuck``, and no wash is painted over other shapes.
 
     An outward wash reaches up to ``width * (1 + roughness)`` past its
     shapes. :func:`wash` makes room for that in the axes' limits; added
@@ -1122,6 +1123,10 @@ class Wash(_PageArtist):
     :param width: nominal reach of the wash
     :param direction: ``"out"`` (around the shapes), ``"in"`` (inside them,
         along their edges) or ``"both"``
+    :param tuck: distance an outward wash runs on under its shapes, fading
+        out, so that where paint over the shapes strays inside their edges,
+        the wash shows and the paper does not. Give 0 for a wash with no
+        paint over its shapes, to stop it at their edges, as ggwatercolor does
     :param mask: land, as polygons in the coordinates of ``shapes``, that
         no wash is painted on, and along whose edges no inward wash runs
     :param mask_tolerance: distance the mask is grown by, to close narrow
@@ -1153,6 +1158,7 @@ class Wash(_PageArtist):
         "color",
         "width",
         "direction",
+        "tuck",
         "mask",
         "mask_tolerance",
         "monochrome",
@@ -1178,6 +1184,7 @@ class Wash(_PageArtist):
         *,
         width: float = 4,
         direction: Literal["out", "in", "both"] = "out",
+        tuck: float = 0.3,
         mask: Shapes | None = None,
         mask_tolerance: float = 0.5,
         monochrome: bool = False,
@@ -1208,6 +1215,7 @@ class Wash(_PageArtist):
         check_number("granulation", args["granulation"])
         check_number("grain_size", args["grain_size"], open_low=True)
         check_number("mask_tolerance", args["mask_tolerance"])
+        check_number("tuck", args["tuck"])
         mask = args["mask"]
         args["mask"] = mask = None if mask is None else as_shapes(mask)
         args["shapes"] = as_shapes(args["shapes"])
@@ -1219,6 +1227,7 @@ class Wash(_PageArtist):
             "granulation": args["granulation"],
             "grain_size": args["grain_size"],
             "mask_tolerance": args["mask_tolerance"],
+            "tuck": args["tuck"],
         }
         return {
             "_direction": direction,
@@ -1267,6 +1276,7 @@ class Wash(_PageArtist):
                 blocked=blocked,
                 dry=dry,
                 direction=self._direction,
+                tuck=s["tuck"] / cell,
                 width=s["width"] / cell,
                 alpha=alpha,
                 fade=s["fade"],
