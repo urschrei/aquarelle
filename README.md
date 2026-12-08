@@ -62,6 +62,12 @@ cargo fmt --all
 cargo clippy --workspace --all-targets -- -D warnings
 ```
 
+Check the types, with the version of ty that CI uses:
+
+```sh
+uvx ty@1.0.0 check python
+```
+
 Build the documentation, with warnings as errors:
 
 ```sh

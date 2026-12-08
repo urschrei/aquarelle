@@ -220,7 +220,7 @@ class Layer:
     """Opacities to paint in one colour, over the cells of ``window``."""
 
     alpha: np.ndarray
-    colour: object
+    colour: str
     window: Frame
 
 

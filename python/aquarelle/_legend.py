@@ -8,6 +8,7 @@ Matplotlib's legends when aquarelle is imported.
 from __future__ import annotations
 
 from matplotlib.legend import Legend
+from matplotlib.legend_handler import HandlerBase
 from matplotlib.patches import Rectangle
 
 from aquarelle._artist import Painted, Wash, _PageArtist
@@ -16,7 +17,7 @@ from aquarelle._raster import MM_PER_INCH
 _MM_PER_POINT = MM_PER_INCH / 72
 
 
-class HandlerPainted:
+class HandlerPainted(HandlerBase):
     """Draws the key of a painted artist, the size of the legend's handle box."""
 
     def legend_artist(self, legend, orig_handle, fontsize, handlebox):

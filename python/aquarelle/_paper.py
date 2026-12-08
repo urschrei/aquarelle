@@ -74,6 +74,13 @@ class Paper(Settable, Artist):
 
     _settable = ("texture", "grain_size", "dpi", "seed")
 
+    # Set by _check() from the arguments.
+    _colour: str
+    _texture: float
+    _grain_size: float
+    _dpi: float
+    _seed: int
+
     def __init__(
         self,
         color: ColorType = "neutral",
