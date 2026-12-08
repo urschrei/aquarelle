@@ -170,3 +170,20 @@ class Settable:
         if changes:
             self._apply(changes)
         return out
+
+
+def argument_methods(cls: type) -> list[str]:
+    """Return ``set_`` and ``get_`` for each argument of ``cls`` and of its
+    bases that has both, in the order of their constructors: the methods
+    that change and read the arguments a layer was made with."""
+    names: list[str] = []
+    for klass in cls.__mro__:
+        if not issubclass(klass, Settable) or "__init__" not in vars(klass):
+            continue
+        for name in inspect.signature(klass.__init__).parameters:
+            if name in names:
+                continue
+            methods = [getattr(cls, f"{p}_{name}", None) for p in ("set", "get")]
+            if all(callable(m) for m in methods):
+                names.append(name)
+    return [f"{p}_{name}" for name in names for p in ("set", "get")]

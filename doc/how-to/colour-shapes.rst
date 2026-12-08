@@ -61,6 +61,15 @@ Give the numbers as ``c``, with a colormap and a norm, as Matplotlib's ``scatter
 
 A shape with a missing value is not painted, unless the colormap has a colour for missing values, as ``plt.get_cmap("YlOrBr").with_extremes(bad="#B8B2A7")`` gives. ``set_cmap()``, ``set_norm()`` and ``set_clim()`` change the colours afterwards, and the colorbar follows them.
 
+The colorbar shows the colormap at full strength, while the paint is laid at its typical opacity, and so looks lighter. To show the bar at the paint's opacity, when that is one number, set the alpha of its colours after the last change of colormap, norm or limits, which draws the bar at full strength again:
+
+.. code-block:: python
+
+   bar = fig.colorbar(painted, ax=ax)
+   bar.solids.set_alpha(painted.get_opacity())
+
+The colorbar of :func:`~aquarelle.contourf` shows each band at its typical opacity already: see :doc:`painted-contours`.
+
 Blend overlapping paint
 -----------------------
 

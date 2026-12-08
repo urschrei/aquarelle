@@ -1,8 +1,12 @@
 """Sphinx configuration."""
 
 import datetime
+import sys
+from pathlib import Path
 
 import aquarelle
+
+sys.path.insert(0, str(Path(__file__).parent / "_ext"))
 
 author = "Stephan Hügel"
 project = "aquarelle"
@@ -12,6 +16,7 @@ version = aquarelle.__version__
 release = version
 
 extensions = [
+    "settable",
     "sphinx.ext.autodoc",
     "sphinx.ext.intersphinx",
     "matplotlib.sphinxext.plot_directive",

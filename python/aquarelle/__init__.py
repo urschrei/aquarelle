@@ -1,6 +1,9 @@
 """Watercolour maps and charts for Matplotlib."""
 
 import importlib.metadata as _metadata
+from inspect import get_annotations as _get_annotations
+from types import FunctionType as _FunctionType
+from typing import get_type_hints as _get_type_hints
 
 from aquarelle import _legend  # noqa: F401 (registers the legend keys)
 from aquarelle._artist import Brush, Paint, Wash, brush, fill, relim, wash
@@ -59,3 +62,20 @@ __all__ = [
     "stackplot",
     "wash",
 ]
+
+
+# Public classes and functions name the module they are imported from, in
+# reprs, tracebacks, help() and new pickles. They stay in their private
+# modules, so that pickles that name those still load.
+def _publish(value) -> None:
+    if isinstance(value, type) and _get_annotations(value):
+        # Type hints resolve in a class's module: resolve them first.
+        hints = _get_type_hints(value)
+        value.__annotations__ = {k: hints[k] for k in _get_annotations(value)}
+    value.__module__ = __name__
+
+
+for _name in __all__:
+    if isinstance(globals()[_name], (type, _FunctionType)):
+        _publish(globals()[_name])
+del _name, _publish
