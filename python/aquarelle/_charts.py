@@ -715,7 +715,6 @@ class ContourPaint(Paint):
     """
 
     _settable = ("color",)
-    _contour_bands = True
     # The bands follow the levels: contour new values with contourf(). Their
     # colours are fixed: give new ones with set_color().
     set_shapes = set_array = None
@@ -760,7 +759,8 @@ class ContourPaint(Paint):
         grey = attrs["_monochrome"]
         shown = [to_rgba(to_grey([c])[0] if grey else c, a) for c, a in attrs["_keys"]]
         cmap = ListedColormap(shown).with_extremes(under=shown[0], over=shown[-1])
-        return {**attrs, "_cmap": cmap}
+        # Neighbouring bands always share their edges.
+        return {**attrs, "_cmap": cmap, "_edges": "bands"}
 
     def _changed(self, changed: set[str]) -> None:
         super()._changed(changed)

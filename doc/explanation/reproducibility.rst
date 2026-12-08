@@ -66,5 +66,6 @@ Limits
 * Colour names are Matplotlib's. A few, such as ``"green"`` and ``"grey"``, name other colours in R, and R's numbered names, such as ``"steelblue3"``, are refused. Hex colours match.
 * :class:`~aquarelle.Brush` drops paths with fewer than two points before numbering the strokes' seeds, as ggwatercolor's ``geom_path_watercolor()`` does.
 * Hachures on a grid smaller than two lines' separation are empty; ggwatercolor stops with an error.
+* Shapes that share a border share their edges by default, so the edges of neighbouring shapes differ from ggwatercolor's. ``shared_edges=False`` paints them as ggwatercolor does. A shape with no other shape near it paints as in ggwatercolor either way.
 * Matching noise does not make the images identical. Matplotlib and R's graphics devices resample and composite images differently.
 * Shapes on a Cartopy map are reprojected by Cartopy, as Matplotlib's paths are: they are cut at the edge of the map, and their edges bend with the projection. ggplot2's ``coord_sf()`` moves each vertex on its own, so a long edge stays straight in ggwatercolor.

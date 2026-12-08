@@ -110,7 +110,7 @@ STROKE_CASES = [
     ("seed", 9),
 ]
 CASES = {
-    "paint": [("shapes", OTHER_SHAPES), *PAINT_CASES],
+    "paint": [("shapes", OTHER_SHAPES), *PAINT_CASES, ("shared_edges", False)],
     "wash": [
         ("shapes", OTHER_SHAPES),
         ("color", "#253171"),
@@ -280,10 +280,12 @@ def test_setting_paints_as_making_with_it(kind, name, value):
         assert not np.array_equal(before, want)
 
 
-#: Settings that change nothing drawn here: a mask's tolerance with no mask,
-#: a dry brush with no pigment variation, blending the band and line, which
-#: are painted apart, and the strength of a light that is not set.
+#: Settings that change nothing drawn here: shared edges of shapes that are
+#: apart, a mask's tolerance with no mask, a dry brush with no pigment
+#: variation, blending the band and line, which are painted apart, and the
+#: strength of a light that is not set.
 UNSEEN = {
+    ("paint", "shared_edges"),
     ("wash", "mask_tolerance"),
     ("brush", "dry_brush"),
     ("smooth", "blend"),
@@ -310,6 +312,7 @@ def test_dots_take_offsets():
 BAD = [
     ("paint", "wobble", -1),
     ("paint", "merge", "colour"),
+    ("paint", "shared_edges", "yes"),
     ("paint", "blend", "screen"),
     ("paint", "color", ["red"] * 3),
     ("paint", "color", "not a colour"),

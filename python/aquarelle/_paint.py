@@ -5,7 +5,7 @@ All lengths are in cells.
 
 from __future__ import annotations
 
-from collections.abc import Iterator, Sequence
+from collections.abc import Iterable, Iterator, Sequence
 from dataclasses import dataclass
 
 import numpy as np
@@ -121,6 +121,9 @@ def paint_alpha(
     return opacity
 
 
+#: Marks the end of the given edge fields, which may hold ``None``.
+_END = object()
+
 #: The most cells of fills computed at once: about 50 bytes each.
 BATCH_CELLS = 1 << 20
 
@@ -138,15 +141,17 @@ def paint_alphas(
     wobble_size: float,
     granulation: float,
     grain_size: float,
-    edges: Sequence[np.ndarray] | None = None,
+    edges: Iterable[np.ndarray | None] | None = None,
 ) -> Iterator[np.ndarray]:
     """Yield :func:`paint_alpha` of each mask, with its own opacity and seed.
 
     Fills are computed in batches, the noise and distances of a batch
     together on several threads; the opacities are the same.
 
-    :param edges: a field per mask, of its shape, that moves the edge in
-        place of the mask's own noise; the other noise stays as it is
+    :param edges: a field per mask, in order and of its shape, that moves
+        the edge in place of the mask's own noise, or ``None`` to keep its
+        own; the other noise stays as it is. The fields are taken one at a
+        time, as the masks are painted
     """
     check_number("pooling", pooling)
     check_number("pooling_size", pooling_size, open_low=True)
@@ -163,11 +168,9 @@ def paint_alphas(
         "wobble": wobble,
         "granulation": granulation,
     }
-    if edges is not None and len(edges) != len(masks):
-        msg = f"edges has {len(edges)} fields for {len(masks)} masks"
-        raise ValueError(msg)
+    given = None if edges is None else iter(edges)
     batch, cells = [], 0
-    for i, (unit, alpha, seed) in enumerate(zip(masks, alphas, seeds, strict=True)):
+    for unit, alpha, seed in zip(masks, alphas, seeds, strict=True):
         mask = check_mask(unit)
         check_number("alpha", alpha, high=1)
         if batch and cells + mask.size > BATCH_CELLS:
@@ -177,8 +180,13 @@ def paint_alphas(
         # so that the other draws stay the same.
         r = session(seed)
         edge = reach_spec(r, mask.shape, wobble_size)
-        if edges is not None:
-            edge = np.asarray(edges[i], dtype=np.float64)
+        if given is not None:
+            field = next(given, _END)
+            if field is _END:
+                msg = "edges has fewer fields than there are masks"
+                raise ValueError(msg)
+        if given is not None and field is not None:
+            edge = np.asarray(field, dtype=np.float64)
             if edge.shape != mask.shape:
                 msg = f"edge field has shape {edge.shape}, but its mask is {mask.shape}"
                 raise ValueError(msg)
@@ -189,13 +197,16 @@ def paint_alphas(
         ]
         batch.append((mask, alpha, noise))
         cells += mask.size
+    if given is not None and next(given, _END) is not _END:
+        msg = "edges has more fields than there are masks"
+        raise ValueError(msg)
     yield from _paint_batch(batch, look)
 
 
 def band_edges(
     windows: Sequence[Frame], firsts: Sequence[int], seed: int, size: float
-) -> list[np.ndarray]:
-    """Return the edge noise of contour bands, one field per window.
+) -> Iterator[np.ndarray]:
+    """Yield the edge noise of contour bands, one field per window.
 
     All bands take one field, cut to each window. Its sign alternates with
     the index of the band (``firsts``): neighbouring bands, which meet at
@@ -209,22 +220,135 @@ def band_edges(
     :param size: feature size of the strays
     """
     if not windows:
-        return []
-    row0 = min(w.row_start for w in windows)
-    row1 = max(w.row_start + w.rows for w in windows)
-    col0 = min(w.col_start for w in windows)
-    col1 = max(w.col_start + w.cols for w in windows)
-    (field,) = fields(
-        [reach_spec(session(unit_seed(seed, 0)), (row1 - row0, col1 - col0), size)]
+        return
+    span = _Span.of(windows)
+    (field,) = fields([reach_spec(session(unit_seed(seed, 0)), span.shape, size)])
+    for w, first in zip(windows, firsts, strict=True):
+        yield (-1.0 if first % 2 else 1.0) * field[span.cut(w)]
+
+
+def shared_edges(
+    windows: Sequence[Frame],
+    masks: Sequence[np.ndarray],
+    seed: int,
+    size: float,
+    turn: float,
+) -> Iterator[np.ndarray | None]:
+    """Yield the edge noise of shapes that share borders, one field per
+    window, or ``None`` for a shape with no other shape in its window,
+    which keeps its own noise.
+
+    Along the border of shapes ``i`` and ``j``, ``i`` before ``j``, ``i``
+    takes a field and ``j`` its negative, so that both sides of the border
+    move together: no paper shows between them, nor do they overlap. A cell
+    takes the sign that the nearer of the shapes before and after its own
+    calls for. Where the two are about as near, within ``turn``, the field
+    turns from one sign to the other through a second field, so that the
+    edge strays as far there as elsewhere. Where three shapes meet, the
+    borders move together from about ``turn`` away from the point.
+
+    Each shape's sign comes from two distances in its own window, to the
+    shapes before it and to those after it, found on a grid of which shape
+    covers each cell. The work grows with the cells of the windows, not
+    with the number of pairs of shapes.
+
+    :param windows: the windows of the shapes, cut from one frame
+    :param masks: the cells of each window that its shape covers
+    :param seed: the layer's seed; the fields take the seed before its first
+        unit's
+    :param size: feature size of the strays
+    :param turn: distance over which the field turns from one sign to the
+        other, in cells
+    """
+    if not windows:
+        return
+    span = _Span.of(windows)
+    # Which shape covers each cell, or -1; a later shape covers an earlier.
+    owner = np.full(span.shape, -1, dtype=np.int32)
+    for i, (w, mask) in enumerate(zip(windows, masks, strict=True)):
+        owner[span.cut(w)][mask] = i
+    # Whether another shape covers any cell of each shape's window.
+    near = []
+    for i, w in enumerate(windows):
+        covered = owner[span.cut(w)]
+        near.append(bool(((covered >= 0) & (covered != i)).any()))
+    shared = [w for w, n in zip(windows, near, strict=True) if n]
+    if not shared:
+        yield from (None for _ in windows)
+        return
+    # The fields cover only the shapes that have neighbours.
+    reach = _Span.of(shared)
+    r = session(unit_seed(seed, 0))
+    toward, across = fields(
+        [reach_spec(r, reach.shape, size), reach_spec(r, reach.shape, size)]
     )
-    return [
-        (-1.0 if first % 2 else 1.0)
-        * field[
-            w.row_start - row0 : w.row_start - row0 + w.rows,
-            w.col_start - col0 : w.col_start - col0 + w.cols,
-        ]
-        for w, first in zip(windows, firsts, strict=True)
-    ]
+    batch, cells = [], 0
+    for i, (w, n) in enumerate(zip(windows, near, strict=True)):
+        if batch and cells + w.rows * w.cols > BATCH_CELLS:
+            yield from _shared_batch(batch, owner, span, toward, across, reach, turn)
+            batch, cells = [], 0
+        batch.append((i, w, n))
+        if n:
+            cells += w.rows * w.cols
+    yield from _shared_batch(batch, owner, span, toward, across, reach, turn)
+
+
+def _shared_batch(
+    batch, owner, span, toward, across, reach, turn
+) -> Iterator[np.ndarray | None]:
+    """Yield the edge noise of a batch of ``(index, window, near)``, the
+    distances of those near another shape computed together."""
+    grids = []
+    for i, w, n in batch:
+        if n:
+            covered = owner[span.cut(w)]
+            grids += [covered > i, (covered >= 0) & (covered < i)]
+    distances = iter(distance_fields(grids))
+    for _, w, n in batch:
+        if not n:
+            yield None
+            continue
+        after, before = next(distances), next(distances)
+        # +1 where a later shape is nearer, -1 where an earlier one is.
+        with np.errstate(invalid="ignore"):
+            lean = np.clip((before - after) / turn, -1, 1)
+        lean[np.isnan(lean)] = 1
+        # The field turns through a half circle, from +toward to -toward;
+        # the sine from the cosine is exactly 0 at both ends.
+        cos = np.cos(np.pi / 2 * (1 - lean))
+        sin = np.sqrt(np.maximum(1 - cos * cos, 0))
+        cut = reach.cut(w)
+        yield cos * toward[cut] + sin * across[cut]
+
+
+@dataclass(frozen=True)
+class _Span:
+    """The block of cells that a set of windows cut from one frame covers."""
+
+    row0: int
+    row1: int
+    col0: int
+    col1: int
+
+    @classmethod
+    def of(cls, windows: Sequence[Frame]) -> _Span:
+        return cls(
+            min(w.row_start for w in windows),
+            max(w.row_start + w.rows for w in windows),
+            min(w.col_start for w in windows),
+            max(w.col_start + w.cols for w in windows),
+        )
+
+    @property
+    def shape(self) -> tuple[int, int]:
+        return (self.row1 - self.row0, self.col1 - self.col0)
+
+    def cut(self, w: Frame) -> tuple[slice, slice]:
+        """Return the cells of window ``w`` in the block."""
+        return (
+            slice(w.row_start - self.row0, w.row_start - self.row0 + w.rows),
+            slice(w.col_start - self.col0, w.col_start - self.col0 + w.cols),
+        )
 
 
 def _paint_batch(batch: list, look: dict) -> Iterator[np.ndarray]:

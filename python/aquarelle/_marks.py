@@ -81,6 +81,8 @@ class Dots(Paint):
     _settable = ("color", "size")
     # Dots paint points, not shapes: set them with set_offsets().
     set_shapes = get_shapes = None
+    # Dots do not share borders.
+    set_shared_edges = get_shared_edges = None
 
     # Set by _check() from the arguments.
     _radii: np.ndarray
