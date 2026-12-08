@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.3.1
 
 - An outward wash runs on under its own shapes for `tuck` millimetres, 0.3 by default, and fades out there. Where the paint over the shapes strays inside their edges, the wash shows and the paper does not; a thin line of paper could show between them before. `tuck=0` stops the wash at the shapes' edges, as ggwatercolor does and as aquarelle did: use it for a wash with no paint over its shapes, where the tuck would show
 
