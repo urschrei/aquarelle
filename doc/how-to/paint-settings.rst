@@ -70,4 +70,17 @@ The same settings work on a map:
 Paint shapes of a colour together
 ---------------------------------
 
-By default, each shape is painted on its own, with noise of its own, and the paint gathers at every edge. ``merge=True`` paints the shapes of each colour and opacity as one area, so that, above, each province is one wash of colour across its counties. Use it, too, for thousands of points: one painted area is faster than thousands.
+By default, each shape is painted on its own, and the paint gathers at every edge. ``merge=True`` paints the shapes of each colour and opacity as one area, so that, above, each province is one wash of colour across its counties. Use it, too, for thousands of points: one painted area is faster than thousands.
+
+Share the edges of neighbouring shapes
+--------------------------------------
+
+The edge of each shape strays from its outline, by up to ``wobble``. Where two shapes share a border, as the counties above do, their edges stray together: where one pulls back from the border, the other follows it, so that no paper shows between them and they do not overlap. Where three or more shapes meet, a little paper can still show, within about ``wobble`` of the point. A shape with no other shape near it strays on its own.
+
+``shared_edges=False`` lets every shape's edge stray on its own, as ggwatercolor does, so that a thin line of paper can show along each border:
+
+.. code-block:: python
+
+   aquarelle.fill(ax, counties, color=colours, shared_edges=False, seed=1)
+
+Shared edges take about a fifth more time to paint. Contour bands from :func:`~aquarelle.contourf` always share their edges.

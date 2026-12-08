@@ -11,7 +11,12 @@ from hypothesis.extra.numpy import arrays
 
 from scipy.ndimage import distance_transform_edt
 
-from aquarelle._artist import colour_raster, composite, paint_images, paint_settings
+from aquarelle._artist import (
+    colour_raster,
+    composite,
+    paint_images,
+    paint_settings,
+)
 from aquarelle._colour import colour_bytes, grey_bytes, to_grey
 from aquarelle._core import composite_images, distance_grids
 from aquarelle._paint import (
@@ -20,6 +25,7 @@ from aquarelle._paint import (
     paint_alpha,
     paint_alphas,
     paint_units,
+    shared_edges,
 )
 from aquarelle import _raster
 from aquarelle._r import INTEGER_MAX
@@ -450,18 +456,18 @@ def test_neighbours_with_opposite_edges_cover_each_cell_once(
 
 def test_paint_alphas_refuses_edges_that_do_not_fit():
     mask = np.ones((2, 3), bool)
-    with pytest.raises(ValueError, match="edges has 2 fields for 1 masks"):
+    with pytest.raises(ValueError, match="more fields than there are masks"):
         list(paint_alphas([mask], [0.5], [1], **_FLAT_EDGE, edges=[mask, mask]))
+    with pytest.raises(ValueError, match="fewer fields than there are masks"):
+        list(paint_alphas([mask, mask], [0.5] * 2, [1, 2], **_FLAT_EDGE, edges=[mask]))
     with pytest.raises(ValueError, match="edge field has shape"):
         list(paint_alphas([mask], [0.5], [1], **_FLAT_EDGE, edges=[np.zeros((3, 2))]))
 
 
-@given(r_int, st.floats(0.2, 2))
-def test_contour_bands_meet_without_gaps(seed, wobble):
-    # Three bands side by side, as contour bands lie: with no pooling, rim
-    # or grain, at full opacity, their opacities add up to 1 inside them,
-    # where their edges stray as they do at the paper.
-    settings = paint_settings(
+def _plain_paint(wobble: float) -> dict:
+    """Paint settings with no pooling, rim or grain: a fill's opacity at
+    full strength is how much of each cell it covers."""
+    return paint_settings(
         merge=False,
         blend="over",
         pooling=0,
@@ -473,22 +479,29 @@ def test_contour_bands_meet_without_gaps(seed, wobble):
         granulation=0,
         grain_size=0.25,
     )
-    bands = shapely.box(np.array([0, 10, 20]), 0, np.array([10, 20, 30]), 20)
+
+
+def _covered(
+    shapes, panel: tuple[float, float], wobble: float, seed: int, edges: str
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Paint ``shapes`` at full opacity with :func:`_plain_paint`, and return
+    the sum of their opacities, as bytes, over the frame, with the x and y
+    of the cells' centres in mm."""
     images = paint_images(
-        (30, 20),
-        bands,
-        ["#B9794F", "#4F79B9", "#79B94F"],
-        [1, 1, 1],
-        settings,
+        panel,
+        shapes,
+        ["#B9794F"] * len(shapes),
+        [1] * len(shapes),
+        _plain_paint(wobble),
         by="feature",
         blend="over",
         seed=seed,
         dpi=150,
         max_cells=1e6,
-        bands=True,
+        edges=edges,
     )
-    assert len(images) == 3
-    cell = images[0][1].cell
+    assert len(images) == len(shapes)
+    w = images[0][1]
     rows = max(w.row_start + w.rows for _, w in images)
     cols = max(w.col_start + w.cols for _, w in images)
     total = np.zeros((rows, cols))
@@ -496,13 +509,85 @@ def test_contour_bands_meet_without_gaps(seed, wobble):
         total[
             w.row_start : w.row_start + w.rows, w.col_start : w.col_start + w.cols
         ] += image[..., 3]
+    w = images[0][1]
+    x = w.xmin - w.col_start * w.cell + (np.arange(cols) + 0.5) * w.cell
+    y = w.ymax + w.row_start * w.cell - (np.arange(rows) + 0.5) * w.cell
+    return total, x, y
+
+
+@given(r_int, st.floats(0.2, 2))
+def test_contour_bands_meet_without_gaps(seed, wobble):
+    # Three bands side by side, as contour bands lie: at full opacity, with
+    # no pooling, rim or grain, their opacities add up to 1 inside them,
+    # where their edges stray as they do at the paper.
+    bands = shapely.box(np.array([0, 10, 20]), 0, np.array([10, 20, 30]), 20)
+    total, x, y = _covered(bands, (30, 20), wobble, seed, "bands")
     # Cells far enough from the paper that only the bands' own edges reach them.
-    xmin = images[0][1].xmin - images[0][1].col_start * cell
-    x = xmin + (np.arange(cols) + 0.5) * cell
     margin = wobble + 2
-    inside = (x > margin) & (x < 30 - margin)
-    middle = slice(rows // 2 - 5, rows // 2 + 5)
-    np.testing.assert_allclose(total[middle][:, inside], 255, atol=1)
+    inside = np.outer(
+        (y > margin) & (y < 20 - margin), (x > margin) & (x < 30 - margin)
+    )
+    np.testing.assert_allclose(total[inside], 255, atol=1)
+
+
+@given(r_int, st.floats(0.2, 1.5), st.permutations(range(9)))
+def test_shapes_that_share_edges_meet_without_gaps(seed, wobble, order):
+    # A grid of squares, four meeting at each inner corner, in any order: at
+    # full opacity, with no pooling, rim or grain, their opacities add up to
+    # 1 along every border, away from the corners and the paper.
+    size = 8
+    left = np.array([size * (k % 3) for k in order], dtype=float)
+    bottom = np.array([size * (k // 3) for k in order], dtype=float)
+    squares = shapely.box(left, bottom, left + size, bottom + size)
+    total, x, y = _covered(squares, (3 * size, 3 * size), wobble, seed, "shared")
+    margin = wobble + 2
+    inside = np.outer(
+        (y > margin) & (y < 3 * size - margin), (x > margin) & (x < 3 * size - margin)
+    )
+    # The borders move together from about wobble, the distance the field
+    # turns over, away from a corner.
+    corners = np.array(
+        [(size, size), (size, 2 * size), (2 * size, size), (2 * size, 2 * size)]
+    )
+    near = np.zeros_like(inside)
+    for cx, cy in corners:
+        near |= np.hypot(*np.meshgrid(x - cx, y - cy)) < 3 * wobble + 1
+    np.testing.assert_allclose(total[inside & ~near], 255, atol=1)
+
+
+@given(masks, r_int)
+def test_two_shapes_take_opposite_edges(mask, seed):
+    # With two shapes, each cell of the first's window takes the field, and
+    # each cell of the second's its negative.
+    assume(mask.any() and not mask.all())
+    window = Frame(
+        cell=1, rows=mask.shape[0], cols=mask.shape[1], xmin=0, xmax=1, ymin=0, ymax=1
+    )
+    first, second = shared_edges([window, window], [mask, ~mask], seed, 3, 2)
+    np.testing.assert_array_equal(first, -second)
+
+
+@given(r_int, st.floats(0.2, 1.5))
+def test_shapes_apart_keep_their_own_edges(seed, wobble):
+    # Shapes with no other shape in their window paint as each with its own
+    # noise, as ggwatercolor paints them.
+    squares = shapely.box(np.array([0.0, 20]), 0, np.array([8.0, 28]), 8)
+    shared, *_ = _covered(squares, (28, 8), wobble, seed, "shared")
+    own, *_ = _covered(squares, (28, 8), wobble, seed, "own")
+    np.testing.assert_array_equal(shared, own)
+
+
+@given(r_int)
+def test_shapes_that_share_edges_stray_at_the_paper(seed):
+    # The edges of shapes that share borders still stray where they meet
+    # the paper: the outer edge is not straight.
+    squares = shapely.box(np.array([0.0, 8]), 0, np.array([8.0, 16]), 8)
+    total, x, _ = _covered(squares, (16, 8), 1, seed, "shared")
+    middle = (x > 3) & (x < 13)
+    # The cells of each column that the paint covers, between its top and
+    # bottom edges.
+    reach = (total[:, middle] > 127).sum(axis=0)
+    assert np.ptp(reach) > 1
 
 
 def _centred(rows: int, cols: int) -> np.ndarray:

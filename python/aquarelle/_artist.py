@@ -55,6 +55,7 @@ from aquarelle._paint import (
     multiply_layers,
     paint_alphas,
     paint_units,
+    shared_edges,
 )
 from aquarelle._properties import Settable, arguments, kept
 from aquarelle._r import unit_seed
@@ -820,6 +821,14 @@ class Paint(_PageArtist, _Mapped):
     :param opacity: typical opacity, one value or one per shape
     :param merge: paint shapes of the same colour and opacity together, as
         one area; ``False`` paints each shape on its own
+    :param shared_edges: where shapes share a border, as the regions of a
+        map or touching bars do, their edges stray together along it, so
+        that no paper shows between them and they do not overlap. Where
+        three or more shapes meet, a little paper can still show, within
+        about ``wobble`` of the point. A shape with no other shape within
+        ``wobble`` and 1 mm of its bounds keeps noise of its own. ``False`` gives
+        every shape's edge noise of its own, as ggwatercolor does, and
+        paper can show along each border
     :param blend: ``"over"`` lays paint over earlier paint; ``"multiply"``
         multiplies overlapping paint, like layers of transparent pigment
     :param monochrome: paint in greys of the same lightness
@@ -853,14 +862,17 @@ class Paint(_PageArtist, _Mapped):
         "shapes",
         "color",
         *PAINT_SETTINGS,
+        "shared_edges",
         "monochrome",
         "dpi",
         "max_cells",
         "seed",
     )
 
-    # Contour bands, from the lowest, whose neighbours share their edges.
-    _contour_bands = False
+    # How the units' edges stray, as paint_images() takes it. Set by
+    # _check() from the arguments; artists made from paint that do not
+    # take shared_edges keep their own.
+    _edges = "own"
 
     # Set by _check() from the arguments.
     _by: str
@@ -873,6 +885,7 @@ class Paint(_PageArtist, _Mapped):
         opacity: Opacities = 0.5,
         *,
         merge: bool = False,
+        shared_edges: bool = True,
         blend: Blend = "over",
         monochrome: bool = False,
         pooling: float = 0.25,
@@ -895,8 +908,13 @@ class Paint(_PageArtist, _Mapped):
         colours, alphas, shown, values = self._mapped(
             args, args["color"], args["opacity"], len(shapes), "shape"
         )
+        shared = args["shared_edges"]
+        if not isinstance(shared, (bool, np.bool_)):
+            msg = f"shared_edges must be True or False, not {shared!r}"
+            raise TypeError(msg)
         return {
             "_A": values,
+            "_edges": "shared" if shared else "own",
             **self._painted(args, shapes, colours, alphas, shown),
         }
 
@@ -947,7 +965,7 @@ class Paint(_PageArtist, _Mapped):
             seed=self._seed,
             dpi=self._grid_dpi() if dpi is None else dpi,
             max_cells=self._max_cells,
-            bands=self._contour_bands,
+            edges=self._edges,
         )
 
 
@@ -990,6 +1008,10 @@ def paint_settings(
     return {**strengths, **lengths}
 
 
+#: How the edges of units of paint stray: see :func:`paint_images`.
+EDGES = ("own", "bands", "shared")
+
+
 def paint_images(
     panel_mm,
     shapes,
@@ -1002,14 +1024,20 @@ def paint_images(
     seed,
     dpi,
     max_cells,
-    bands=False,
+    edges="own",
 ) -> list[tuple[np.ndarray, Frame]]:
     """Paint shapes in mm on a grid covering the panel: one image per unit of
     paint, or one blended image with ``blend="multiply"``.
 
-    With ``bands=True``, the shapes are contour bands, from the lowest: the
-    edges of neighbouring bands move together (:func:`band_edges`).
+    :param edges: how the units' edges stray: ``"own"``, each with its own
+        noise, as ggwatercolor's; ``"bands"``, for contour bands from the
+        lowest, whose neighbours' edges move together (:func:`band_edges`);
+        or ``"shared"``, for shapes that share borders, whose edges move
+        together along each border (:func:`shared_edges`)
     """
+    if edges not in EDGES:
+        msg = f"edges must be one of {EDGES}, not {edges!r}"
+        raise ValueError(msg)
     s = settings
     pad = s["wobble"] + 1
     frame = wash_frame(panel_mm, pad=pad, dpi=dpi, max_cells=max_cells)
@@ -1032,13 +1060,21 @@ def paint_images(
         check_faults(faults[members])
         polygons = shapes[members][faults[members] >= 0]
         units.append((i, members[0], window, cover(polygons, window)))
-    edges = None
-    if bands:
-        edges = band_edges(
-            [window for _, _, window, _ in units],
-            [first for _, first, _, _ in units],
+    windows = [window for _, _, window, _ in units]
+    fields = None
+    if edges == "bands":
+        fields = band_edges(
+            windows, [first for _, first, _, _ in units], seed, s["wobble_size"] / cell
+        )
+    elif edges == "shared":
+        fields = shared_edges(
+            windows,
+            [mask for *_, mask in units],
             seed,
             s["wobble_size"] / cell,
+            # As far as the edges stray: the turn is no steeper than the
+            # strays themselves.
+            max(s["wobble"] / cell, 1),
         )
     opacities = paint_alphas(
         [mask for *_, mask in units],
@@ -1052,7 +1088,7 @@ def paint_images(
         wobble_size=s["wobble_size"] / cell,
         granulation=s["granulation"],
         grain_size=s["grain_size"] / cell,
-        edges=edges,
+        edges=fields,
     )
     layers = (
         Layer(alpha, colours[first], window)

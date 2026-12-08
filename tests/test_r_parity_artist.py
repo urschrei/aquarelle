@@ -61,6 +61,8 @@ def test_paint_images_match_r(case, page, r, meta, assert_images_match):
         FILLS,
         [0.5, 0.6, 0.5],
         merge=k["by"] == "fill",
+        # ggwatercolor gives each shape's edge its own noise.
+        shared_edges=False,
         blend=k["blend"],
         monochrome=k["monochrome"],
         dpi=k["dpi"],
