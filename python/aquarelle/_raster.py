@@ -7,11 +7,13 @@ panel. Row 0 is the top row.
 
 from __future__ import annotations
 
+import math
 import warnings
 from dataclasses import dataclass
 
 import numpy as np
 import shapely
+from scipy import sparse
 
 from aquarelle import _r
 from aquarelle._core import distance_grids
@@ -100,6 +102,86 @@ def sub_frame(frame: Frame, rows: tuple[int, int], cols: tuple[int, int]) -> Fra
         ymax=frame.ymax - rows[0] * cell,
         row_start=frame.row_start + rows[0],
         col_start=frame.col_start + cols[0],
+    )
+
+
+def _area_weights(n: int, ratio: float, offset: int) -> sparse.csr_array:
+    """Return the weights that average ``n`` cells onto cells ``ratio``
+    times as wide, the first of which starts ``offset`` old cells before
+    the old: row ``i`` holds the part of new cell ``i`` that each old cell
+    covers. Outside the old cells there is nothing, so a new cell that
+    reaches past them has weights summing to less than 1."""
+    new = math.ceil((n + offset) / ratio - 1e-9)
+    taps = math.ceil(ratio) + 1
+    i = np.arange(new)[:, None]
+    start = i * ratio - offset
+    j = np.floor(start).astype(np.int64) + np.arange(taps)
+    covered = np.minimum(j + 1, start + ratio) - np.maximum(j, start)
+    keep = (j >= 0) & (j < n) & (covered > 0)
+    i, j = np.broadcast_to(i, j.shape)[keep], j[keep]
+    weights = (covered[keep] / ratio).astype(np.float32)
+    return sparse.csr_array((weights, (i, j)), shape=(new, n))
+
+
+def downsample(
+    rgba: np.ndarray,
+    frame: Frame,
+    cell: float,
+    corner: tuple[float, float] | None = None,
+) -> tuple[np.ndarray, Frame]:
+    """Return RGBA bytes on ``frame`` averaged onto cells ``cell`` mm wide,
+    larger than the frame's, and their frame.
+
+    The new cells start at ``corner``, their top left ``(xmin, ymax)``, at
+    or before the frame's own, which is the default. The old cells move by
+    less than half a cell, so that the new start on an old cell's edge:
+    old cells split between new ones would blur the grain. Each new cell is
+    the mean of the cells it covers, weighted by the area of each that it
+    covers; outside the old frame, the new cells are clear. Colour is
+    weighted by opacity. A clear cell takes the colour of the old cell
+    under its centre, so that a resampler which does not weight colour by
+    opacity mixes no other colour into the edges of paint.
+    """
+    xmin, ymax = (frame.xmin, frame.ymax) if corner is None else corner
+    ratio = cell / frame.cell
+    offsets = (
+        round((ymax - frame.ymax) / frame.cell),
+        round((frame.xmin - xmin) / frame.cell),
+    )
+    rows, cols = (
+        _area_weights(n, ratio, offset)
+        for n, offset in zip(frame.shape, offsets, strict=True)
+    )
+
+    def mean(grid: np.ndarray) -> np.ndarray:
+        return np.asarray(cols @ np.asarray(rows @ grid).T).T
+
+    # Single precision, a channel at a time, as grids reach MAX_CELLS.
+    alpha = rgba[..., 3].astype(np.float32)
+    opacity = mean(alpha)
+    centres = [
+        np.clip(
+            np.floor((np.arange(w.shape[0]) + 0.5) * ratio).astype(np.int64) - offset,
+            0,
+            n - 1,
+        )
+        for w, n, offset in zip((rows, cols), frame.shape, offsets, strict=True)
+    ]
+    out = rgba[np.ix_(*centres)]
+    out[..., 3] = np.floor(np.clip(opacity, 0, 255) + 0.5)
+    painted = out[..., 3] > 0
+    for k in range(3):
+        weighted = mean(rgba[..., k] * alpha)[painted] / opacity[painted]
+        out[..., k][painted] = np.floor(np.clip(weighted, 0, 255) + 0.5)
+    n_rows, n_cols = opacity.shape
+    return out, Frame(
+        cell=cell,
+        rows=n_rows,
+        cols=n_cols,
+        xmin=xmin,
+        xmax=xmin + n_cols * cell,
+        ymin=ymax - n_rows * cell,
+        ymax=ymax,
     )
 
 

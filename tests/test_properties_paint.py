@@ -32,6 +32,7 @@ from aquarelle._r import INTEGER_MAX
 from aquarelle._raster import (
     Frame,
     distance_field,
+    downsample,
     rasterise,
     sub_frame,
     window_frame,
@@ -773,6 +774,124 @@ def test_blend_is_clear_in_the_colour_of_a_layer(stack):
             assert any(np.array_equal(got, colour) for colour in colours)
         else:
             assert not got.any()
+
+
+@st.composite
+def framed_images(draw):
+    """RGBA bytes on a frame, and a cell size to average them onto."""
+    rows, cols = draw(st.integers(1, 16)), draw(st.integers(1, 16))
+    rgba = draw(arrays(np.uint8, (rows, cols, 4)))
+    cell = draw(st.floats(0.05, 2))
+    x0, y0 = draw(st.floats(-50, 50)), draw(st.floats(-50, 50))
+    frame = Frame(
+        cell=cell,
+        rows=rows,
+        cols=cols,
+        xmin=x0,
+        xmax=x0 + cols * cell,
+        ymin=y0,
+        ymax=y0 + rows * cell,
+    )
+    return rgba, frame, cell * draw(st.floats(1, 8))
+
+
+@given(framed_images())
+def test_downsampled_frame_covers_the_old(case):
+    rgba, frame, cell = case
+    out, new = downsample(rgba, frame, cell)
+    assert out.shape == (new.rows, new.cols, 4)
+    assert (new.xmin, new.ymax, new.cell) == (frame.xmin, frame.ymax, cell)
+    # The fewest new cells that cover the old ones.
+    for old_n, n in ((frame.cols, new.cols), (frame.rows, new.rows)):
+        span = old_n * frame.cell
+        assert n * cell >= span * (1 - 1e-9)
+        assert (n - 1) * cell < span
+
+
+@given(framed_images())
+def test_downsampling_keeps_the_paint(case):
+    # The opacity summed over the area is the same, to rounding in each new
+    # cell, as each new cell is the area-weighted mean of the old.
+    rgba, frame, cell = case
+    out, _ = downsample(rgba, frame, cell)
+    ratio = cell / frame.cell
+    before = rgba[..., 3].astype(float).sum()
+    after = out[..., 3].astype(float).sum() * ratio**2
+    assert abs(after - before) <= out[..., 3].size * 0.5 * ratio**2 + 1e-3 * before
+
+
+@given(framed_images(), st.floats(0, 1), st.floats(0, 1))
+def test_downsampling_from_a_corner_pads_the_old_cells(case, down, right):
+    # New cells that start before the frame, by up to one new cell, see
+    # the old cells moved to the nearest whole cell, after clear ones.
+    rgba, frame, cell = case
+    corner = (frame.xmin - right * cell, frame.ymax + down * cell)
+    out, new = downsample(rgba, frame, cell, corner)
+    assert (new.xmin, new.ymax) == corner
+    pad_rows = round((corner[1] - frame.ymax) / frame.cell)
+    pad_cols = round((frame.xmin - corner[0]) / frame.cell)
+    padded = np.zeros((frame.rows + pad_rows, frame.cols + pad_cols, 4), dtype=np.uint8)
+    padded[pad_rows:, pad_cols:] = rgba
+    grown = Frame(
+        cell=frame.cell,
+        rows=padded.shape[0],
+        cols=padded.shape[1],
+        xmin=frame.xmin - pad_cols * frame.cell,
+        xmax=frame.xmax,
+        ymin=frame.ymin,
+        ymax=frame.ymax + pad_rows * frame.cell,
+    )
+    want, _ = downsample(padded, grown, cell)
+    assert out.shape[0] in (want.shape[0], want.shape[0] + 1)
+    assert out.shape[1] in (want.shape[1], want.shape[1] + 1)
+    rows, cols = want.shape[:2]
+    np.testing.assert_array_equal(out[:rows, :cols, 3], want[..., 3])
+    assert not out[rows:, :, 3].any() and not out[:, cols:, 3].any()
+    painted = want[..., 3] > 0
+    np.testing.assert_array_equal(out[:rows, :cols][painted], want[painted])
+
+
+@given(framed_images(), st.integers(1, 4))
+def test_downsampling_by_whole_cells_takes_block_means(case, k):
+    rgba, frame, _ = case
+    rows, cols = frame.rows - frame.rows % k, frame.cols - frame.cols % k
+    assume(rows and cols)
+    rgba = rgba[:rows, :cols]
+    frame = sub_frame(frame, (0, rows), (0, cols))
+    out, _ = downsample(rgba, frame, frame.cell * k)
+
+    def blocks(grid):
+        return grid.reshape(rows // k, k, cols // k, k).sum(axis=(1, 3))
+
+    alpha = rgba[..., 3].astype(float)
+    weight = blocks(alpha)
+    assert np.abs(out[..., 3] - weight / k**2).max() <= 0.5 + 1e-3
+    painted = weight > 0
+    for c in range(3):
+        colour = blocks(rgba[..., c] * alpha)[painted] / weight[painted]
+        assert np.abs(out[..., c][painted] - colour).max(initial=0) <= 0.5 + 1e-3
+
+
+@given(framed_images(), st.booleans())
+def test_downsampled_clear_cells_take_the_colour_under_their_centre(case, one_colour):
+    # Paint of one colour stays that colour; a clear cell has the colour of
+    # the old cell under its centre, so no other colour mixes into the
+    # edges of paint where Matplotlib resamples colour without opacity.
+    rgba, frame, cell = case
+    if one_colour:
+        rgba = rgba.copy()
+        rgba[..., :3] = rgba[0, 0, :3]
+    out, _ = downsample(rgba, frame, cell)
+    ratio = cell / frame.cell
+    painted = out[..., 3] > 0
+    if one_colour:
+        assert (out[..., :3][painted] == rgba[0, 0, :3]).all()
+    for r, c in zip(*np.nonzero(out[..., 3] == 0), strict=True):
+        under = (
+            min(int((r + 0.5) * ratio), frame.rows - 1),
+            min(int((c + 0.5) * ratio), frame.cols - 1),
+        )
+        np.testing.assert_array_equal(out[r, c, :3], rgba[under][:3])
 
 
 @pytest.mark.parametrize("bad", [-0.1, 1.1, math.nan, math.inf])
