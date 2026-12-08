@@ -751,7 +751,7 @@ class _Mapped(Settable, ScalarMappable):
         """Return the values mapped to the ends of the colormap."""
         # Matplotlib 3.12.0.dev reads a colorizer property here that only
         # ColorizingArtist has, so a ScalarMappable cannot. Remove this
-        # when a release corrects it.
+        # when a release corrects it: matplotlib/matplotlib#32735.
         return self.norm.vmin, self.norm.vmax
 
     def changed(self) -> None:
