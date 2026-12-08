@@ -42,7 +42,7 @@ Each disc is 2.6 mm across on the page, whatever the axes' limits. ``size`` sets
 Colour the groups
 -----------------
 
-Paint each drive train as a layer of its own. Each layer takes the next pigment from the style's cycle, as Matplotlib's ``ax.scatter()`` takes the next colour, and its ``label`` gives it a key in the legend. A lower ``alpha`` lets the overlapping discs show through each other:
+Paint each drive train as a layer of its own. Each layer takes the next pigment from the style's cycle, as Matplotlib's ``ax.scatter()`` takes the next colour, and its ``label`` gives it a key in the legend. A lower ``opacity`` lets the overlapping discs show through each other:
 
 .. plot::
    :context: close-figs
@@ -52,7 +52,7 @@ Paint each drive train as a layer of its own. Each layer takes the next pigment 
 
    fig, ax = plt.subplots(figsize=(7, 4.5))
    for drive, group in cars.groupby("drv"):
-       aquarelle.scatter(ax, "displ", "hwy", data=group, alpha=0.4, label=drives[drive], seed=1)
+       aquarelle.scatter(ax, "displ", "hwy", data=group, opacity=0.4, label=drives[drive], seed=1)
    ax.set(xlabel="Engine displacement (litres)", ylabel="Highway miles per gallon")
    ax.legend(title="Drive")
 
@@ -67,7 +67,7 @@ Add a trend
 
    fig, ax = plt.subplots(figsize=(7, 4.5))
    for drive, group in cars.groupby("drv"):
-       aquarelle.scatter(ax, "displ", "hwy", data=group, alpha=0.4, label=drives[drive], seed=1)
+       aquarelle.scatter(ax, "displ", "hwy", data=group, opacity=0.4, label=drives[drive], seed=1)
        aquarelle.smooth(ax, "displ", "hwy", data=group, seed=2)
    ax.set(xlabel="Engine displacement (litres)", ylabel="Highway miles per gallon")
    ax.legend(title="Drive")
@@ -84,7 +84,7 @@ Put it on paper
    fig, ax = plt.subplots(figsize=(7, 4.5))
    aquarelle.add_paper(fig, texture=0.05)
    for drive, group in cars.groupby("drv"):
-       aquarelle.scatter(ax, "displ", "hwy", data=group, alpha=0.4, label=drives[drive], seed=1)
+       aquarelle.scatter(ax, "displ", "hwy", data=group, opacity=0.4, label=drives[drive], seed=1)
        aquarelle.smooth(ax, "displ", "hwy", data=group, seed=2)
    ax.set(xlabel="Engine displacement (litres)", ylabel="Highway miles per gallon")
    ax.legend(title="Drive")

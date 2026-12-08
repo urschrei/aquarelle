@@ -1,7 +1,11 @@
 API
 ===
 
+Every length, such as ``width``, ``size``, ``wobble`` or ``grain_size``, is in millimetres on the page, not in points or data units: see :doc:`../explanation/page`.
+
 Each layer's ``set_`` methods change the arguments it was made with, and its ``get_`` methods read them back: see :doc:`../how-to/change-layers`.
+
+Fills, brush strokes and dots are also Matplotlib's :class:`~matplotlib.cm.ScalarMappable`: with an ``array`` of values, they take their colours from its ``cmap``, ``norm`` and ``clim``, and ``fig.colorbar()`` takes them.
 
 Paint and washes
 ----------------
@@ -11,7 +15,7 @@ Paint and washes
 .. autofunction:: aquarelle.wash
 
 .. autoclass:: aquarelle.Paint
-   :members: set_shapes, get_shapes, set_color, get_color, set_opacity,
+   :members: set_shapes, get_shapes, set_color, get_color, set_array, get_array, set_opacity,
       get_opacity, set_by, get_by, set_blend, get_blend, set_pooling,
       get_pooling, set_pooling_size, get_pooling_size, set_rim, get_rim,
       set_rim_width, get_rim_width, set_wobble, get_wobble, set_wobble_size,
@@ -34,7 +38,7 @@ Brush strokes
 .. autofunction:: aquarelle.brush
 
 .. autoclass:: aquarelle.Brush
-   :members: set_lines, get_lines, set_color, get_color, set_opacity,
+   :members: set_lines, get_lines, set_color, get_color, set_array, get_array, set_opacity,
       get_opacity, set_width, get_width, set_width_variation,
       get_width_variation, set_variation_size, get_variation_size, set_taper,
       get_taper, set_pigment_variation, get_pigment_variation, set_dry_brush,
@@ -81,7 +85,7 @@ Each chart function takes the axes first, then positions as arrays, Series or co
 .. autofunction:: aquarelle.smooth
 
 .. autoclass:: aquarelle.Dots
-   :members: set_offsets, get_offsets, set_color, get_color, set_opacity,
+   :members: set_offsets, get_offsets, set_color, get_color, set_array, get_array, set_opacity,
       get_opacity, set_size, get_size, set_by, get_by, set_blend, get_blend,
       set_pooling, get_pooling, set_pooling_size, get_pooling_size, set_rim,
       get_rim, set_rim_width, get_rim_width, set_wobble, get_wobble,
@@ -91,7 +95,7 @@ Each chart function takes the axes first, then positions as arrays, Series or co
 
 .. autoclass:: aquarelle.Smooth
    :members: set_line, get_line, set_band, get_band, set_color, get_color,
-      set_opacity, get_opacity, set_stroke_alpha, get_stroke_alpha, set_width,
+      set_opacity, get_opacity, set_stroke_opacity, get_stroke_opacity, set_width,
       get_width, set_fill, get_fill, set_se, get_se, set_blend, get_blend,
       set_pooling, get_pooling, set_pooling_size, get_pooling_size, set_rim,
       get_rim, set_rim_width, get_rim_width, set_wobble, get_wobble,

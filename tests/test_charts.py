@@ -417,7 +417,7 @@ def test_hist_takes_dates_and_a_dataset_per_column(ax):
         ({"align": "center"}, ValueError, "align must be"),
         ({"orientation": "up"}, ValueError, "orientation must be"),
         ({"color": ["red"] * 3}, ValueError, "one per dataset"),
-        ({"alpha": [0.5] * 3}, ValueError, "one per dataset"),
+        ({"opacity": [0.5] * 3}, ValueError, "one per dataset"),
         ({"label": ["a", "b", "c"]}, ValueError, "3 labels for 2 datasets"),
         ({"weights": [np.ones(3), np.ones(3)]}, ValueError, "same shape as x"),
         # What paint has no use for, as for the other charts.
@@ -802,7 +802,7 @@ def test_contourf_takes_matplotlibs_colours(ax):
 def test_a_colorbar_of_painted_contours_is_matplotlibs(extend):
     fig, (left, right) = plt.subplots(1, 2, figsize=(4, 2), dpi=60)
     levels = [-0.5, 0, 0.25, 0.5]
-    cs = aq.contourf(left, GX, GY, GZ, levels, extend=extend, cmap="RdBu", alpha=0.7)
+    cs = aq.contourf(left, GX, GY, GZ, levels, extend=extend, cmap="RdBu", opacity=0.7)
     want = right.contourf(GX, GY, GZ, levels, extend=extend, cmap="RdBu", alpha=0.7)
     painted, matplotlibs = fig.colorbar(cs), fig.colorbar(want)
     fig.canvas.draw()

@@ -2,7 +2,7 @@
 
 Watercolour maps and charts for [Matplotlib](https://matplotlib.org): soft fills that pool and stray from their edges, coastal washes, brush strokes, hachures, and "paper".
 
-aquarelle is a port of Kieran Healy's R package [ggwatercolor](https://github.com/kjhealy/ggwatercolor).
+aquarelle is a port of Kieran Healy's R package [ggwatercolor](https://github.com/kjhealy/ggwatercolor). Every length, stroke widths and dot sizes included, is in millimetres on the page, not in points or data units.
 
 <!-- The figures come from the documentation. To regenerate them, run scripts/readme-figures.sh. The links are absolute so that they also display on PyPI. -->
 

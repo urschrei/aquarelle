@@ -16,6 +16,11 @@ Paint keeps its look at any size. Resize the figure and the grid grows; the rim 
 
 Each paint is computed once for a given size of axes, and kept until the axes' size, limits or scales, the result of the artist's transform, or with ``dpi="figure"`` the resolution, change. The paint for the limits before is kept as well, so going back a step in Matplotlib's toolbar, or saving a figure and going on drawing it on screen, costs nothing. Saving with ``bbox_inches="tight"`` draws a figure twice, but paints it once.
 
+Millimetres, not points
+-----------------------
+
+Matplotlib gives line widths and marker sizes in points, 72 to the inch. aquarelle gives every length in millimetres, its line widths and dot sizes included, so that the strokes, dots and hachures of a painting are measured in the same unit as the wobble, rim and grain of its paint. A point is about 0.35 mm, and a millimetre about 2.83 points: a brush stroke with ``width=1`` is about as wide as a Matplotlib line with ``linewidth=2.8``. A dot's ``size`` is its diameter in millimetres, not an area in points squared as for :meth:`~matplotlib.axes.Axes.scatter`. ``dpi`` is not a length but a resolution: cells to the inch, as Matplotlib's ``dpi`` is.
+
 Room for paint
 --------------
 

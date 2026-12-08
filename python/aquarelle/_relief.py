@@ -37,12 +37,8 @@ from aquarelle._paint import check_number
 from aquarelle._properties import Settable, arguments
 from aquarelle._raster import MM_PER_INCH, Frame, rasterise
 
-#: ggplot2's ``.pt``: R line widths are ``linewidth * .pt`` in units of
-#: 1/96 inch.
-_PT = 72.27 / 25.4
-
-#: Points per R line-width unit.
-_POINTS_PER_LWD = 72 / 96
+#: Points per mm: Matplotlib's line widths are in points.
+_POINTS_PER_MM = 72 / MM_PER_INCH
 
 
 @dataclass(frozen=True, eq=False)
@@ -435,7 +431,7 @@ def hachure_strokes(heights: np.ndarray, cell: float, scale: float, s: dict) -> 
             weight * light_weight(lines, s["light"], s["light_strength"]),
             light_lw / 2,
         )
-    return Strokes(segments, weight * _PT * _POINTS_PER_LWD)
+    return Strokes(segments, weight * _POINTS_PER_MM)
 
 
 class Hachure(Settable, Artist):
@@ -448,15 +444,14 @@ class Hachure(Settable, Artist):
 
     :param elevation: heights in metres, as an :class:`Elevation`
     :param color: colour of the lines
-    :param alpha: opacity of the lines
+    :param opacity: opacity of the lines
     :param crs: the coordinate reference system of the coordinates
         ``transform`` takes, which are the axes' data coordinates by
         default. If ``None``: a coordinate reference system given as
         ``transform``, as Cartopy's are; or else, with the default
         transform on a Cartopy map, the map's projection; or else the
         elevation's
-    :param linewidth: the widths of the lightest and heaviest lines, in
-        ggplot2's units (about 0.75 mm each)
+    :param linewidth: the widths of the lightest and heaviest lines
     :param separation: distance between neighbouring lines
     :param min_slope: the gentlest slope that gets lines, in degrees
     :param steep_slope: the slope at which lines reach their full weight
@@ -504,10 +499,10 @@ class Hachure(Settable, Artist):
         self,
         elevation: Elevation,
         color="#7A4A2A",
-        alpha: float = 0.85,
+        opacity: float = 0.85,
         *,
         crs=None,
-        linewidth: tuple[float, float] = (0.12, 0.6),
+        linewidth: tuple[float, float] = (0.09, 0.45),
         separation: float = 0.5,
         min_slope: float = 3,
         steep_slope: float = 35,
@@ -530,11 +525,11 @@ class Hachure(Settable, Artist):
         self._internal_update(kwargs)
 
     def _check(self, args: dict) -> dict:
-        elevation, alpha = args["elevation"], args["alpha"]
+        elevation, alpha = args["elevation"], args["opacity"]
         if not isinstance(elevation, Elevation):
             msg = f"elevation must be an Elevation, not {type(elevation).__name__}"
             raise TypeError(msg)
-        check_number("alpha", alpha, high=1)
+        check_number("opacity", alpha, high=1)
         widths = np.asarray(args["linewidth"], dtype=np.float64)
         if widths.shape != (2,) or not np.isfinite(widths).all() or (widths < 0).any():
             msg = "linewidth must be two finite, non-negative numbers"
@@ -596,15 +591,15 @@ class Hachure(Settable, Artist):
         """The seed that fixes where the lines start."""
         return self._settings["seed"]
 
-    def set_opacity(self, alpha) -> None:
-        """Set the lines' opacity, as the constructor's ``alpha`` sets it.
+    def set_opacity(self, opacity) -> None:
+        """Set the lines' opacity.
         :meth:`~matplotlib.artist.Artist.set_alpha` overrides it, as it
         overrides the opacity of a Matplotlib collection's colours."""
-        self._configure({"alpha": alpha})
+        self._configure({"opacity": opacity})
 
     def get_opacity(self) -> float:
-        """Return the lines' opacity, the constructor's ``alpha``."""
-        return self._args["alpha"]
+        """Return the lines' opacity."""
+        return self._args["opacity"]
 
     def set_transform(self, t) -> None:
         """Set the transform; a coordinate reference system given as one,
@@ -769,13 +764,13 @@ def _polygons(shapes) -> np.ndarray:
 
 
 def hachure(
-    ax, elevation: Elevation, color="#7A4A2A", alpha: float = 0.85, **kwargs
+    ax, elevation: Elevation, color="#7A4A2A", opacity: float = 0.85, **kwargs
 ) -> Hachure:
     """Draw hachures on ``ax``, and fit the axes' limits to the elevation.
 
     Takes the arguments of :class:`Hachure`.
     """
-    artist = Hachure(elevation, color, alpha, **kwargs)
+    artist = Hachure(elevation, color, opacity, **kwargs)
     ax.add_artist(artist)
     fit_limits(ax, artist)
     return artist

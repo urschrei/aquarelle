@@ -36,8 +36,11 @@ from aquarelle._artist import (
     Painted,
     _add,
     _even_odd,
+    _next_fill_colour,
+    _next_line_colour,
     _seed,
     as_shapes,
+    colour_mapping,
 )
 from aquarelle._colour import to_grey
 from aquarelle._data import column, has_column, lengths, positions
@@ -100,18 +103,6 @@ def _from_data(value, data, name: str):
     return value
 
 
-def _next_fill_colour(ax, color):
-    """``color``, or the next of the axes' colours, as Matplotlib's fills
-    take it."""
-    return ax._get_patches_for_fill.get_next_color() if color is None else color
-
-
-def _next_line_colour(ax, color):
-    """``color``, or the next of the axes' colours, as Matplotlib's lines
-    take it."""
-    return ax._get_lines.get_next_color() if color is None else color
-
-
 def bar(
     ax,
     x,
@@ -122,7 +113,7 @@ def bar(
     align: str = "center",
     data=None,
     color=None,
-    alpha=0.5,
+    opacity=0.5,
     **kwargs,
 ) -> Paint:
     """Paint vertical bars on ``ax``, as :meth:`matplotlib.axes.Axes.bar`.
@@ -137,12 +128,12 @@ def bar(
     :param data: a data frame whose columns the other arguments may name
     :param color: one colour, or one per bar, or a column of ``data``
         holding colours; the axes' next colour by default
-    :param alpha: typical opacity, one value or one per bar, or a column of
+    :param opacity: typical opacity, one value or one per bar, or a column of
         ``data``
     :param kwargs: the arguments of :class:`~aquarelle.Paint`, and
         ``label`` for a legend
     """
-    return _bars(ax, x, height, data, width, bottom, align, color, alpha, "x", kwargs)
+    return _bars(ax, x, height, data, width, bottom, align, color, opacity, "x", kwargs)
 
 
 def barh(
@@ -155,7 +146,7 @@ def barh(
     align: str = "center",
     data=None,
     color=None,
-    alpha=0.5,
+    opacity=0.5,
     **kwargs,
 ) -> Paint:
     """Paint horizontal bars on ``ax``, as :meth:`matplotlib.axes.Axes.barh`;
@@ -166,7 +157,7 @@ def barh(
     :param height: thicknesses in data units
     :param left: where the bars start; 0 by default
     """
-    return _bars(ax, y, width, data, height, left, align, color, alpha, "y", kwargs)
+    return _bars(ax, y, width, data, height, left, align, color, opacity, "y", kwargs)
 
 
 def _boxes(lo, base, hi, end, along: str, steps: int) -> np.ndarray:
@@ -213,7 +204,7 @@ def _bars(ax, at, length, data, thickness, base, align, color, alpha, along, kwa
     steps = 1 if ax.transData.is_separable else _CURVED_STEPS
     boxes[good] = _boxes(lo[good], base[good], hi[good], end[good], along, steps)
     color = _next_fill_colour(ax, _from_data(color, data, "color"))
-    alpha = _from_data(alpha, data, "alpha")
+    alpha = _from_data(alpha, data, "opacity")
     return _on(ax, Paint(boxes, color, alpha, **kwargs), across, base)
 
 
@@ -330,7 +321,7 @@ def fill_between(
     *,
     data=None,
     color=None,
-    alpha=0.5,
+    opacity=0.5,
     **kwargs,
 ) -> Paint:
     """Paint the area between ``y1`` and ``y2`` over ``x``, as
@@ -346,7 +337,7 @@ def fill_between(
     :param kwargs: the arguments of :class:`~aquarelle.Paint`
     """
     return _between(
-        ax, "x", x, y1, y2, where, interpolate, step, data, color, alpha, kwargs
+        ax, "x", x, y1, y2, where, interpolate, step, data, color, opacity, kwargs
     )
 
 
@@ -361,13 +352,13 @@ def fill_betweenx(
     *,
     data=None,
     color=None,
-    alpha=0.5,
+    opacity=0.5,
     **kwargs,
 ) -> Paint:
     """Paint the area between ``x1`` and ``x2`` over ``y``, as
     :meth:`matplotlib.axes.Axes.fill_betweenx`; see :func:`fill_between`."""
     return _between(
-        ax, "y", y, x1, x2, where, interpolate, step, data, color, alpha, kwargs
+        ax, "y", y, x1, x2, where, interpolate, step, data, color, opacity, kwargs
     )
 
 
@@ -392,7 +383,7 @@ def stackplot(
     colors=None,
     baseline: str = "zero",
     data=None,
-    alpha=0.5,
+    opacity=0.5,
     **kwargs,
 ) -> Paint:
     """Paint areas stacked on each other over ``x``, as
@@ -404,7 +395,7 @@ def stackplot(
         default
     :param baseline: ``"zero"``, ``"sym"``, ``"wiggle"`` or
         ``"weighted_wiggle"``, as Matplotlib's
-    :param alpha: typical opacity, one value or one per area
+    :param opacity: typical opacity, one value or one per area
     :param kwargs: the arguments of :class:`~aquarelle.Paint`. The areas
         are painted together, area ``i`` (from 1) with
         ``unit_seed(seed, i)``.
@@ -423,7 +414,7 @@ def stackplot(
     if colors is None:
         colors = [ax._get_lines.get_next_color() for _ in range(k)]
     colors = _one_or_each(colors, k, "colors")
-    alphas = _one_or_each(alpha, k, "alpha")
+    alphas = _one_or_each(opacity, k, "opacity")
     labels = [labels] if isinstance(labels, str) else list(labels)
     if len(labels) > k:
         msg = f"labels has {len(labels)} labels for {k} areas"
@@ -514,7 +505,7 @@ def hist(
     label=None,
     stacked: bool = False,
     data=None,
-    alpha=None,
+    opacity=None,
     **kwargs,
 ) -> tuple[np.ndarray, np.ndarray, Paint | Brush | list[Paint | Brush]]:
     """Paint a histogram of ``x``, as :meth:`matplotlib.axes.Axes.hist` draws
@@ -561,7 +552,7 @@ def hist(
     :param stacked: stack several datasets on each other, the first at the
         bottom
     :param data: a data frame whose columns ``x`` and ``weights`` may name
-    :param alpha: typical opacity, one value or one per dataset; 0.5 for
+    :param opacity: typical opacity, one value or one per dataset; 0.5 for
         bars and areas, and 0.7 for outlines, as :func:`bar` and
         :func:`line` take by default
     :param kwargs: the arguments of :class:`~aquarelle.Paint`, or of
@@ -615,7 +606,9 @@ def hist(
     k = len(xs)
     colours = _hist_colours(ax, color, k)
     default = 0.7 if histtype == "step" else 0.5
-    alphas = _one_or_each(default if alpha is None else alpha, k, "alpha", "dataset")
+    alphas = _one_or_each(
+        default if opacity is None else opacity, k, "opacity", "dataset"
+    )
     labels = _hist_labels(label, k)
     seed = kwargs.pop("seed", None)
     seed = None if seed is None else _seed(seed)
@@ -662,7 +655,7 @@ class ContourPaint(Paint):
     :param bands: polygons, one per band from the lowest, in data
         coordinates or in those of ``transform``; a band may be empty
     :param color: one colour, or one per band
-    :param alpha: typical opacity, one value or one per band
+    :param opacity: typical opacity, one value or one per band
     :param levels: the levels between the bands, increasing
     :param extend: as Matplotlib's: ``"neither"``; ``"min"`` for a first
         band below the lowest level; ``"max"`` for a last band above the
@@ -671,12 +664,13 @@ class ContourPaint(Paint):
     """
 
     _settable = ("color",)
-    # The bands follow the levels: contour new values with contourf().
-    set_shapes = None
+    # The bands follow the levels: contour new values with contourf(). Their
+    # colours are fixed: give new ones with set_color().
+    set_shapes = set_array = None
     _uncached = frozenset({"_keys", "_cmap"})
 
     def __init__(
-        self, bands, color, alpha=0.5, *, levels, extend: str = "neither", **kwargs
+        self, bands, color, opacity=0.5, *, levels, extend: str = "neither", **kwargs
     ) -> None:
         if extend not in _EXTENDS:
             msg = f"extend must be one of {_EXTENDS}, not {extend!r}"
@@ -697,10 +691,7 @@ class ContourPaint(Paint):
             raise ValueError(msg)
         self._levels, self._extend = levels, extend
         self._norm = BoundaryNorm(levels, n, extend=extend)
-        # What Matplotlib's colorbars take from a mappable.
-        self.callbacks = cbook.CallbackRegistry(signals=["changed"])
-        self.colorbar = None
-        super().__init__(bands, color, alpha, **kwargs)
+        super().__init__(bands, color, opacity, **kwargs)
 
     def _check(self, args: dict) -> dict:
         attrs = super()._check(args)
@@ -869,7 +860,7 @@ def contourf(
     corner_mask=None,
     algorithm=None,
     crs=None,
-    alpha=0.5,
+    opacity=0.5,
     **kwargs,
 ) -> ContourPaint:
     """Paint filled contours of a grid of values, as
@@ -910,7 +901,7 @@ def contourf(
         pyproj (``pip install aquarelle[geo]``). If ``None``: a coordinate
         reference system given as ``transform``, as Cartopy's are; or else,
         on a Cartopy map, the map's projection; or else the elevation's
-    :param alpha: typical opacity, one value or one per band
+    :param opacity: typical opacity, one value or one per band
     :param kwargs: the arguments of :class:`Paint`. The bands are painted
         together: one ``seed`` covers them all.
     """
@@ -938,7 +929,7 @@ def contourf(
         paths = _moved(paths, move)
     colours = [to_hex(c) for c in cs.to_rgba(np.asarray(cs.cvalues))]
     painted = ContourPaint(
-        _areas(paths), colours, alpha, levels=cs.levels, extend=cs.extend, **kwargs
+        _areas(paths), colours, opacity, levels=cs.levels, extend=cs.extend, **kwargs
     )
     if bounds is None:
         bounds = scratch.dataLim.extents
@@ -971,7 +962,7 @@ def density(
     scale: str = "density",
     orientation: str = "vertical",
     color=None,
-    alpha=0.5,
+    opacity=0.5,
     **kwargs,
 ) -> Paint:
     """Paint a Gaussian kernel density estimate of ``x`` as an area, as
@@ -1031,11 +1022,11 @@ def density(
     band = _ribbon(grid, np.zeros_like(d), d, along=along)
     color = _next_fill_colour(ax, color)
     return _on(
-        ax, Paint([band], color, alpha, **kwargs), "y" if along == "x" else "x", 0
+        ax, Paint([band], color, opacity, **kwargs), "y" if along == "x" else "x", 0
     )
 
 
-def line(ax, x, y, *, data=None, color=None, alpha=0.7, width=1.2, **kwargs) -> Brush:
+def line(ax, x, y, *, data=None, color=None, opacity=0.7, width=1.2, **kwargs) -> Brush:
     """Paint a line through the points in the order given, as
     :meth:`matplotlib.axes.Axes.plot` draws one: a missing value breaks it,
     and each unbroken run is a brush stroke.
@@ -1048,7 +1039,7 @@ def line(ax, x, y, *, data=None, color=None, alpha=0.7, width=1.2, **kwargs) -> 
     runs = cbook.contiguous_regions(np.isfinite(x) & np.isfinite(y))
     paths = [np.column_stack([x[a:b], y[a:b]]) for a, b in runs if b - a >= 2]
     color = _next_line_colour(ax, color)
-    return _add(ax, Brush(paths, color, alpha, width=width, **kwargs))
+    return _add(ax, Brush(paths, color, opacity, width=width, **kwargs))
 
 
 def scatter(
@@ -1058,18 +1049,35 @@ def scatter(
     *,
     data=None,
     size=POINT_SIZE,
+    c=None,
     color=None,
-    alpha=0.55,
+    cmap=None,
+    norm=None,
+    vmin=None,
+    vmax=None,
+    opacity=0.55,
     **kwargs,
 ) -> Dots:
     """Paint points as discs ``size`` mm across.
 
     :param size: diameter in mm, one value or one per point, or a column
         of ``data``
+    :param c: values to colour the points by, in place of ``color``: one
+        number per point, or a column of ``data``. ``cmap`` and ``norm``
+        map them to colours, as :meth:`matplotlib.axes.Axes.scatter` maps
+        its ``c``, and ``fig.colorbar()`` takes the layer. Points with a
+        missing value are not painted, unless the colormap has a colour for
+        them (``cmap.with_extremes(bad=...)``)
     :param color: one colour, or one per point, or a column of ``data``
         holding colours; the axes' next colour by default, as
         :meth:`matplotlib.axes.Axes.scatter`
-    :param alpha: typical opacity, one value or one per point, or a column
+    :param cmap: the colormap, or its name; ``rcParams["image.cmap"]`` by
+        default
+    :param norm: the norm that scales the values to the colormap, or the
+        name of a scale, such as ``"log"``
+    :param vmin, vmax: the values at the ends of the colormap; the least
+        and greatest of ``c`` by default
+    :param opacity: typical opacity, one value or one per point, or a column
         of ``data``
     :param kwargs: the arguments of :class:`Dots`
     """
@@ -1079,9 +1087,11 @@ def scatter(
             msg = f"size {size!r} names a column, but there is no data"
             raise ValueError(msg)
         size = np.asarray(column(size, data, "size"), dtype=np.float64)
-    color = _next_fill_colour(ax, _from_data(color, data, "color"))
-    alpha = _from_data(alpha, data, "alpha")
-    return _add(ax, Dots(x, y, color, alpha, size=size, **kwargs))
+    props = colour_mapping(c, color, data, cmap=cmap, norm=norm, vmin=vmin, vmax=vmax)
+    if not props:
+        props["color"] = _next_fill_colour(ax, _from_data(color, data, "color"))
+    opacity = _from_data(opacity, data, "opacity")
+    return _add(ax, Dots(x, y, opacity=opacity, size=size, **kwargs, **props))
 
 
 def smooth(
@@ -1096,7 +1106,7 @@ def smooth(
     span: float = 0.75,
     n: int = 100,
     color=None,
-    alpha=0.3,
+    opacity=0.3,
     **kwargs,
 ) -> Smooth:
     """Paint a fitted line through the points, over its confidence band.
@@ -1113,7 +1123,7 @@ def smooth(
         ``x``
     :param color: colour of the line and band; the axes' next colour by
         default
-    :param alpha: typical opacity of the band
+    :param opacity: typical opacity of the band
     :param kwargs: the arguments of :class:`Smooth`
     """
     if method not in _stats.METHODS:
@@ -1138,4 +1148,4 @@ def smooth(
     if se and fit.ymin is not None:
         band = _ribbon(fit.x, fit.ymin, fit.ymax)
     color = _next_line_colour(ax, color)
-    return _add(ax, Smooth(line, band, color, alpha, se=se, **kwargs))
+    return _add(ax, Smooth(line, band, color, opacity, se=se, **kwargs))

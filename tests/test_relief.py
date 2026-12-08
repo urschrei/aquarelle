@@ -46,7 +46,7 @@ def test_hachures_are_drawn_and_cached(monkeypatch):
     strokes = draw(artist)
     assert len(strokes.segments) > 100
     assert np.all((strokes.segments >= 0) & (strokes.segments <= 1))
-    lightest, heaviest = (w * 72.27 / 25.4 * 72 / 96 for w in (0.12, 0.6))
+    lightest, heaviest = (w * 72 / 25.4 for w in (0.09, 0.45))
     assert np.all(
         (strokes.widths >= lightest - 1e-12) & (strokes.widths <= heaviest + 1e-12)
     )
@@ -163,7 +163,7 @@ def test_crs_needs_pyproj(monkeypatch, crs):
         ({"exaggeration": -1}, "exaggeration"),
         ({"light_strength": 2}, "light_strength"),
         ({"light": np.nan}, "light"),
-        ({"alpha": 1.5}, "alpha"),
+        ({"opacity": 1.5}, "opacity"),
         ({"seed": 2.5}, "seed"),
     ],
 )

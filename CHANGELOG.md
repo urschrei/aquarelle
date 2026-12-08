@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- `scatter`, `fill` and `brush` colour shapes from values, as Matplotlib's `scatter()` does: `c` takes numbers, or the name of a column of `data` or of a GeoDataFrame, with `cmap`, `norm`, `vmin` and `vmax`. `Paint`, `Brush` and `Dots` are Matplotlib `ScalarMappable`s, so `fig.colorbar(layer)` draws a colorbar for them, and `set_array()`, `set_cmap()`, `set_norm()` and `set_clim()` change their colours. A shape with a missing value is not painted, unless the colormap has a colour for missing values
+- `fill` and `brush` take the axes' next colour by default, as Matplotlib's `ax.fill()` and `ax.plot()` do, so they follow `paper_style()`'s pigments; they painted `#B9794F` and `#4E9DB5` before. `wash` and `hachure` keep their colours, and so do the classes
+- **Breaking:** the paint's typical opacity is `opacity`, in every layer and function, where it was `alpha`; Smooth's `stroke_alpha` is `stroke_opacity`. `alpha` is Matplotlib's, as for any artist: it fades the whole layer, in the constructor as in `set_alpha()`. Positional arguments are unchanged
+- **Breaking:** hachures' `linewidth` is in mm, as every other length is; it was in ggplot2's units, about 0.75 mm each. The default is `(0.09, 0.45)`, the same lines as before to within 0.3%
+
 ## 0.2.0
 
 - Every layer is placed by its `transform`, as Matplotlib's artists are; it was ignored before. The axes' data transform is still the default

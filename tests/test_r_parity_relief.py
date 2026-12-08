@@ -99,11 +99,16 @@ def test_masked_and_smoothed_heights_match_r(grob, r):
     np.testing.assert_allclose(got, want, rtol=0, atol=1e-9)
 
 
+#: mm per ggplot2 line-width unit: R draws ``linewidth * .pt`` in units of
+#: 1/96 inch, where ``.pt`` is 72.27 / 25.4.
+MM_PER_GGPLOT2_LINEWIDTH = 72.27 / 96
+
+
 def settings(grob):
     s = dict(grob["settings"])
     for key in ("colour", "alpha", "monochrome"):
         s.pop(key)
-    s["linewidth"] = tuple(s["linewidth"])
+    s["linewidth"] = tuple(w * MM_PER_GGPLOT2_LINEWIDTH for w in s["linewidth"])
     return s
 
 

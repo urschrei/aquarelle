@@ -79,7 +79,7 @@ Hypsometric tints colour the land by its height. Give :func:`~aquarelle.contourf
 
    fig, ax = plt.subplots(figsize=(7, 4.5), layout="constrained")
    bands = aquarelle.contourf(
-       ax, heights, [0, 20, 40, 60, 80, 100, 150], colors=tints, alpha=0.7, crs="EPSG:2157", seed=1
+       ax, heights, [0, 20, 40, 60, 80, 100, 150], colors=tints, opacity=0.7, crs="EPSG:2157", seed=1
    )
    aquarelle.hachure(ax, heights, crs="EPSG:2157", light=315, seed=1)
    land.boundary.plot(ax=ax, color="#5E4A36", linewidth=0.3)

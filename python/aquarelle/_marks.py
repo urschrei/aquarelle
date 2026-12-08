@@ -66,10 +66,12 @@ class Dots(Paint):
     :param x, y: positions in data coordinates, or in those of
         ``transform``; points with NaN are dropped
     :param color: one colour, or one per point
-    :param alpha: typical opacity, one value or one per point
+    :param opacity: typical opacity, one value or one per point
     :param size: diameter in mm, one value or one per point
     :param kwargs: the other arguments of :class:`Paint`, whose defaults here
-        suit paint at the scale of a point
+        suit paint at the scale of a point. Colours mapped from values take
+        ``array``, one value per point, with ``cmap``, ``norm`` and
+        ``clim``, as Matplotlib's scatter plots do.
     """
 
     zorder = 2
@@ -83,7 +85,7 @@ class Dots(Paint):
         x,
         y,
         color="#B9794F",
-        alpha=0.55,
+        opacity=0.55,
         *,
         size=POINT_SIZE,
         pooling: float = 0.2,
@@ -111,13 +113,17 @@ class Dots(Paint):
             msg = f"x and y must have the same length, not {len(x)} and {len(y)}"
             raise ValueError(msg)
         n = len(x)
-        colours = _colours(args["color"], n)
-        alphas = _per_shape(args["alpha"], n, "alpha")
+        colours, alphas, shown, values = self._mapped(
+            args, args["color"], args["opacity"], n, "point"
+        )
         sizes = np.asarray(_per_shape(args["size"], n, "size"), dtype=np.float64)
         keep = np.isfinite(x) & np.isfinite(y) & np.isfinite(sizes)
         for value in sizes[keep]:
             check_number("size", value, open_low=True)
+        if shown is not None:
+            keep &= shown
         return {
+            "_A": values,
             "_radii": sizes[keep] / 2,
             **self._painted(
                 args,
@@ -177,8 +183,8 @@ class Smooth(_PageArtist):
         those of ``transform``
     :param band: a polygon in the same coordinates, or ``None`` for no band
     :param color: colour of the line, and of the band unless ``fill`` is given
-    :param alpha: typical opacity of the band
-    :param stroke_alpha: typical opacity of the line
+    :param opacity: typical opacity of the band
+    :param stroke_opacity: typical opacity of the line
     :param width: width of the line
     :param fill: colour of the band
     :param se: whether the legend key shows the band, as ggplot2's key for
@@ -194,7 +200,7 @@ class Smooth(_PageArtist):
         "line",
         "band",
         "color",
-        "stroke_alpha",
+        "stroke_opacity",
         "width",
         "fill",
         "se",
@@ -212,9 +218,9 @@ class Smooth(_PageArtist):
         line,
         band=None,
         color="#4E9DB5",
-        alpha=0.3,
+        opacity=0.3,
         *,
-        stroke_alpha: float = 0.7,
+        stroke_opacity: float = 0.7,
         width: float = 1.2,
         fill=None,
         se: bool | None = None,
@@ -236,7 +242,7 @@ class Smooth(_PageArtist):
         super().__init__(arguments(locals()), kwargs)
 
     def _check(self, args: dict) -> dict:
-        check_number("stroke_alpha", args["stroke_alpha"], high=1)
+        check_number("stroke_opacity", args["stroke_opacity"], high=1)
         check_number("width", args["width"], open_low=True)
         settings = paint_settings(
             **{name: args[name] for name in PAINT_SETTINGS if name != "by"},
@@ -251,7 +257,11 @@ class Smooth(_PageArtist):
         band = args["band"]
         if band is None:
             band = shapely.Polygon()
-        color, alpha, stroke_alpha = args["color"], args["alpha"], args["stroke_alpha"]
+        color, alpha, stroke_alpha = (
+            args["color"],
+            args["opacity"],
+            args["stroke_opacity"],
+        )
         fill = color if args["fill"] is None else args["fill"]
         attrs = _page_state(
             args,
@@ -339,7 +349,7 @@ class Smooth(_PageArtist):
             band,
             colour,
             band_alpha,
-            stroke_alpha=stroke_alpha,
+            stroke_opacity=stroke_alpha,
             width=self._width,
             fill=fill,
             blend="over",

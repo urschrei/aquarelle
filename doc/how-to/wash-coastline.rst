@@ -35,7 +35,7 @@ Draw the wash first, so that the paint of the land sits on top. No wash is paint
 
    fig, ax = plt.subplots(figsize=(3.5, 4.5), layout="compressed")
    aquarelle.wash(ax, island, width=6, seed=1)
-   aquarelle.fill(ax, island, color="#D9B25A", alpha=0.4, seed=1)
+   aquarelle.fill(ax, island, color="#D9B25A", opacity=0.4, seed=1)
    counties.boundary.plot(ax=ax, color="#5E4A36", linewidth=0.3)
    ax.set_axis_off()
 
