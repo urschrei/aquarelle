@@ -27,14 +27,16 @@ Estimate the density on a grid, with SciPy, then paint it. Here are the cars of 
 
    fig, ax = plt.subplots(figsize=(7, 4.5), layout="constrained")
    levels = np.arange(0.005, 0.04, 0.005)
-   bands = aquarelle.contourf(ax, x, y, z, levels, cmap="YlOrBr", extend="max", seed=1)
+   bands = aquarelle.contourf(
+       ax, x, y, z, levels, cmap="YlOrBr", vmin=0, extend="max", opacity=0.7, seed=1
+   )
    aquarelle.scatter(ax, cars["displ"], cars["hwy"], color="#253171", size=1, seed=1)
    fig.colorbar(bands, ax=ax, label="Density")
    ax.set(xlabel="Engine displacement (litres)", ylabel="Highway miles per US gallon")
 
-Values below the lowest level are left unpainted. ``extend="max"`` paints those above the highest level as a band of their own, as in Matplotlib, and the colorbar ends in a point.
+Values below the lowest level are left unpainted. ``extend="max"`` paints those above the highest level as a band of their own, as in Matplotlib, and the colorbar ends in a point. ``vmin=0`` takes the lowest band's colour from further into the colormap, so that it is not as pale as the paper.
 
-The bands are one layer, painted together: one ``seed`` covers them all. Neighbouring bands are painted separately, so a thin line of paper can show between them where their edges stray. A lower ``wobble`` keeps the edges closer to the contours.
+The bands are one layer, painted together: one ``seed`` covers them all. Neighbouring bands share their edges: where one strays from a contour, the other follows it, so no paper shows between them and they do not overlap. A lower ``wobble`` keeps the edges closer to the contours.
 
 Add a colorbar
 --------------
@@ -75,19 +77,22 @@ Hypsometric tints colour the land by its height. Give :func:`~aquarelle.contourf
    plt.style.use(aquarelle.paper_style())
    land = gpd.read_file(aran_islands()).to_crs("EPSG:2157")
    heights = aran_elevation()
-   tints = ["#B5C99A", "#D3D9A4", "#E9DDA8", "#E2C18E", "#CFA07A", "#B5876A"]
+   tints = ["#9DBF86", "#C9D696", "#EEDF9E", "#E4B87C", "#C98E62", "#9E6A4E"]
+   levels = [0, 20, 40, 60, 80, 100, 120]
 
-   fig, ax = plt.subplots(figsize=(7, 4.5), layout="constrained")
+   fig, ax = plt.subplots(figsize=(7, 3.6), layout="constrained")
    bands = aquarelle.contourf(
-       ax, heights, [0, 20, 40, 60, 80, 100, 150], colors=tints, opacity=0.7, crs="EPSG:2157", seed=1
+       ax, heights, levels, colors=tints, opacity=0.85, crs="EPSG:2157", seed=1
    )
-   aquarelle.hachure(ax, heights, crs="EPSG:2157", light=315, seed=1)
+   aquarelle.hachure(
+       ax, heights, opacity=0.6, linewidth=(0.06, 0.3), crs="EPSG:2157", light=315, seed=1
+   )
    land.boundary.plot(ax=ax, color="#5E4A36", linewidth=0.3)
-   ax.set(xlim=(476_500, 491_500), ylim=(704_500, 713_500))
+   ax.set(xlim=(476_300, 491_300), ylim=(705_100, 713_100))
    ax.set_axis_off()
-   fig.colorbar(bands, ax=ax, shrink=0.6, label="Height (m)")
+   fig.colorbar(bands, ax=ax, shrink=0.8, label="Height (m)")
 
-The sea is NaN in these heights, so it stays bare. Hachures are drawn over paint: Matplotlib draws them later, by their ``zorder``. On a Cartopy map, ``crs`` is the map's projection by default, as for hachures; see :doc:`other-coordinates`.
+The sea is NaN in these heights, so it stays bare. Thinner, lighter hachures than the default let the tints show through. Hachures are drawn over paint: Matplotlib draws them later, by their ``zorder``. On a Cartopy map, ``crs`` is the map's projection by default, as for hachures; see :doc:`other-coordinates`.
 
 If the elevation has no coordinate reference system, or the axes have none, the bands stay in the elevation's coordinates, and pyproj isn't needed.
 
