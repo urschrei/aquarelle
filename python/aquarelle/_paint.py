@@ -12,7 +12,7 @@ import numpy as np
 
 from aquarelle._colour import colour_bytes
 from aquarelle._noise import fields, grain_spec, reach_spec
-from aquarelle._r import INTEGER_MAX, RSession, random_seed
+from aquarelle._r import INTEGER_MAX, RSession, random_seed, unit_seed
 from aquarelle._raster import Frame, distance_fields
 
 
@@ -138,11 +138,15 @@ def paint_alphas(
     wobble_size: float,
     granulation: float,
     grain_size: float,
+    edges: Sequence[np.ndarray] | None = None,
 ) -> Iterator[np.ndarray]:
     """Yield :func:`paint_alpha` of each mask, with its own opacity and seed.
 
     Fills are computed in batches, the noise and distances of a batch
     together on several threads; the opacities are the same.
+
+    :param edges: a field per mask, of its shape, that moves the edge in
+        place of the mask's own noise; the other noise stays as it is
     """
     check_number("pooling", pooling)
     check_number("pooling_size", pooling_size, open_low=True)
@@ -159,23 +163,68 @@ def paint_alphas(
         "wobble": wobble,
         "granulation": granulation,
     }
+    if edges is not None and len(edges) != len(masks):
+        msg = f"edges has {len(edges)} fields for {len(masks)} masks"
+        raise ValueError(msg)
     batch, cells = [], 0
-    for unit, alpha, seed in zip(masks, alphas, seeds, strict=True):
+    for i, (unit, alpha, seed) in enumerate(zip(masks, alphas, seeds, strict=True)):
         mask = check_mask(unit)
         check_number("alpha", alpha, high=1)
         if batch and cells + mask.size > BATCH_CELLS:
             yield from _paint_batch(batch, look)
             batch, cells = [], 0
-        # The draws, in R's order.
+        # The draws, in R's order. The edge is drawn when it is given, too,
+        # so that the other draws stay the same.
         r = session(seed)
+        edge = reach_spec(r, mask.shape, wobble_size)
+        if edges is not None:
+            edge = np.asarray(edges[i], dtype=np.float64)
+            if edge.shape != mask.shape:
+                msg = f"edge field has shape {edge.shape}, but its mask is {mask.shape}"
+                raise ValueError(msg)
         noise = [
-            reach_spec(r, mask.shape, wobble_size),
+            edge,
             reach_spec(r, mask.shape, pooling_size),
             grain_spec(r, mask.shape, grain_size),
         ]
         batch.append((mask, alpha, noise))
         cells += mask.size
     yield from _paint_batch(batch, look)
+
+
+def band_edges(
+    windows: Sequence[Frame], firsts: Sequence[int], seed: int, size: float
+) -> list[np.ndarray]:
+    """Return the edge noise of contour bands, one field per window.
+
+    All bands take one field, cut to each window. Its sign alternates with
+    the index of the band (``firsts``): neighbouring bands, which meet at
+    one level, move the contour between them together, and no paper shows
+    between them, nor do they overlap.
+
+    :param windows: the windows of the bands, cut from one frame
+    :param firsts: the index of each band, or of the first band of a unit
+    :param seed: the layer's seed; the field takes the seed before its first
+        unit's
+    :param size: feature size of the strays
+    """
+    if not windows:
+        return []
+    row0 = min(w.row_start for w in windows)
+    row1 = max(w.row_start + w.rows for w in windows)
+    col0 = min(w.col_start for w in windows)
+    col1 = max(w.col_start + w.cols for w in windows)
+    (field,) = fields(
+        [reach_spec(session(unit_seed(seed, 0)), (row1 - row0, col1 - col0), size)]
+    )
+    return [
+        (-1.0 if first % 2 else 1.0)
+        * field[
+            w.row_start - row0 : w.row_start - row0 + w.rows,
+            w.col_start - col0 : w.col_start - col0 + w.cols,
+        ]
+        for w, first in zip(windows, firsts, strict=True)
+    ]
 
 
 def _paint_batch(batch: list, look: dict) -> Iterator[np.ndarray]:

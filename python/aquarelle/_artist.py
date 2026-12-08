@@ -48,6 +48,7 @@ from aquarelle._core import composite_images
 from aquarelle._data import _is_missing, column
 from aquarelle._paint import (
     Layer,
+    band_edges,
     check_number,
     check_seed,
     clamp,
@@ -858,6 +859,9 @@ class Paint(_PageArtist, _Mapped):
         "seed",
     )
 
+    # Contour bands, from the lowest, whose neighbours share their edges.
+    _contour_bands = False
+
     # Set by _check() from the arguments.
     _by: str
     _blend: str
@@ -943,6 +947,7 @@ class Paint(_PageArtist, _Mapped):
             seed=self._seed,
             dpi=self._grid_dpi() if dpi is None else dpi,
             max_cells=self._max_cells,
+            bands=self._contour_bands,
         )
 
 
@@ -986,10 +991,25 @@ def paint_settings(
 
 
 def paint_images(
-    panel_mm, shapes, colours, alphas, settings, *, by, blend, seed, dpi, max_cells
+    panel_mm,
+    shapes,
+    colours,
+    alphas,
+    settings,
+    *,
+    by,
+    blend,
+    seed,
+    dpi,
+    max_cells,
+    bands=False,
 ) -> list[tuple[np.ndarray, Frame]]:
     """Paint shapes in mm on a grid covering the panel: one image per unit of
-    paint, or one blended image with ``blend="multiply"``."""
+    paint, or one blended image with ``blend="multiply"``.
+
+    With ``bands=True``, the shapes are contour bands, from the lowest: the
+    edges of neighbouring bands move together (:func:`band_edges`).
+    """
     s = settings
     pad = s["wobble"] + 1
     frame = wash_frame(panel_mm, pad=pad, dpi=dpi, max_cells=max_cells)
@@ -1012,6 +1032,14 @@ def paint_images(
         check_faults(faults[members])
         polygons = shapes[members][faults[members] >= 0]
         units.append((i, members[0], window, cover(polygons, window)))
+    edges = None
+    if bands:
+        edges = band_edges(
+            [window for _, _, window, _ in units],
+            [first for _, first, _, _ in units],
+            seed,
+            s["wobble_size"] / cell,
+        )
     opacities = paint_alphas(
         [mask for *_, mask in units],
         [alphas[first] for _, first, *_ in units],
@@ -1024,6 +1052,7 @@ def paint_images(
         wobble_size=s["wobble_size"] / cell,
         granulation=s["granulation"],
         grain_size=s["grain_size"] / cell,
+        edges=edges,
     )
     layers = (
         Layer(alpha, colours[first], window)
