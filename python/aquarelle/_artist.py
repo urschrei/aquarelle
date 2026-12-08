@@ -57,7 +57,7 @@ from aquarelle._paint import (
     paint_units,
     shared_edges,
 )
-from aquarelle._properties import Settable, arguments, kept
+from aquarelle._properties import Antialiased, Settable, arguments, drawn_dpi, kept
 from aquarelle._r import unit_seed
 from aquarelle._raster import (
     MAX_CELLS,
@@ -483,7 +483,7 @@ def data_bounds(shapes: np.ndarray, transform: Transform, data: Transform) -> Bb
     return _bounds(shapes)
 
 
-class _PageArtist(Settable, Artist):
+class _PageArtist(Settable, Antialiased, Artist):
     """Shapes placed by the artist's transform, painted on a grid of page
     millimetres."""
 
@@ -566,7 +566,7 @@ class _PageArtist(Settable, Artist):
         if renderer is None:
             figure = self.get_figure(root=True)
             return float(figure.dpi if figure else rcParams["figure.dpi"])
-        return renderer.points_to_pixels(72.0) * renderer.get_image_magnification()
+        return drawn_dpi(renderer)
 
     def get_datalim(self, transData=None) -> Bbox:  # noqa: N803 (Matplotlib's name)
         """Return the shapes' bounds in data coordinates, or a null box if
@@ -637,8 +637,11 @@ class _PageArtist(Settable, Artist):
         raise NotImplementedError
 
     def _cache_key(self, renderer) -> tuple:
+        # Images are kept as drawn: averaged into the pixels, or not.
+        drawn = (self._antialiased, drawn_dpi(renderer))
         if self._box is not None:
             return (
+                *drawn,
                 renderer.points_to_pixels(72.0),
                 self._grid_dpi(renderer),
                 tuple(self._bbox().bounds),
@@ -651,6 +654,7 @@ class _PageArtist(Settable, Artist):
         if mask is not None:
             landed.append(self._placed(mask)[1])
         return (
+            *drawn,
             renderer.points_to_pixels(72.0),
             self._grid_dpi(renderer),
             tuple(drawn_axes(self).bbox.bounds),
@@ -682,7 +686,9 @@ class _PageArtist(Settable, Artist):
             if mask is not None:
                 mask = self._to_mm(mask, panel_mm)
             images = self._images(panel_mm, shapes, mask, self._grid_dpi(renderer))
-            self._spare, self._cache = self._cache, (key, composite(images))
+            place = (bbox.x0, bbox.y0, per_mm)
+            images = self._averaged(composite(images), renderer, place)
+            self._spare, self._cache = self._cache, (key, images)
         renderer.open_group(type(self).__name__, gid=self.get_gid())
         for rgba, frame in self._cache[1]:
             extent = Bbox.from_extents(

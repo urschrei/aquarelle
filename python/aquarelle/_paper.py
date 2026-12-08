@@ -16,8 +16,8 @@ from matplotlib.typing import ColorType
 from aquarelle._colour import colour_bytes, r_bytes
 from aquarelle._noise import grain_field
 from aquarelle._paint import check_number, check_seed, clamp, session
-from aquarelle._properties import Settable, arguments
-from aquarelle._raster import MAX_CELLS, MM_PER_INCH, capped_dpi
+from aquarelle._properties import Antialiased, Settable, arguments, drawn_dpi
+from aquarelle._raster import MAX_CELLS, MM_PER_INCH, Frame, capped_dpi
 
 #: Named paper colours.
 PAPERS = {"neutral": "#F4F3ED", "warm": "#F4F1E4"}
@@ -58,7 +58,7 @@ def paper_raster(
     return rgba
 
 
-class Paper(Settable, Artist):
+class Paper(Settable, Antialiased, Artist):
     """Textured paper behind a figure, drawn at the figure's size.
 
     :param color: a paper name (``"neutral"`` or ``"warm"``) or a colour
@@ -93,7 +93,10 @@ class Paper(Settable, Artist):
     ) -> None:
         args = arguments(locals())
         super().__init__()
-        self._cache: tuple[object, np.ndarray | None] = (None, None)
+        # The sheet and its frame, and the sheet as drawn: averaged into
+        # pixels, or not.
+        self._cache: tuple[object, list[tuple[np.ndarray, Frame]]] = (None, [])
+        self._drawn: tuple[object, list[tuple[np.ndarray, Frame]]] = (None, [])
         self._apply(args)
         self.set(**kwargs)
 
@@ -111,7 +114,7 @@ class Paper(Settable, Artist):
         }
 
     def _changed(self, changed: set[str]) -> None:
-        self._cache = (None, None)
+        self._cache = self._drawn = (None, [])
 
     def set_color(self, color) -> None:
         """Set the paper's colour: a paper name (``"neutral"`` or
@@ -149,10 +152,16 @@ class Paper(Settable, Artist):
                 self._grain_size * dpi / MM_PER_INCH,
                 self._seed,
             )
-            self._cache = (size_in, sheet)
+            cell = MM_PER_INCH / dpi
+            rows, cols = dims
+            frame = Frame(cell, rows, cols, 0.0, cols * cell, 0.0, rows * cell)
+            self._cache = (size_in, [(sheet, frame)])
+        key = (self._cache[0], self._antialiased, drawn_dpi(renderer))
+        if self._drawn[0] != key:
+            self._drawn = (key, self._averaged(self._cache[1], renderer))
         image = BboxImage(bbox, interpolation="bilinear", origin="upper")
         image.set_figure(self.figure)
-        image.set_data(self._cache[1])
+        image.set_data(self._drawn[1][0][0])
         image.draw(renderer)
         self.stale = False
 

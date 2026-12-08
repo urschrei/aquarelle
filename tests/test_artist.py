@@ -10,6 +10,7 @@ import pytest
 import shapely
 from matplotlib.colors import to_hex
 from matplotlib.transforms import Affine2D
+from scipy import ndimage
 
 import aquarelle
 import aquarelle.datasets
@@ -76,7 +77,7 @@ def test_paper_seed_none_is_fixed_at_creation():
     paper = add_paper(fig, texture=0.5, seed=None, dpi=50)
     assert isinstance(paper.get_seed(), int)
     first = render(fig)
-    paper._cache = (None, None)
+    paper._changed(set())
     np.testing.assert_array_equal(render(fig), first)
 
 
@@ -670,6 +671,97 @@ def _count_images(monkeypatch, cls) -> list:
     return calls
 
 
+def _blue(make, dpi, **kwargs) -> np.ndarray:
+    """Return the blue channel of a figure 3 by 2.5 inches drawn at ``dpi``."""
+    fig = plt.figure(figsize=(3, 2.5), dpi=dpi)
+    make(fig, **kwargs)
+    return render(fig)[..., 2]
+
+
+def _square(fig, **kwargs):
+    ax = fig.add_axes((0, 0, 1, 1))
+    ax.set_axis_off()
+    fill(ax, [SQUARE], color="#B9794F", seed=1, **kwargs)
+    ax.set(xlim=(-0.1, 1.1), ylim=(-0.1, 1.1))
+
+
+def _sheet(fig, **kwargs):
+    add_paper(fig, texture=0.5, dpi=300, seed=1, **kwargs)
+
+
+def _thirds(image: np.ndarray) -> np.ndarray:
+    """Return the means of 3 by 3 blocks of pixels."""
+    rows, cols = image.shape[0] // 3, image.shape[1] // 3
+    return image[: 3 * rows, : 3 * cols].reshape(rows, 3, cols, 3).mean(axis=(1, 3))
+
+
+@pytest.mark.parametrize("make", [_square, _sheet], ids=["paint", "paper"])
+def test_cells_are_averaged_into_coarser_pixels(make):
+    # Computed at 300 dpi and drawn at 100, paint is the mean of what is
+    # drawn at 300 to within a level, grain and all. Matplotlib alone
+    # samples the cells, and the grain comes out rougher.
+    fine = _thirds(_blue(make, 300))
+    inside = ndimage.binary_erosion(fine < 0.95, iterations=3)
+
+    def roughness(image):
+        return np.abs(np.diff(image, axis=1))[inside[:, 1:]].mean()
+
+    averaged = _blue(make, 100)[: fine.shape[0], : fine.shape[1]]
+    assert np.abs(averaged - fine)[inside].mean() < 1 / 255
+    assert roughness(averaged) == pytest.approx(roughness(fine), rel=0.05)
+    sampled = _blue(make, 100, antialiased=False)[: fine.shape[0], : fine.shape[1]]
+    assert roughness(sampled) > 1.4 * roughness(fine)
+
+
+def _coarse_square(fig, **kwargs):
+    _square(fig, dpi=100, **kwargs)
+
+
+def _coarse_sheet(fig, **kwargs):
+    add_paper(fig, texture=0.5, dpi=100, seed=1, **kwargs)
+
+
+@pytest.mark.parametrize(
+    "make", [_coarse_square, _coarse_sheet], ids=["paint", "paper"]
+)
+def test_cells_drawn_at_their_own_size_are_left_alone(make):
+    np.testing.assert_array_equal(_blue(make, 100), _blue(make, 100, antialiased=False))
+
+
+@pytest.mark.parametrize(
+    "paint",
+    [
+        lambda ax, **kw: fill(ax, SHAPES, **kw),
+        lambda ax, **kw: wash(ax, SHAPES, **kw),
+        lambda ax, **kw: brush(ax, LINES, **kw),
+        lambda ax, **kw: aquarelle.scatter(ax, [0, 1], [1, 0], **kw),
+        lambda ax, **kw: aquarelle.contourf(ax, np.arange(16.0).reshape(4, 4), **kw),
+        lambda ax, **kw: add_paper(ax.figure, **kw),
+    ],
+    ids=["fill", "wash", "brush", "scatter", "contourf", "add_paper"],
+)
+def test_functions_take_antialiased(paint):
+    _, ax = figure()
+    assert paint(ax, seed=1).get_antialiased()
+    assert not paint(ax, seed=1, antialiased=False).get_antialiased()
+
+
+def test_antialiased_switched_back_paints_nothing_anew(monkeypatch):
+    fig, ax = figure()
+    painted = fill(ax, SHAPES, seed=1)
+    calls = _count_images(monkeypatch, Paint)
+    first = render(fig)
+    painted.set_antialiased(False)
+    assert painted.stale
+    assert not np.array_equal(render(fig), first)
+    painted.set_antialiased(True)
+    np.testing.assert_array_equal(render(fig), first)
+    assert len(calls) == 2
+    painted.set_antialiased(False)
+    copy = pickle.loads(pickle.dumps(painted))  # noqa: S301 (our own artist)
+    assert not copy.get_antialiased()
+
+
 def test_threads_do_not_change_paint(monkeypatch):
     rng = np.random.default_rng(3)
     images = []
@@ -730,7 +822,9 @@ def _dots_in_four_colours(ax):
 )
 def test_one_image_draws_as_its_layers_did(monkeypatch, paint, size, dpi):
     # Laid over one another before Matplotlib resamples them, rather than
-    # after: the same but at the edges of paint over paint.
+    # after: the same but at the edges of paint over paint. Matplotlib
+    # resamples the cells, not aquarelle.
+    monkeypatch.setattr("aquarelle._properties.Antialiased._antialiased", False)
     images = []
     for each in (False, True):
         if each:

@@ -96,6 +96,7 @@ PAINT_CASES = [
     ("dpi", "figure"),
     ("max_cells", 2e5),
     ("seed", 9),
+    ("antialiased", False),
 ]
 STROKE_CASES = [
     ("rim", 0.6),
@@ -108,6 +109,7 @@ STROKE_CASES = [
     ("dpi", 60),
     ("max_cells", 2e5),
     ("seed", 9),
+    ("antialiased", False),
 ]
 CASES = {
     "paint": [("shapes", OTHER_SHAPES), *PAINT_CASES, ("shared_edges", False)],
@@ -129,6 +131,7 @@ CASES = {
         ("dpi", 50),
         ("max_cells", 2e5),
         ("seed", 9),
+        ("antialiased", False),
     ],
     "brush": [
         ("lines", [LINES[1], LINES[0] + 0.3]),
@@ -191,6 +194,7 @@ CASES = {
         ("grain_size", 1),
         ("dpi", 30),
         ("seed", 4),
+        ("antialiased", False),
     ],
 }
 
@@ -276,7 +280,7 @@ def test_setting_paints_as_making_with_it(kind, name, value):
     assert changed.stale
     want = render(on_axes(kind, MAKERS[kind](**constructor_args(kind, name, value))))
     np.testing.assert_array_equal(render(fig), want)
-    unseen = (kind, name) in UNSEEN or name in ("key_band", "crs", "max_cells")
+    unseen = (kind, name) in UNSEEN or name in UNSEEN_ANYWHERE
     if not unseen and not same(value, "figure"):
         assert not np.array_equal(before, want)
 
@@ -292,6 +296,11 @@ UNSEEN = {
     ("smooth", "blend"),
     ("hachure", "light_strength"),
 }
+
+#: Settings that change nothing drawn here in any layer: a legend's band, a
+#: coordinate reference system the heights are already in, a cap on cells
+#: the grid stays within, and averaging cells into pixels of their own size.
+UNSEEN_ANYWHERE = ("key_band", "crs", "max_cells", "antialiased")
 
 
 def test_dots_take_offsets():
@@ -314,6 +323,8 @@ BAD = [
     ("paint", "wobble", -1),
     ("paint", "merge", "colour"),
     ("paint", "shared_edges", "yes"),
+    ("paint", "antialiased", "yes"),
+    ("paper", "antialiased", None),
     ("paint", "blend", "screen"),
     ("paint", "color", ["red"] * 3),
     ("paint", "color", "not a colour"),
