@@ -87,7 +87,7 @@ def kde(
     bw_adjust: float = 1,
     gridsize: int = 200,
     cut: float = 3,
-    clip: tuple[float, float] | None = None,
+    clip: tuple[float | None, float | None] | None = None,
 ) -> tuple[np.ndarray, np.ndarray]:
     """Return ``gridsize`` points and a Gaussian kernel density estimate at
     each, by SciPy's :class:`~scipy.stats.gaussian_kde`, as seaborn's

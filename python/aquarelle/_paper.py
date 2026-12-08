@@ -9,9 +9,10 @@ import numpy as np
 from cycler import cycler
 from matplotlib.artist import Artist, allow_rasterization
 from matplotlib.colors import to_hex, to_rgb
-from matplotlib.figure import FigureBase
+from matplotlib.figure import Figure, SubFigure
 from matplotlib.image import BboxImage
 
+from matplotlib.typing import ColorType
 from aquarelle._colour import colour_bytes, r_bytes
 from aquarelle._noise import grain_field
 from aquarelle._paint import check_number, check_seed, clamp, session
@@ -75,7 +76,7 @@ class Paper(Settable, Artist):
 
     def __init__(
         self,
-        color: str = "neutral",
+        color: ColorType = "neutral",
         *,
         texture: float = 0.05,
         grain_size: float = 0.35,
@@ -186,7 +187,7 @@ def paper_style(paper: str = "neutral", ink: str = INK, base_size: float = 11) -
 
 def check_figure(figure) -> None:
     """Refuse ``figure`` if it is not a Matplotlib Figure or SubFigure."""
-    if not isinstance(figure, FigureBase):
+    if not isinstance(figure, (Figure, SubFigure)):
         msg = (
             "add_paper() takes the figure first: figure must be a Matplotlib "
             f"Figure, such as one from plt.figure(), not {type(figure).__name__}"
@@ -194,7 +195,9 @@ def check_figure(figure) -> None:
         raise TypeError(msg)
 
 
-def add_paper(figure, color: str = "neutral", **kwargs) -> Paper:
+def add_paper(
+    figure: Figure | SubFigure, color: ColorType = "neutral", **kwargs
+) -> Paper:
     """Lay textured paper behind ``figure``. Takes the arguments of :class:`Paper`."""
     check_figure(figure)
     paper = Paper(color, **kwargs)

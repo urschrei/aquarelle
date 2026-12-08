@@ -29,6 +29,23 @@ from matplotlib.colors import (
 from matplotlib.figure import Figure
 from matplotlib.path import Path
 
+from collections.abc import Callable, Sequence
+from typing import Literal
+from matplotlib.axes import Axes
+from matplotlib.ticker import Locator
+from matplotlib.typing import ColorType
+from numpy.typing import ArrayLike
+from aquarelle.typing import (
+    CRSLike,
+    Colormapping,
+    Colors,
+    Data,
+    Norming,
+    Opacities,
+    Orientation,
+    Shapes,
+    Values,
+)
 from aquarelle import _stats
 from aquarelle._artist import (
     Brush,
@@ -105,16 +122,16 @@ def _from_data(value, data, name: str):
 
 
 def bar(
-    ax,
-    x,
-    height,
-    width=0.8,
-    bottom=None,
+    ax: Axes,
+    x: Values,
+    height: Values,
+    width: Values = 0.8,
+    bottom: Values | None = None,
     *,
-    align: str = "center",
-    data=None,
-    color=None,
-    opacity=0.5,
+    align: Literal["center", "edge"] = "center",
+    data: Data = None,
+    color: Colors | None = None,
+    opacity: Opacities = 0.5,
     **kwargs,
 ) -> Paint:
     """Paint vertical bars on ``ax``, as :meth:`matplotlib.axes.Axes.bar`.
@@ -139,16 +156,16 @@ def bar(
 
 
 def barh(
-    ax,
-    y,
-    width,
-    height=0.8,
-    left=None,
+    ax: Axes,
+    y: Values,
+    width: Values,
+    height: Values = 0.8,
+    left: Values | None = None,
     *,
-    align: str = "center",
-    data=None,
-    color=None,
-    opacity=0.5,
+    align: Literal["center", "edge"] = "center",
+    data: Data = None,
+    color: Colors | None = None,
+    opacity: Opacities = 0.5,
     **kwargs,
 ) -> Paint:
     """Paint horizontal bars on ``ax``, as :meth:`matplotlib.axes.Axes.barh`;
@@ -314,17 +331,17 @@ def _between(
 
 
 def fill_between(
-    ax,
-    x,
-    y1,
-    y2=0,
-    where=None,
+    ax: Axes,
+    x: Values,
+    y1: Values,
+    y2: Values = 0,
+    where: Values | None = None,
     interpolate: bool = False,
-    step=None,
+    step: Literal["pre", "post", "mid"] | None = None,
     *,
-    data=None,
-    color=None,
-    opacity=0.5,
+    data: Data = None,
+    color: ColorType | None = None,
+    opacity: float = 0.5,
     **kwargs,
 ) -> Paint:
     """Paint the area between ``y1`` and ``y2`` over ``x``, as
@@ -346,17 +363,17 @@ def fill_between(
 
 
 def fill_betweenx(
-    ax,
-    y,
-    x1,
-    x2=0,
-    where=None,
+    ax: Axes,
+    y: Values,
+    x1: Values,
+    x2: Values = 0,
+    where: Values | None = None,
     interpolate: bool = False,
-    step=None,
+    step: Literal["pre", "post", "mid"] | None = None,
     *,
-    data=None,
-    color=None,
-    opacity=0.5,
+    data: Data = None,
+    color: ColorType | None = None,
+    opacity: float = 0.5,
     **kwargs,
 ) -> Paint:
     """Paint the area between ``x1`` and ``x2`` over ``y``, as
@@ -381,14 +398,14 @@ def _one_or_each(values, n: int, name: str, each: str = "area") -> list:
 
 
 def stackplot(
-    ax,
-    x,
-    *ys,
-    labels=(),
-    colors=None,
-    baseline: str = "zero",
-    data=None,
-    opacity=0.5,
+    ax: Axes,
+    x: Values,
+    *ys: Values,
+    labels: Sequence[str] = (),
+    colors: Sequence[ColorType] | None = None,
+    baseline: Literal["zero", "sym", "wiggle", "weighted_wiggle"] = "zero",
+    data: Data = None,
+    opacity: Opacities = 0.5,
     **kwargs,
 ) -> Paint:
     """Paint areas stacked on each other over ``x``, as
@@ -418,7 +435,7 @@ def stackplot(
             series.append(y)
     k = len(series)
     if colors is None:
-        colors = [ax._get_lines.get_next_color() for _ in range(k)]
+        colors = [_next_line_colour(ax, None) for _ in range(k)]
     colors = _one_or_each(colors, k, "colors")
     alphas = _one_or_each(opacity, k, "opacity")
     labels = [labels] if isinstance(labels, str) else list(labels)
@@ -493,25 +510,25 @@ def _binned(ax, artists, histtype: str, along: str, colour, alpha, kwargs):
 
 
 def hist(
-    ax,
-    x,
-    bins=None,
+    ax: Axes,
+    x: Values | Sequence[ArrayLike],
+    bins: int | Sequence[float] | str | None = None,
     *,
-    range=None,
+    range: tuple[float, float] | None = None,
     density: bool = False,
-    weights=None,
-    cumulative=False,
-    bottom=None,
-    histtype: str = "bar",
-    align: str = "mid",
-    orientation: str = "vertical",
-    rwidth=None,
+    weights: Values | None = None,
+    cumulative: bool | float = False,
+    bottom: ArrayLike | None = None,
+    histtype: Literal["bar", "barstacked", "step", "stepfilled"] = "bar",
+    align: Literal["left", "mid", "right"] = "mid",
+    orientation: Orientation = "vertical",
+    rwidth: float | None = None,
     log: bool = False,
-    color=None,
-    label=None,
+    color: Colors | None = None,
+    label: str | Sequence[str] | None = None,
     stacked: bool = False,
-    data=None,
-    opacity=None,
+    data: Data = None,
+    opacity: Opacities | None = None,
     **kwargs,
 ) -> tuple[np.ndarray, np.ndarray, Paint | Brush | list[Paint | Brush]]:
     """Paint a histogram of ``x``, as :meth:`matplotlib.axes.Axes.hist` draws
@@ -587,11 +604,11 @@ def hist(
     if range is not None:
         range = tuple(positions(ax, np.asarray(range), along))
     if not cbook.is_scalar_or_string(bins):
-        bins = positions(ax, np.asarray(bins), along)
+        bins = list(positions(ax, np.asarray(bins), along))
     if bottom is not None:
         bottom = positions(ax, np.atleast_1d(bottom), across)
         bottom = bottom[0] if len(bottom) == 1 else bottom
-    n, bins, patches = (
+    n, edges, patches = (
         Figure()
         .add_subplot()
         .hist(
@@ -630,7 +647,9 @@ def hist(
     for i in order:
         layer = dict(kwargs)
         if seed is not None:
-            layer["seed"] = seed if i == 0 else unit_seed(seed, 1 + i * (len(bins) - 1))
+            layer["seed"] = (
+                seed if i == 0 else unit_seed(seed, 1 + i * (len(edges) - 1))
+            )
         if labels[i] is not None:
             layer["label"] = labels[i]
         painted[i] = _binned(
@@ -640,7 +659,7 @@ def hist(
             # Only the lowest bars are sticky, as Matplotlib's, or the
             # margins could not reach past those stacked on them.
             painted[i].sticky_edges.x[:] = painted[i].sticky_edges.y[:] = []
-    return n, bins, painted[0] if k == 1 else painted
+    return n, edges, painted[0] if k == 1 else painted
 
 
 #: Matplotlib's ways of extending filled contours past their levels.
@@ -677,7 +696,14 @@ class ContourPaint(Paint):
     _uncached = frozenset({"_keys", "_cmap"})
 
     def __init__(
-        self, bands, color, opacity=0.5, *, levels, extend: str = "neither", **kwargs
+        self,
+        bands: Shapes,
+        color: Colors,
+        opacity: Opacities = 0.5,
+        *,
+        levels: ArrayLike,
+        extend: Literal["neither", "min", "max", "both"] = "neither",
+        **kwargs,
     ) -> None:
         if extend not in _EXTENDS:
             msg = f"extend must be one of {_EXTENDS}, not {extend!r}"
@@ -851,23 +877,23 @@ def _contour_args(ax, args, levels, data, crs, transform):
 
 
 def contourf(
-    ax,
-    *args,
-    levels=None,
-    data=None,
-    colors=None,
-    cmap=None,
-    norm=None,
-    vmin=None,
-    vmax=None,
-    extend: str = "neither",
-    origin=None,
-    extent=None,
-    locator=None,
-    corner_mask=None,
-    algorithm=None,
-    crs=None,
-    opacity=0.5,
+    ax: Axes,
+    *args: ArrayLike | str | Elevation,
+    levels: int | ArrayLike | None = None,
+    data: Data = None,
+    colors: Colors | None = None,
+    cmap: Colormapping | None = None,
+    norm: Norming | None = None,
+    vmin: float | None = None,
+    vmax: float | None = None,
+    extend: Literal["neither", "min", "max", "both"] = "neither",
+    origin: Literal["upper", "lower", "image"] | None = None,
+    extent: tuple[float, float, float, float] | None = None,
+    locator: Locator | None = None,
+    corner_mask: bool | None = None,
+    algorithm: Literal["mpl2005", "mpl2014", "serial", "threaded"] | None = None,
+    crs: CRSLike = None,
+    opacity: Opacities = 0.5,
     **kwargs,
 ) -> ContourPaint:
     """Paint filled contours of a grid of values, as
@@ -957,20 +983,22 @@ def contourf(
 
 
 def density(
-    ax,
-    x,
+    ax: Axes,
+    x: Values,
     *,
-    data=None,
-    weights=None,
-    bw_method="scott",
+    data: Data = None,
+    weights: Values | None = None,
+    bw_method: Literal["scott", "silverman", "nrd0", "nrd"]
+    | float
+    | Callable[..., float] = "scott",
     bw_adjust: float = 1,
     gridsize: int = 200,
     cut: float = 3,
-    clip=None,
-    stat: str = "density",
-    orientation: str = "vertical",
-    color=None,
-    opacity=0.5,
+    clip: tuple[float | None, float | None] | None = None,
+    stat: Literal["density", "count", "scaled"] = "density",
+    orientation: Orientation = "vertical",
+    color: ColorType | None = None,
+    opacity: float = 0.5,
     **kwargs,
 ) -> Paint:
     """Paint a Gaussian kernel density estimate of ``x`` as an area, as
@@ -1036,7 +1064,17 @@ def density(
     )
 
 
-def line(ax, x, y, *, data=None, color=None, opacity=0.7, width=1.2, **kwargs) -> Brush:
+def line(
+    ax: Axes,
+    x: Values,
+    y: Values,
+    *,
+    data: Data = None,
+    color: ColorType | None = None,
+    opacity: float = 0.7,
+    width: float = 1.2,
+    **kwargs,
+) -> Brush:
     """Paint a line through the points in the order given, as
     :meth:`matplotlib.axes.Axes.plot` draws one: a missing value breaks it,
     and each unbroken run is a brush stroke.
@@ -1054,19 +1092,19 @@ def line(ax, x, y, *, data=None, color=None, opacity=0.7, width=1.2, **kwargs) -
 
 
 def scatter(
-    ax,
-    x,
-    y,
+    ax: Axes,
+    x: Values,
+    y: Values,
     *,
-    data=None,
-    size=POINT_SIZE,
-    c=None,
-    color=None,
-    cmap=None,
-    norm=None,
-    vmin=None,
-    vmax=None,
-    opacity=0.55,
+    data: Data = None,
+    size: float | Values = POINT_SIZE,
+    c: Values | None = None,
+    color: Colors | None = None,
+    cmap: Colormapping | None = None,
+    norm: Norming | None = None,
+    vmin: float | None = None,
+    vmax: float | None = None,
+    opacity: Opacities = 0.55,
     **kwargs,
 ) -> Dots:
     """Paint points as discs ``size`` mm across.
@@ -1107,18 +1145,18 @@ def scatter(
 
 
 def smooth(
-    ax,
-    x,
-    y,
+    ax: Axes,
+    x: Values,
+    y: Values,
     *,
-    data=None,
-    method: str = "linear",
+    data: Data = None,
+    method: Literal["linear", "loess"] = "linear",
     ci: float | None = 95,
     span: float = 0.75,
     n: int = 100,
-    color=None,
-    opacity=0.7,
-    band_opacity=0.3,
+    color: ColorType | None = None,
+    opacity: float = 0.7,
+    band_opacity: float = 0.3,
     **kwargs,
 ) -> Smooth:
     """Paint a fitted line through the points, over its confidence band.

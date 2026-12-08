@@ -29,6 +29,18 @@ from matplotlib.image import BboxImage
 from matplotlib.path import Path
 from matplotlib.transforms import Bbox, IdentityTransform, Transform
 
+from numpy.typing import ArrayLike
+from aquarelle.typing import (
+    Blend,
+    Colormapping,
+    Colors,
+    Dpi,
+    Lines,
+    Norming,
+    Opacities,
+    Shapes,
+    Values,
+)
 from aquarelle import _r
 from aquarelle._brush import brush_alpha
 from aquarelle._colour import colour_bytes, r_bytes, to_grey
@@ -829,12 +841,12 @@ class Paint(_PageArtist, _Mapped):
 
     def __init__(
         self,
-        shapes,
-        color="#B9794F",
-        opacity=0.5,
+        shapes: Shapes,
+        color: Colors = "#B9794F",
+        opacity: Opacities = 0.5,
         *,
         merge: bool = False,
-        blend: str = "over",
+        blend: Blend = "over",
         monochrome: bool = False,
         pooling: float = 0.25,
         pooling_size: float = 12,
@@ -844,7 +856,7 @@ class Paint(_PageArtist, _Mapped):
         wobble_size: float = 2.5,
         granulation: float = 0.35,
         grain_size: float = 0.25,
-        dpi: float | Literal["figure"] = 300,
+        dpi: Dpi = 300,
         max_cells: float = MAX_CELLS,
         seed: int | None = None,
         **kwargs,
@@ -1068,13 +1080,13 @@ class Wash(_PageArtist):
 
     def __init__(
         self,
-        shapes,
-        color="#4E9DB5",
-        opacity=0.75,
+        shapes: Shapes,
+        color: Colors = "#4E9DB5",
+        opacity: Opacities = 0.75,
         *,
         width: float = 4,
-        direction: str = "out",
-        mask=None,
+        direction: Literal["out", "in", "both"] = "out",
+        mask: Shapes | None = None,
         mask_tolerance: float = 0.5,
         monochrome: bool = False,
         fade: float = 1.6,
@@ -1082,7 +1094,7 @@ class Wash(_PageArtist):
         reach_size: float | None = None,
         granulation: float = 0.5,
         grain_size: float = 0.25,
-        dpi: float | Literal["figure"] = 300,
+        dpi: Dpi = 300,
         max_cells: float = MAX_CELLS,
         seed: int | None = None,
         **kwargs,
@@ -1324,11 +1336,11 @@ class Brush(_PageArtist, _Mapped):
 
     def __init__(
         self,
-        lines,
-        color="#4E9DB5",
-        opacity=0.7,
+        lines: Lines,
+        color: Colors = "#4E9DB5",
+        opacity: Opacities = 0.7,
         *,
-        width=1.2,
+        width: float | ArrayLike = 1.2,
         width_variation: float = 0.35,
         variation_size: float = 18,
         taper: float = 4,
@@ -1341,7 +1353,7 @@ class Brush(_PageArtist, _Mapped):
         wobble_size: float = 1.2,
         granulation: float = 0.35,
         grain_size: float = 0.25,
-        dpi: float | Literal["figure"] = 300,
+        dpi: Dpi = 300,
         max_cells: float = MAX_CELLS,
         seed: int | None = None,
         **kwargs,
@@ -1561,7 +1573,7 @@ def fit_limits(ax, artist: Artist, *, autoscale: bool = True) -> None:
             ax.autoscale(enable=None)
 
 
-def relim(ax, visible_only: bool = False) -> None:
+def relim(ax: Axes, visible_only: bool = False) -> None:
     """Recompute the data limits of ``ax`` from its artists, as
     :meth:`matplotlib.axes.Axes.relim` does, counting aquarelle's layers,
     which ``ax.relim()`` leaves out.
@@ -1889,16 +1901,16 @@ def colour_mapping(c, color, frame, *, cmap, norm, vmin, vmax) -> dict:
 
 
 def fill(
-    ax,
-    shapes,
-    color=None,
-    opacity=0.5,
+    ax: Axes,
+    shapes: Shapes,
+    color: Colors | None = None,
+    opacity: Opacities = 0.5,
     *,
-    c=None,
-    cmap=None,
-    norm=None,
-    vmin=None,
-    vmax=None,
+    c: Values | None = None,
+    cmap: Colormapping | None = None,
+    norm: Norming | None = None,
+    vmin: float | None = None,
+    vmax: float | None = None,
     **kwargs,
 ) -> Paint:
     """Paint polygons on ``ax`` in watercolour, and fit the axes' limits to them.
@@ -1929,7 +1941,13 @@ def fill(
     return _add(ax, Paint(shapes, opacity=opacity, **kwargs, **props))
 
 
-def wash(ax, shapes, color="#4E9DB5", opacity=0.75, **kwargs) -> Wash:
+def wash(
+    ax: Axes,
+    shapes: Shapes,
+    color: Colors = "#4E9DB5",
+    opacity: Opacities = 0.75,
+    **kwargs,
+) -> Wash:
     """Paint washes around polygons on ``ax``, and fit the axes' limits to
     them, with room for the wash.
 
@@ -1945,16 +1963,16 @@ def wash(ax, shapes, color="#4E9DB5", opacity=0.75, **kwargs) -> Wash:
 
 
 def brush(
-    ax,
-    lines,
-    color=None,
-    opacity=0.7,
+    ax: Axes,
+    lines: Lines,
+    color: Colors | None = None,
+    opacity: Opacities = 0.7,
     *,
-    c=None,
-    cmap=None,
-    norm=None,
-    vmin=None,
-    vmax=None,
+    c: Values | None = None,
+    cmap: Colormapping | None = None,
+    norm: Norming | None = None,
+    vmin: float | None = None,
+    vmax: float | None = None,
     **kwargs,
 ) -> Brush:
     """Paint lines on ``ax`` as brush strokes, and fit the axes' limits to them.

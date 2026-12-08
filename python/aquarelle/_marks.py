@@ -8,11 +8,13 @@ and ``page_strokes()`` are.
 
 from __future__ import annotations
 
-from typing import Literal
 
 import numpy as np
 import shapely
 
+from matplotlib.typing import ColorType
+from numpy.typing import ArrayLike
+from aquarelle.typing import Blend, Colors, Dpi, Opacities
 from aquarelle._artist import (
     PAINT_SETTINGS,
     Paint,
@@ -82,12 +84,12 @@ class Dots(Paint):
 
     def __init__(
         self,
-        x,
-        y,
-        color="#B9794F",
-        opacity=0.55,
+        x: ArrayLike,
+        y: ArrayLike,
+        color: Colors = "#B9794F",
+        opacity: Opacities = 0.55,
         *,
-        size=POINT_SIZE,
+        size: float | ArrayLike = POINT_SIZE,
         pooling: float = 0.2,
         pooling_size: float = 3,
         rim: float = 0.35,
@@ -95,11 +97,11 @@ class Dots(Paint):
         wobble: float = 0.15,
         wobble_size: float = 1.2,
         merge: bool = False,
-        blend: str = "over",
+        blend: Blend = "over",
         monochrome: bool = False,
         granulation: float = 0.35,
         grain_size: float = 0.25,
-        dpi: float | Literal["figure"] = 300,
+        dpi: Dpi = 300,
         max_cells: float = MAX_CELLS,
         seed: int | None = None,
         **kwargs,
@@ -216,16 +218,16 @@ class Smooth(_PageArtist):
 
     def __init__(
         self,
-        line,
-        band=None,
-        color="#4E9DB5",
-        opacity=0.7,
+        line: ArrayLike,
+        band: shapely.Geometry | None = None,
+        color: ColorType = "#4E9DB5",
+        opacity: float = 0.7,
         *,
         width: float = 1.2,
-        band_color=None,
+        band_color: ColorType | None = None,
         band_opacity: float = 0.3,
         key_band: bool | None = None,
-        blend: str = "over",
+        blend: Blend = "over",
         monochrome: bool = False,
         pooling: float = 0.25,
         pooling_size: float = 12,
@@ -235,7 +237,7 @@ class Smooth(_PageArtist):
         wobble_size: float = 2.5,
         granulation: float = 0.35,
         grain_size: float = 0.25,
-        dpi: float | Literal["figure"] = 300,
+        dpi: Dpi = 300,
         max_cells: float = MAX_CELLS,
         seed: int | None = None,
         **kwargs,
