@@ -57,7 +57,11 @@ def test_the_api_page_documents_every_setter():
     from matplotlib.cm import ScalarMappable  # noqa: PLC0415
     from matplotlib.collections import Collection  # noqa: PLC0415
 
-    page = (Path(__file__).parents[1] / "doc" / "reference" / "api.rst").read_text()
+    path = Path(__file__).parents[1] / "doc" / "reference" / "api.rst"
+    if not path.exists():
+        # The wheel builds copy the tests without the documentation.
+        pytest.skip("the documentation is not present")
+    page = path.read_text()
     documented = re.findall(r"autosettable:: aquarelle\.(\w+)", page)
     assert documented
     for name in documented:
