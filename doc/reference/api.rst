@@ -7,6 +7,8 @@ Each layer's ``set_`` methods change the arguments it was made with, and its ``g
 
 Fills, brush strokes and dots are also Matplotlib's :class:`~matplotlib.cm.ScalarMappable`: with an ``array`` of values, they take their colours from its ``cmap``, ``norm`` and ``clim``, and ``fig.colorbar()`` takes them.
 
+Painted layers and :class:`~aquarelle.Paper` take ``antialiased``, ``True`` by default, with ``set_antialiased()`` and ``get_antialiased()``: drawn at a lower resolution than their ``dpi``, as on screen, each pixel is the mean of the cells it covers. ``antialiased=False`` gives the cells to Matplotlib as they are. See :doc:`../explanation/page`.
+
 Paint and washes
 ----------------
 

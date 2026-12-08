@@ -12,12 +12,15 @@ when next drawn.
 from __future__ import annotations
 
 import inspect
+import math
 import re
 from collections.abc import Mapping
 from types import MappingProxyType
 
 import numpy as np
 from matplotlib.artist import Artist
+
+from aquarelle._raster import MM_PER_INCH, Frame, downsample
 
 
 def arguments(values: dict) -> dict:
@@ -94,6 +97,72 @@ def _accessors(cls: type, name: str, text: str | None):
     setter.__doc__ = f"Set ``{name}``{what}"
     getter.__doc__ = f"Return ``{name}``."
     return setter, getter
+
+
+def drawn_dpi(renderer) -> float:
+    """Return the pixels per inch ``renderer`` draws images at."""
+    return renderer.points_to_pixels(72.0) * renderer.get_image_magnification()
+
+
+class Antialiased(Artist):
+    """An artist drawn from grids of cells, which it averages into the
+    figure's pixels where the figure is drawn at a lower resolution than
+    the grids', as on screen."""
+
+    #: Whether cells are averaged into pixels; set_antialiased() sets it.
+    _antialiased: bool = True
+
+    def set_antialiased(self, antialiased: bool) -> None:
+        """Set whether the cells of the paint are averaged into the figure's
+        pixels where it is drawn at a lower resolution than ``dpi``, as on
+        screen: ``True`` by default. ``False`` leaves the resampling to
+        Matplotlib, which samples the cells at each pixel's centre and does
+        not average those between, so the grain looks rougher than at
+        ``dpi``."""
+        if not isinstance(antialiased, (bool, np.bool_)):
+            msg = f"antialiased must be True or False, not {antialiased!r}"
+            raise TypeError(msg)
+        self._antialiased = bool(antialiased)
+        self.stale = True
+
+    def get_antialiased(self) -> bool:
+        """Return whether the cells of the paint are averaged into pixels."""
+        return self._antialiased
+
+    def _averaged(
+        self,
+        images: list[tuple[np.ndarray, Frame]],
+        renderer,
+        place: tuple[float, float, float] | None = None,
+    ) -> list[tuple[np.ndarray, Frame]]:
+        """Return RGBA images and their frames averaged onto the pixels
+        ``renderer`` draws, where those are larger than the images' cells
+        and the artist is antialiased; others as they are.
+
+        ``place`` gives where the frames' origin lands, ``(x, y)`` in
+        display units, and the display units to a millimetre: the averaged
+        cells then start on a pixel's edge, so that Matplotlib draws each
+        on one pixel and does not blur it into the next. ``None`` keeps
+        each frame's corner, for an image stretched over its own box.
+        """
+        if not self._antialiased:
+            return images
+        pixel = MM_PER_INCH / drawn_dpi(renderer)
+        out = []
+        for rgba, frame in images:
+            if pixel <= frame.cell * (1 + 1e-9):
+                out.append((rgba, frame))
+                continue
+            corner = None
+            if place is not None:
+                x0, y0, per_mm = place
+                # Pixels in display units: points in a vector backend.
+                size = pixel * per_mm
+                left = math.floor((x0 + frame.xmin * per_mm) / size + 1e-6)
+                top = math.ceil((y0 + frame.ymax * per_mm) / size - 1e-6)
+                corner = ((left * size - x0) / per_mm, (top * size - y0) / per_mm)
+            out.append(downsample(rgba, frame, pixel, corner))
+        return out
 
 
 class Settable(Artist):

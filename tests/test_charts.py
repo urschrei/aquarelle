@@ -905,11 +905,10 @@ def test_contourf_takes_levels_once(ax):
         aq.contourf(ax, GZ, crs="EPSG:4326")
 
 
-@pytest.mark.parametrize("kwargs", [{"hatches": ["//"]}, {"antialiased": False}])
-def test_contourf_refuses_what_paint_has_no_use_for(ax, kwargs):
+def test_contourf_refuses_what_paint_has_no_use_for(ax):
     # As the other charts, through Paint.
-    with pytest.raises(AttributeError, match=next(iter(kwargs))):
-        aq.contourf(ax, GZ, **kwargs)
+    with pytest.raises(AttributeError, match="hatches"):
+        aq.contourf(ax, GZ, hatches=["//"])
 
 
 @pytest.mark.parametrize(
