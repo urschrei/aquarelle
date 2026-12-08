@@ -1,12 +1,12 @@
 name: Nightly
 
-# Every push runs a few hundred cases per property; this searches thousands.
 on:
   schedule:
     - cron: "17 3 * * *"
   workflow_dispatch:
 
 jobs:
+  # Every push runs a few hundred cases per property; this searches thousands.
   properties:
     name: Properties, thorough
     runs-on: ubuntu-latest
@@ -21,3 +21,25 @@ jobs:
       - run: uv run pytest -n auto tests/test_properties_*.py
         env:
           HYPOTHESIS_PROFILE: thorough
+
+  # The versions users will have next: development builds of Matplotlib,
+  # NumPy, SciPy, shapely and pandas, and pre-releases of the others. The
+  # environment is the locked one, upgraded in place: uv sync resolves for
+  # every Python that aquarelle supports, and the builds are for 3.12 on.
+  upcoming:
+    name: Upcoming dependencies
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: astral-sh/setup-uv@v10.4.2
+        with:
+          python-version: "3.14"
+          enable-cache: true
+      - run: uv sync --locked
+      - run: >-
+          uv pip install --upgrade --prerelease allow
+          --index https://pypi.anaconda.org/scientific-python-nightly-wheels/simple
+          -r pyproject.toml --all-extras
+      - run: uv pip list
+      - run: uv run --no-sync pytest -n auto

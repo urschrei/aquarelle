@@ -10,4 +10,3 @@ doc/_build/
 dist/
 .hegel/
 FINDINGS.md
-*.pkl

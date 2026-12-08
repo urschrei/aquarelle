@@ -541,7 +541,7 @@ class Hachure(Settable, Artist):
         self._transform_crs = None
         self._cache: tuple[object, Strokes | None] = (None, None)
         self._apply(args)
-        self._internal_update(kwargs)
+        self.set(**kwargs)
 
     def _check(self, args: dict) -> dict:
         args["elevation"] = elevation = as_elevation(args["elevation"])

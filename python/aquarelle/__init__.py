@@ -1,5 +1,7 @@
 """Watercolour maps and charts for Matplotlib."""
 
+import importlib.metadata as _metadata
+
 from aquarelle import _legend  # noqa: F401 (registers the legend keys)
 from aquarelle._artist import Brush, Paint, Wash, brush, fill, relim, wash
 from aquarelle._charts import (
@@ -22,7 +24,8 @@ from aquarelle._raster import ResolutionWarning
 from aquarelle._relief import Elevation, Hachure, hachure
 from aquarelle._stats import LoessWarning
 
-__version__ = "0.2.0"
+# The version is in pyproject.toml alone.
+__version__ = _metadata.version("aquarelle")
 
 __all__ = [
     "PIGMENTS",
