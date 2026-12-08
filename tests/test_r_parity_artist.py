@@ -60,7 +60,7 @@ def test_paint_images_match_r(case, page, r, meta, assert_images_match):
         shapes,
         FILLS,
         [0.5, 0.6, 0.5],
-        by=k["by"],
+        merge=k["by"] == "fill",
         blend=k["blend"],
         monochrome=k["monochrome"],
         dpi=k["dpi"],

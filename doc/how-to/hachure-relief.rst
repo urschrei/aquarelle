@@ -79,18 +79,22 @@ On a Cartopy map, ``crs`` is the map's projection by default. See :doc:`other-co
 Read heights with xarray
 ------------------------
 
-:meth:`Elevation.from_xarray <aquarelle.Elevation.from_xarray>` takes a ``DataArray`` of heights, as xarray opens them from a NetCDF file, and works out the rest: which dimensions are x and y, the outer bounds of the cells from their centres, which row is the top, and unknown heights. aquarelle doesn't depend on xarray; open the file with xarray and whatever engine you have:
+:func:`~aquarelle.hachure` takes a ``DataArray`` of heights, as xarray opens them from a NetCDF file, and works out the rest: which dimensions are x and y, the outer bounds of the cells from their centres, which row is the top, and unknown heights. aquarelle doesn't depend on xarray; open the file with xarray and whatever engine you have:
 
 .. code-block:: python
 
    import xarray as xr
 
    ds = xr.open_dataset("heights.nc", decode_coords="all")
-   elevation = aquarelle.Elevation.from_xarray(ds["elevation"])
+   aquarelle.hachure(ax, ds["elevation"], seed=1)
 
-The cells must be evenly spaced; uneven grids are refused, not resampled. Dimensions named ``x`` and ``y``, ``lon`` and ``lat``, ``longitude`` and ``latitude``, or ``easting`` and ``northing`` are found by their names; name others with ``x=`` and ``y=``. Missing values, masked values and the ``_FillValue`` become NaN.
+The cells must be evenly spaced; uneven grids are refused, not resampled. Missing values, masked values and the ``_FillValue`` become NaN. Dimensions named ``x`` and ``y``, ``lon`` and ``lat``, ``longitude`` and ``latitude``, or ``easting`` and ``northing`` are found by their names. To name others, or to give the coordinate reference system, make an :class:`~aquarelle.Elevation` with :meth:`Elevation.from_xarray <aquarelle.Elevation.from_xarray>`, which takes ``x=``, ``y=`` and ``crs=``; use one, too, for :func:`~aquarelle.contourf`, which takes a ``DataArray`` as Matplotlib's does, as an array of values:
 
-The coordinate reference system comes from the file's CF grid mapping, such as the ``spatial_ref`` that GDAL writes. xarray keeps it with the heights only with ``decode_coords="all"``. Longitude and latitude with no grid mapping are taken to be WGS 84. A ``crs=`` you give wins.
+.. code-block:: python
+
+   elevation = aquarelle.Elevation.from_xarray(ds["elevation"], x="col", y="row", crs="EPSG:2157")
+
+The coordinate reference system comes from the file's CF grid mapping, such as the ``spatial_ref`` that GDAL writes. xarray keeps it with the heights only with ``decode_coords="all"``. Longitude and latitude with no grid mapping are taken to be WGS 84. A ``crs=`` you give to :meth:`~aquarelle.Elevation.from_xarray` wins.
 
 Map a large area
 ----------------

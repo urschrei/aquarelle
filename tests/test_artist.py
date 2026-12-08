@@ -71,6 +71,26 @@ def test_seed_none_is_fixed_at_creation():
     np.testing.assert_array_equal(render(fig), render(fig))
 
 
+def test_paper_seed_none_is_fixed_at_creation():
+    fig, _ = figure()
+    paper = add_paper(fig, texture=0.5, seed=None, dpi=50)
+    assert isinstance(paper.get_seed(), int)
+    first = render(fig)
+    paper._cache = (None, None)
+    np.testing.assert_array_equal(render(fig), first)
+
+
+@pytest.mark.parametrize("wrong", [None, plt.figure, "warm"])
+def test_add_paper_refuses_what_is_not_a_figure(wrong):
+    with pytest.raises(TypeError, match=r"^add_paper\(\) takes the figure first"):
+        add_paper(wrong)
+
+
+def test_add_paper_takes_a_subfigure():
+    left, _ = plt.figure().subfigures(1, 2)
+    assert add_paper(left, seed=1) in left.artists
+
+
 def test_paint_is_computed_once_per_size(monkeypatch):
     fig, ax = figure()
     artist = fill(ax, SHAPES, seed=1, dpi=50)
@@ -149,7 +169,6 @@ def test_geopandas_input():
 @pytest.mark.parametrize(
     ("kwargs", "match"),
     [
-        ({"by": "colour"}, "by"),
         ({"blend": "screen"}, "blend"),
         ({"color": ["red"] * 3}, "color"),
         ({"opacity": [0.5] * 3}, "opacity"),
@@ -164,6 +183,11 @@ def test_geopandas_input():
 def test_paint_refuses_bad_settings(kwargs, match):
     with pytest.raises(ValueError, match=match):
         Paint(SHAPES, **kwargs)
+
+
+def test_merge_is_true_or_false():
+    with pytest.raises(TypeError, match="merge must be True or False"):
+        Paint(SHAPES, merge="fill")
 
 
 @pytest.mark.parametrize(

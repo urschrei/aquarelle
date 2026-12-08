@@ -12,7 +12,7 @@ import numpy as np
 
 from aquarelle._colour import colour_bytes
 from aquarelle._noise import fields, grain_spec, reach_spec
-from aquarelle._r import RSession, random_seed
+from aquarelle._r import INTEGER_MAX, RSession, random_seed
 from aquarelle._raster import Frame, distance_fields
 
 
@@ -51,6 +51,20 @@ def check_mask(mask: np.ndarray) -> np.ndarray:
     return mask
 
 
+def check_seed(seed) -> int:
+    """Return ``seed`` as an int, or a random seed if it is ``None``."""
+    if seed is None:
+        return random_seed()
+    if (
+        isinstance(seed, bool)
+        or not float(seed).is_integer()
+        or abs(seed) > INTEGER_MAX
+    ):
+        msg = f"seed must be a whole number between -{INTEGER_MAX} and {INTEGER_MAX}, not {seed!r}"
+        raise ValueError(msg)
+    return int(seed)
+
+
 def session(seed: int | None) -> RSession:
     """Start R's generator from ``seed``, or from a random seed if it is ``None``."""
     return RSession(random_seed() if seed is None else seed)
@@ -85,7 +99,9 @@ def paint_alpha(
     :param wobble_size: feature size of the strays
     :param granulation: strength of the grain; 0 is none
     :param grain_size: feature size of the grain
-    :param seed: an R integer seed, or ``None`` for a random one
+    :param seed: an ``int`` that fixes the noise, between -(2**31 - 1) and
+        2**31 - 1: the same seed paints the same layer, as it does in
+        ggwatercolor; or ``None`` for a random one
     """
     mask = check_mask(mask)
     check_number("alpha", alpha, high=1)

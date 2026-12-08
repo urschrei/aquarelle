@@ -81,7 +81,7 @@ PAINT_CASES = [
     ("color", ["red", "blue"]),
     ("opacity", 0.8),
     ("opacity", [0.2, 0.9]),
-    ("by", "fill"),
+    ("merge", True),
     ("blend", "multiply"),
     ("monochrome", True),
     ("pooling", 0.6),
@@ -152,11 +152,11 @@ CASES = {
         ("band", None),
         ("color", "#B9794F"),
         ("opacity", 0.6),
-        ("stroke_opacity", 0.3),
+        ("band_opacity", 0.5),
         ("width", 2.5),
-        ("fill", "#D9B25A"),
-        ("se", False),
-        *[case for case in PAINT_CASES if case[0] not in ("color", "opacity", "by")],
+        ("band_color", "#D9B25A"),
+        ("key_band", False),
+        *[case for case in PAINT_CASES if case[0] not in ("color", "opacity", "merge")],
     ],
     "contours": [
         ("color", ["#253171", "#D9B25A"]),
@@ -200,8 +200,6 @@ ARGUMENTS = {
 
 
 def constructor_args(kind, name, value) -> dict:
-    if kind == "paper" and name == "color":
-        return {"colour": value}
     return ARGUMENTS.get(name, lambda value: {name: value})(value)
 
 
@@ -277,7 +275,7 @@ def test_setting_paints_as_making_with_it(kind, name, value):
     assert changed.stale
     want = render(on_axes(kind, MAKERS[kind](**constructor_args(kind, name, value))))
     np.testing.assert_array_equal(render(fig), want)
-    unseen = (kind, name) in UNSEEN or name in ("se", "crs", "max_cells")
+    unseen = (kind, name) in UNSEEN or name in ("key_band", "crs", "max_cells")
     if not unseen and not same(value, "figure"):
         assert not np.array_equal(before, want)
 
@@ -311,7 +309,7 @@ def test_dots_take_offsets():
 #: A bad value of a property, as the constructor's argument and as set.
 BAD = [
     ("paint", "wobble", -1),
-    ("paint", "by", "colour"),
+    ("paint", "merge", "colour"),
     ("paint", "blend", "screen"),
     ("paint", "color", ["red"] * 3),
     ("paint", "color", "not a colour"),
@@ -332,13 +330,15 @@ BAD = [
     ("dots", "size", -1),
     ("dots", "color", ["red"] * 3),
     ("smooth", "line", np.zeros((3, 3))),
-    ("smooth", "stroke_opacity", 2),
+    ("smooth", "band_opacity", 2),
     ("contours", "color", ["red"] * 3),
     ("hachure", "elevation", np.zeros((3, 3))),
     ("hachure", "linewidth", (1, -1)),
     ("hachure", "exaggeration", "high"),
     ("hachure", "steep_slope", 95),
     ("paper", "texture", 2),
+    ("paper", "seed", 0.5),
+    ("paper", "seed", 2**40),
     ("paper", "color", "not a colour"),
 ]
 
@@ -424,7 +424,7 @@ def test_a_legend_setting_paints_nothing_anew(monkeypatch):
     fig = on_axes("smooth", smoothed)
     render(fig)
     calls = _count(monkeypatch, Smooth)
-    smoothed.set_se(False)
+    smoothed.set_key_band(False)
     render(fig)
     assert calls == []
 

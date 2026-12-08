@@ -442,6 +442,49 @@ def test_elevations_come_from_anything_like_a_data_array():
     assert elevation.crs is None
 
 
+def hills_grid():
+    """Return :func:`hills` as a DataArray would hold them."""
+    elevation = hills()
+    centres = np.arange(60) * 100 + 50.0
+    return Grid(elevation.heights, ("y", "x"), {"y": (centres[::-1],), "x": (centres,)})
+
+
+def assert_same_elevation(got, want):
+    assert isinstance(got, Elevation)
+    np.testing.assert_array_equal(got.heights, want.heights)
+    assert (got.bounds, got.crs) == (want.bounds, want.crs)
+
+
+def test_hachures_take_a_data_array():
+    want = draw(Hachure(hills(), seed=1))
+    artist = Hachure(hills_grid(), seed=1)
+    assert_same_elevation(artist.get_elevation(), hills())
+    got = draw(artist)
+    np.testing.assert_array_equal(got.segments, want.segments)
+    np.testing.assert_array_equal(got.widths, want.widths)
+    fig, ax = plt.subplots()
+    painted = aquarelle.hachure(ax, hills_grid(), seed=1)
+    assert_same_elevation(painted.get_elevation(), hills())
+    plt.close(fig)
+
+
+def test_hachures_take_a_data_array_when_set():
+    xr = pytest.importorskip("xarray")
+    centres = np.arange(60) * 100 + 50.0
+    da = xr.DataArray(
+        hills().heights, dims=("y", "x"), coords={"y": centres[::-1], "x": centres}
+    )
+    artist = Hachure(Elevation(np.zeros((2, 2)), (0, 0, 1, 1)), seed=1)
+    artist.set_elevation(da)
+    assert_same_elevation(artist.get_elevation(), hills())
+    with pytest.raises(TypeError, match="not a Dataset"):
+        artist.set_elevation(da.to_dataset(name="z"))
+    with pytest.raises(
+        TypeError, match="an Elevation or an xarray DataArray, not ndarray"
+    ):
+        artist.set_elevation(da.values)
+
+
 def test_elevations_from_xarray_match_the_bundled_heights():
     xr = pytest.importorskip("xarray")
     want = aquarelle.datasets.aran_elevation()

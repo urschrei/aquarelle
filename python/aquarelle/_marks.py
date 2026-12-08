@@ -94,7 +94,7 @@ class Dots(Paint):
         rim_width: float = 0.3,
         wobble: float = 0.15,
         wobble_size: float = 1.2,
-        by: str = "feature",
+        merge: bool = False,
         blend: str = "over",
         monochrome: bool = False,
         granulation: float = 0.35,
@@ -182,13 +182,14 @@ class Smooth(_PageArtist):
     :param line: the line, an ``(n, 2)`` array in data coordinates, or in
         those of ``transform``
     :param band: a polygon in the same coordinates, or ``None`` for no band
-    :param color: colour of the line, and of the band unless ``fill`` is given
-    :param opacity: typical opacity of the band
-    :param stroke_opacity: typical opacity of the line
+    :param color: colour of the line, and of the band unless ``band_color``
+        is given
+    :param opacity: typical opacity of the line
     :param width: width of the line
-    :param fill: colour of the band
-    :param se: whether the legend key shows the band, as ggplot2's key for
-        a smooth with ``se = TRUE``; by default, whether there is a band
+    :param band_color: colour of the band; ``color`` by default
+    :param band_opacity: typical opacity of the band
+    :param key_band: whether the legend key shows the band, as ggplot2's key
+        for a smooth with ``se = TRUE``; by default, whether there is a band
     :param kwargs: the band's paint, as for :class:`Paint`, and ``blend``,
         ``monochrome``, ``granulation``, ``grain_size``, ``dpi``,
         ``max_cells`` and ``seed``, which the line shares
@@ -200,11 +201,11 @@ class Smooth(_PageArtist):
         "line",
         "band",
         "color",
-        "stroke_opacity",
         "width",
-        "fill",
-        "se",
-        *(name for name in PAINT_SETTINGS if name != "by"),
+        "band_color",
+        "band_opacity",
+        "key_band",
+        *(name for name in PAINT_SETTINGS if name != "merge"),
         "monochrome",
         "dpi",
         "max_cells",
@@ -218,12 +219,12 @@ class Smooth(_PageArtist):
         line,
         band=None,
         color="#4E9DB5",
-        opacity=0.3,
+        opacity=0.7,
         *,
-        stroke_opacity: float = 0.7,
         width: float = 1.2,
-        fill=None,
-        se: bool | None = None,
+        band_color=None,
+        band_opacity: float = 0.3,
+        key_band: bool | None = None,
         blend: str = "over",
         monochrome: bool = False,
         pooling: float = 0.25,
@@ -242,11 +243,11 @@ class Smooth(_PageArtist):
         super().__init__(arguments(locals()), kwargs)
 
     def _check(self, args: dict) -> dict:
-        check_number("stroke_opacity", args["stroke_opacity"], high=1)
+        check_number("band_opacity", args["band_opacity"], high=1)
         check_number("width", args["width"], open_low=True)
         settings = paint_settings(
-            **{name: args[name] for name in PAINT_SETTINGS if name != "by"},
-            by="feature",
+            **{name: args[name] for name in PAINT_SETTINGS if name != "merge"},
+            merge=False,
         )
         args["line"] = line = np.asarray(args["line"], dtype=np.float64)
         if line.ndim != 2 or line.shape[1] != 2:
@@ -257,17 +258,17 @@ class Smooth(_PageArtist):
         band = args["band"]
         if band is None:
             band = shapely.Polygon()
-        color, alpha, stroke_alpha = (
+        color, opacity, band_opacity = (
             args["color"],
             args["opacity"],
-            args["stroke_opacity"],
+            args["band_opacity"],
         )
-        fill = color if args["fill"] is None else args["fill"]
+        band_color = color if args["band_color"] is None else args["band_color"]
         attrs = _page_state(
             args,
             [band, stroke],
-            [_colours(fill, 1)[0], _colours(color, 1)[0]],
-            [alpha, stroke_alpha],
+            [_colours(band_color, 1)[0], _colours(color, 1)[0]],
+            [band_opacity, opacity],
         )
         has_band = not shapely.is_empty(band)
         return {
@@ -276,9 +277,11 @@ class Smooth(_PageArtist):
             "_settings": settings,
             "_width": float(args["width"]),
             "_has_band": has_band,
-            "_key_band": has_band if args["se"] is None else bool(args["se"]),
-            "_band_style": (_colours(fill, 1)[0], float(alpha)),
-            "_stroke_style": (_colours(color, 1)[0], float(stroke_alpha)),
+            "_key_band": has_band
+            if args["key_band"] is None
+            else bool(args["key_band"]),
+            "_band_style": (_colours(band_color, 1)[0], float(band_opacity)),
+            "_stroke_style": (_colours(color, 1)[0], float(opacity)),
         }
 
     def _parts(self) -> tuple[list[int], list[int]]:
@@ -342,16 +345,16 @@ class Smooth(_PageArtist):
             band = shapely.box(
                 inset * width, inset * height, (1 - inset) * width, (1 - inset) * height
             )
-        colour, stroke_alpha = self._stroke_style
-        fill, band_alpha = self._band_style
+        colour, opacity = self._stroke_style
+        band_colour, band_opacity = self._band_style
         return Smooth(
             [[0.1 * width, height / 2], [0.9 * width, height / 2]],
             band,
             colour,
-            band_alpha,
-            stroke_opacity=stroke_alpha,
+            opacity,
             width=self._width,
-            fill=fill,
+            band_color=band_colour,
+            band_opacity=band_opacity,
             blend="over",
             monochrome=self._monochrome,
             dpi=self._dpi,

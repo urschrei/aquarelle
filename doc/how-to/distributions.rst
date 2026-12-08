@@ -136,7 +136,7 @@ Paint in grey
 Change the scale
 ----------------
 
-``scale="count"`` multiplies the density by the number of values, so that groups of different sizes compare; ``scale="scaled"`` divides it by its peak. Here far fewer cars have rear-wheel drive than front-wheel drive, and the counts show it:
+``stat="count"`` multiplies the density by the number of values, so that groups of different sizes compare; ``stat="scaled"`` divides it by its peak. Here far fewer cars have rear-wheel drive than front-wheel drive, and the counts show it:
 
 .. plot::
    :include-source:
@@ -153,7 +153,7 @@ Change the scale
    fig, ax = plt.subplots(figsize=(7, 4.5))
    for drive, name in [("f", "front"), ("r", "rear")]:
        group = cars[cars["drv"] == drive]
-       aquarelle.density(ax, "cty", data=group, scale="count", opacity=0.4, label=name, seed=4)
+       aquarelle.density(ax, "cty", data=group, stat="count", opacity=0.4, label=name, seed=4)
    ax.set(xlabel="City miles per gallon", ylabel="Cars per mile per gallon")
    ax.legend(title="Drive")
 

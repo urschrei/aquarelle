@@ -55,7 +55,7 @@ A wash runs along every edge of its shapes, land borders included. Pass the land
    fig, axs = plt.subplots(1, 2, figsize=(7, 4.5), layout="compressed")
    for ax, mask in zip(axs, [None, north]):
        aquarelle.wash(ax, republic, width=6, mask=mask, seed=2)
-       aquarelle.fill(ax, republic, color="#D9B25A", by="fill", seed=2)
+       aquarelle.fill(ax, republic, color="#D9B25A", merge=True, seed=2)
        aquarelle.fill(ax, north, color="#B9794F", seed=2)
        counties.boundary.plot(ax=ax, color="#5E4A36", linewidth=0.3)
        ax.set_axis_off()

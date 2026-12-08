@@ -38,13 +38,14 @@ from aquarelle._artist import (
     _even_odd,
     _next_fill_colour,
     _next_line_colour,
-    _seed,
     as_shapes,
+    check_axes,
     colour_mapping,
 )
 from aquarelle._colour import to_grey
 from aquarelle._data import column, has_column, lengths, positions
 from aquarelle._marks import POINT_SIZE, Dots, Smooth
+from aquarelle._paint import check_seed
 from aquarelle._r import unit_seed
 from aquarelle._relief import Elevation, axes_crs, reprojection
 
@@ -133,6 +134,7 @@ def bar(
     :param kwargs: the arguments of :class:`~aquarelle.Paint`, and
         ``label`` for a legend
     """
+    check_axes(ax, "bar")
     return _bars(ax, x, height, data, width, bottom, align, color, opacity, "x", kwargs)
 
 
@@ -157,6 +159,7 @@ def barh(
     :param height: thicknesses in data units
     :param left: where the bars start; 0 by default
     """
+    check_axes(ax, "barh")
     return _bars(ax, y, width, data, height, left, align, color, opacity, "y", kwargs)
 
 
@@ -336,6 +339,7 @@ def fill_between(
     :param color: the axes' next colour by default
     :param kwargs: the arguments of :class:`~aquarelle.Paint`
     """
+    check_axes(ax, "fill_between")
     return _between(
         ax, "x", x, y1, y2, where, interpolate, step, data, color, opacity, kwargs
     )
@@ -357,6 +361,7 @@ def fill_betweenx(
 ) -> Paint:
     """Paint the area between ``x1`` and ``x2`` over ``y``, as
     :meth:`matplotlib.axes.Axes.fill_betweenx`; see :func:`fill_between`."""
+    check_axes(ax, "fill_betweenx")
     return _between(
         ax, "y", y, x1, x2, where, interpolate, step, data, color, opacity, kwargs
     )
@@ -400,6 +405,7 @@ def stackplot(
         are painted together, area ``i`` (from 1) with
         ``unit_seed(seed, i)``.
     """
+    check_axes(ax, "stackplot")
     x = positions(ax, column(x, data, "x"), "x")
     series = []
     for i, values in enumerate(ys):
@@ -561,6 +567,7 @@ def hist(
         are painted with ``unit_seed(seed, i)``, bar ``i`` counting from 1
         across the datasets, as if they were one layer.
     """
+    check_axes(ax, "hist")
     for name, value, allowed in (
         ("histtype", histtype, _HISTTYPES),
         ("align", align, ("left", "mid", "right")),
@@ -611,7 +618,7 @@ def hist(
     )
     labels = _hist_labels(label, k)
     seed = kwargs.pop("seed", None)
-    seed = None if seed is None else _seed(seed)
+    seed = None if seed is None else check_seed(seed)
     if log:
         scale = ax.set_yscale if along == "x" else ax.set_xscale
         scale("log", nonpositive="clip")
@@ -905,6 +912,7 @@ def contourf(
     :param kwargs: the arguments of :class:`Paint`. The bands are painted
         together: one ``seed`` covers them all.
     """
+    check_axes(ax, "contourf")
     xyz, levels, move, bounds = _contour_args(
         ax, args, levels, data, crs, kwargs.get("transform")
     )
@@ -959,7 +967,7 @@ def density(
     gridsize: int = 200,
     cut: float = 3,
     clip=None,
-    scale: str = "density",
+    stat: str = "density",
     orientation: str = "vertical",
     color=None,
     opacity=0.5,
@@ -982,18 +990,20 @@ def density(
         runs; with ``cut=0``, ``gridsize=512`` and ``bw_method="nrd0"``,
         the curve is ggplot2's
     :param clip: the lowest and highest values the estimate may run to
-    :param scale: ``"density"``; ``"count"``, the density times the number
-        of values; or ``"scaled"``, the density over its maximum
+    :param stat: what the area shows: ``"density"``; ``"count"``, the
+        density times the number of values; or ``"scaled"``, the density
+        over its maximum
     :param orientation: ``"vertical"`` for a density over x, or
         ``"horizontal"`` for one over y
     :param color: the axes' next colour by default
     :param kwargs: the arguments of :class:`~aquarelle.Paint`
     """
+    check_axes(ax, "density")
     if orientation not in ("vertical", "horizontal"):
         msg = f"orientation must be 'vertical' or 'horizontal', not {orientation!r}"
         raise ValueError(msg)
-    if scale not in ("density", "count", "scaled"):
-        msg = f"scale must be 'density', 'count' or 'scaled', not {scale!r}"
+    if stat not in ("density", "count", "scaled"):
+        msg = f"stat must be 'density', 'count' or 'scaled', not {stat!r}"
         raise ValueError(msg)
     along = "x" if orientation == "vertical" else "y"
     values = positions(ax, column(x, data, "x"), along)
@@ -1015,9 +1025,9 @@ def density(
         cut=cut,
         clip=clip,
     )
-    if scale == "count":
+    if stat == "count":
         d = d * len(values)
-    elif scale == "scaled":
+    elif stat == "scaled":
         d = d / d.max()
     band = _ribbon(grid, np.zeros_like(d), d, along=along)
     color = _next_fill_colour(ax, color)
@@ -1035,6 +1045,7 @@ def line(ax, x, y, *, data=None, color=None, opacity=0.7, width=1.2, **kwargs) -
     :param width: typical width of the stroke in mm
     :param kwargs: the arguments of :class:`~aquarelle.Brush`
     """
+    check_axes(ax, "line")
     x, y = _xy(ax, x, y, data)
     runs = cbook.contiguous_regions(np.isfinite(x) & np.isfinite(y))
     paths = [np.column_stack([x[a:b], y[a:b]]) for a, b in runs if b - a >= 2]
@@ -1081,6 +1092,7 @@ def scatter(
         of ``data``
     :param kwargs: the arguments of :class:`Dots`
     """
+    check_axes(ax, "scatter")
     x, y = _xy(ax, x, y, data)
     if isinstance(size, str):
         if data is None:
@@ -1100,37 +1112,39 @@ def smooth(
     y,
     *,
     data=None,
-    method: str = "lm",
-    se: bool = True,
-    level: float = 0.95,
+    method: str = "linear",
+    ci: float | None = 95,
     span: float = 0.75,
     n: int = 100,
     color=None,
-    opacity=0.3,
+    opacity=0.7,
+    band_opacity=0.3,
     **kwargs,
 ) -> Smooth:
     """Paint a fitted line through the points, over its confidence band.
     Points with a missing value are dropped.
 
-    :param method: ``"lm"``, a straight line by least squares, as seaborn's
-        ``regplot()`` fits; or ``"loess"``, local regression as R's
-        ``loess()``, which needs scikit-misc
+    :param method: ``"linear"``, a straight line by least squares, as
+        seaborn's ``regplot()`` fits; or ``"loess"``, local regression as
+        R's ``loess()``, which needs scikit-misc
         (``pip install aquarelle[smooth]``)
-    :param se: paint the confidence band
-    :param level: confidence level of the band, between 0 and 1
+    :param ci: the confidence level of the band, in percent, as seaborn's
+        ``ci``; ``None`` for no band
     :param span: the share of the points each local fit uses, for loess
     :param n: how many points the line is evaluated at, across the range of
         ``x``
     :param color: colour of the line and band; the axes' next colour by
         default
-    :param opacity: typical opacity of the band
+    :param opacity: typical opacity of the line
+    :param band_opacity: typical opacity of the band
     :param kwargs: the arguments of :class:`Smooth`
     """
+    check_axes(ax, "smooth")
     if method not in _stats.METHODS:
         msg = f"method must be one of {sorted(_stats.METHODS)}, not {method!r}"
         raise ValueError(msg)
-    if not 0 < level < 1:
-        msg = f"level must be between 0 and 1, not {level}"
+    if ci is not None and (isinstance(ci, bool) or not 0 < ci < 100):
+        msg = f"ci must be a percentage between 0 and 100, or None, not {ci!r}"
         raise ValueError(msg)
     n = _stats.whole(n, "n")
     x, y = _xy(ax, x, y, data)
@@ -1139,7 +1153,8 @@ def smooth(
     if len(np.unique(x)) < 2:
         msg = "smooth needs at least two different x"
         raise ValueError(msg)
-    options = {"se": se, "level": level}
+    se = ci is not None
+    options = {"se": se, "level": ci / 100 if se else 0.95}
     if method == "loess":
         options["span"] = span
     fit = _stats.METHODS[method](x, y, _stats.smooth_grid(x, n), **options)
@@ -1148,4 +1163,7 @@ def smooth(
     if se and fit.ymin is not None:
         band = _ribbon(fit.x, fit.ymin, fit.ymax)
     color = _next_line_colour(ax, color)
-    return _add(ax, Smooth(line, band, color, opacity, se=se, **kwargs))
+    smoothed = Smooth(
+        line, band, color, opacity, band_opacity=band_opacity, key_band=se, **kwargs
+    )
+    return _add(ax, smoothed)

@@ -4,8 +4,15 @@
 
 - `scatter`, `fill` and `brush` colour shapes from values, as Matplotlib's `scatter()` does: `c` takes numbers, or the name of a column of `data` or of a GeoDataFrame, with `cmap`, `norm`, `vmin` and `vmax`. `Paint`, `Brush` and `Dots` are Matplotlib `ScalarMappable`s, so `fig.colorbar(layer)` draws a colorbar for them, and `set_array()`, `set_cmap()`, `set_norm()` and `set_clim()` change their colours. A shape with a missing value is not painted, unless the colormap has a colour for missing values
 - `fill` and `brush` take the axes' next colour by default, as Matplotlib's `ax.fill()` and `ax.plot()` do, so they follow `paper_style()`'s pigments; they painted `#B9794F` and `#4E9DB5` before. `wash` and `hachure` keep their colours, and so do the classes
-- **Breaking:** the paint's typical opacity is `opacity`, in every layer and function, where it was `alpha`; Smooth's `stroke_alpha` is `stroke_opacity`. `alpha` is Matplotlib's, as for any artist: it fades the whole layer, in the constructor as in `set_alpha()`. Positional arguments are unchanged
+- `Paper` checks its `seed` when it is made, as every other layer does: it refused a seed past 2**31 only when drawn, and took 0.5. With `seed=None` it picks one seed, which `get_seed()` returns, where it picked a new one at each texture
+- Every function that paints on axes refuses, with a `TypeError` that names it, a first argument that is not a Matplotlib `Axes`, such as a missing `ax` or the array of axes from `plt.subplots(2)`; `add_paper` refuses one that is not a `Figure` or `SubFigure`. They failed with an `AttributeError` from inside Matplotlib
+- `hachure` and `Hachure` take an xarray `DataArray` of heights where they take an `Elevation`, read as `Elevation.from_xarray()` reads it
+- **Breaking:** the paint's typical opacity is `opacity`, in every layer and function, where it was `alpha`. `alpha` is Matplotlib's, as for any artist: it fades the whole layer, in the constructor as in `set_alpha()`. Positional arguments are unchanged
 - **Breaking:** hachures' `linewidth` is in mm, as every other length is; it was in ggplot2's units, about 0.75 mm each. The default is `(0.09, 0.45)`, the same lines as before to within 0.3%
+- **Breaking:** `Paper` and `add_paper` take `color`, as every other layer does, where they took `colour`
+- **Breaking:** `smooth` takes `ci`, the band's confidence level in percent, as seaborn's `ci`, with `None` for no band, where it took `se` and `level`; `method="linear"` was `method="lm"`. In `smooth` and `Smooth`, `opacity` is the line's, where it was the band's: the band's is `band_opacity`, and its colour `band_color`, where they were `opacity` and `fill`. `Smooth`'s `se` is `key_band`
+- **Breaking:** `merge=True` paints shapes of the same colour and opacity as one area, where it was `by="fill"`; `merge=False`, the default, was `by="feature"`
+- **Breaking:** `density` takes `stat`, as seaborn's `histplot` does, where it took `scale`; the values are unchanged
 
 ## 0.2.0
 
