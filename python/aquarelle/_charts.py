@@ -692,7 +692,8 @@ _EXTENDS = ("neither", "min", "max", "both")
 
 class ContourPaint(Paint):
     """Filled contours, painted when drawn: a band of paint for each
-    interval between levels, as :func:`contourf` returns them.
+    interval between levels, as :func:`contourf` returns them. Neighbouring
+    bands share their edges, so no paper shows between them.
 
     A colorbar can be drawn for it, as for Matplotlib's filled contours:
     ``fig.colorbar(cs)`` shows the bands' colours, at their typical
@@ -714,6 +715,7 @@ class ContourPaint(Paint):
     """
 
     _settable = ("color",)
+    _contour_bands = True
     # The bands follow the levels: contour new values with contourf(). Their
     # colours are fixed: give new ones with set_color().
     set_shapes = set_array = None
@@ -965,7 +967,8 @@ def contourf(
         on a Cartopy map, the map's projection; or else the elevation's
     :param opacity: typical opacity, one value or one per band
     :param kwargs: the arguments of :class:`Paint`. The bands are painted
-        together: one ``seed`` covers them all.
+        together: one ``seed`` covers them all. Neighbouring bands share
+        their edges: where one strays from a contour, the other follows it.
     """
     check_axes(ax, "contourf")
     xyz, levels, move, bounds = _contour_args(

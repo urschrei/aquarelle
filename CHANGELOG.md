@@ -10,6 +10,7 @@
 - aquarelle is marked as typed (`py.typed`), and its compiled module has a stub, so type checkers read its types. Every public argument is annotated, and `aquarelle.typing` names the types of its arguments, such as `Values`, `Shapes` and `Colors`; options that take a word, such as `stat` or `histtype`, are typed as `Literal`s, so a checker finds a misspelt one
 - The version is in `pyproject.toml` alone, which `uv version --bump` changes: `aquarelle.__version__` reads it from the installed package, and the Rust crates, which are not published, have none
 - Public classes and functions name `aquarelle` as their module, as in `<class 'aquarelle.Paint'>`, in reprs, tracebacks, `help()` and pickles; pickles made before still load
+- Neighbouring bands of `contourf` share their edges: where one strays from a contour, the other follows it, so no paper shows between them at any `wobble`. A thin line of paper could show between them before
 - **Breaking:** the paint's typical opacity is `opacity`, in every layer and function, where it was `alpha`. `alpha` is Matplotlib's, as for any artist: it fades the whole layer, in the constructor as in `set_alpha()`. Positional arguments are unchanged
 - **Breaking:** hachures' `linewidth` is in mm, as every other length is; it was in ggplot2's units, about 0.75 mm each. The default is `(0.09, 0.45)`, the same lines as before to within 0.3%
 - **Breaking:** `Paper` and `add_paper` take `color`, as every other layer does, where they took `colour`

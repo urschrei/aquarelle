@@ -11,7 +11,7 @@ from hypothesis.extra.numpy import arrays
 
 from scipy.ndimage import distance_transform_edt
 
-from aquarelle._artist import colour_raster, composite
+from aquarelle._artist import colour_raster, composite, paint_images, paint_settings
 from aquarelle._colour import colour_bytes, grey_bytes, to_grey
 from aquarelle._core import composite_images, distance_grids
 from aquarelle._paint import (
@@ -402,6 +402,107 @@ def test_fills_painted_together_are_each_fill(fills, batch):
     for (mask, alpha, seed), got in zip(fills, together, strict=True):
         want = paint_alpha(mask, alpha=alpha, seed=seed, **settings)
         np.testing.assert_array_equal(got, want)
+
+
+#: Paint settings with no wobble, for fills whose edges are given.
+_FLAT_EDGE = {
+    "pooling": 0.3,
+    "pooling_size": 4,
+    "rim": 0.2,
+    "rim_width": 1.5,
+    "wobble": 0,
+    "wobble_size": 3,
+    "granulation": 0.4,
+    "grain_size": 2.5,
+}
+
+
+@given(masks, unit, r_int)
+def test_given_edges_replace_only_the_edge_noise(mask, alpha, seed):
+    # A flat edge field paints as no wobble does: the pooling and grain
+    # are drawn as they are when the fill draws its own edge.
+    (got,) = paint_alphas(
+        [mask],
+        [alpha],
+        [seed],
+        **{**_FLAT_EDGE, "wobble": 2},
+        edges=[np.zeros(mask.shape)],
+    )
+    (want,) = paint_alphas([mask], [alpha], [seed], **_FLAT_EDGE)
+    np.testing.assert_array_equal(got, want)
+
+
+@given(masks, st.floats(0, 4), r_int, r_int, st.integers(0, 2**32 - 1))
+def test_neighbours_with_opposite_edges_cover_each_cell_once(
+    mask, wobble, seed_a, seed_b, noise
+):
+    # Two fills that share a boundary, one with the edge field and one with
+    # its negative, move the boundary together: with no pooling, rim or
+    # grain, their opacities add up to 1 in every cell.
+    assume(mask.any() and not mask.all())
+    edge = np.random.default_rng(noise).uniform(-1, 1, mask.shape)
+    plain = {**_FLAT_EDGE, "pooling": 0, "rim": 0, "granulation": 0, "wobble": wobble}
+    a, b = paint_alphas(
+        [mask, ~mask], [1, 1], [seed_a, seed_b], **plain, edges=[edge, -edge]
+    )
+    np.testing.assert_allclose(a + b, 1, atol=1e-12)
+
+
+def test_paint_alphas_refuses_edges_that_do_not_fit():
+    mask = np.ones((2, 3), bool)
+    with pytest.raises(ValueError, match="edges has 2 fields for 1 masks"):
+        list(paint_alphas([mask], [0.5], [1], **_FLAT_EDGE, edges=[mask, mask]))
+    with pytest.raises(ValueError, match="edge field has shape"):
+        list(paint_alphas([mask], [0.5], [1], **_FLAT_EDGE, edges=[np.zeros((3, 2))]))
+
+
+@given(r_int, st.floats(0.2, 2))
+def test_contour_bands_meet_without_gaps(seed, wobble):
+    # Three bands side by side, as contour bands lie: with no pooling, rim
+    # or grain, at full opacity, their opacities add up to 1 inside them,
+    # where their edges stray as they do at the paper.
+    settings = paint_settings(
+        merge=False,
+        blend="over",
+        pooling=0,
+        pooling_size=4,
+        rim=0,
+        rim_width=0.5,
+        wobble=wobble,
+        wobble_size=2.5,
+        granulation=0,
+        grain_size=0.25,
+    )
+    bands = shapely.box(np.array([0, 10, 20]), 0, np.array([10, 20, 30]), 20)
+    images = paint_images(
+        (30, 20),
+        bands,
+        ["#B9794F", "#4F79B9", "#79B94F"],
+        [1, 1, 1],
+        settings,
+        by="feature",
+        blend="over",
+        seed=seed,
+        dpi=150,
+        max_cells=1e6,
+        bands=True,
+    )
+    assert len(images) == 3
+    cell = images[0][1].cell
+    rows = max(w.row_start + w.rows for _, w in images)
+    cols = max(w.col_start + w.cols for _, w in images)
+    total = np.zeros((rows, cols))
+    for image, w in images:
+        total[
+            w.row_start : w.row_start + w.rows, w.col_start : w.col_start + w.cols
+        ] += image[..., 3]
+    # Cells far enough from the paper that only the bands' own edges reach them.
+    xmin = images[0][1].xmin - images[0][1].col_start * cell
+    x = xmin + (np.arange(cols) + 0.5) * cell
+    margin = wobble + 2
+    inside = (x > margin) & (x < 30 - margin)
+    middle = slice(rows // 2 - 5, rows // 2 + 5)
+    np.testing.assert_allclose(total[middle][:, inside], 255, atol=1)
 
 
 def _centred(rows: int, cols: int) -> np.ndarray:
