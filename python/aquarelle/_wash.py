@@ -37,7 +37,9 @@ def wash_alpha(
     :param reach_size: feature size of that variation; ``1.75 * width`` by default
     :param granulation: strength of the grain; 0 is none
     :param grain_size: feature size of the grain
-    :param seed: an R integer seed, or ``None`` for a random one
+    :param seed: an ``int`` that fixes the noise, between -(2**31 - 1) and
+        2**31 - 1: the same seed paints the same layer, as it does in
+        ggwatercolor; or ``None`` for a random one
     """
     distance = np.asarray(distance, dtype=np.float64)
     if distance.ndim != 2:

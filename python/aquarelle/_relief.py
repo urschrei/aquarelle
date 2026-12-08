@@ -17,8 +17,8 @@ from matplotlib.colors import to_hex, to_rgba
 from matplotlib.transforms import Bbox
 
 from aquarelle._artist import (
-    _seed,
     as_shapes,
+    check_axes,
     data_bounds,
     fit_limits,
     placed,
@@ -33,7 +33,7 @@ from aquarelle._hachure import (
     light_weight,
     smooth_heights,
 )
-from aquarelle._paint import check_number
+from aquarelle._paint import check_number, check_seed
 from aquarelle._properties import Settable, arguments
 from aquarelle._raster import MM_PER_INCH, Frame, rasterise
 
@@ -212,6 +212,17 @@ def _xarray_crs(heights, x: str, y: str):
     if _is_lonlat(heights, x, "X") and _is_lonlat(heights, y, "Y"):
         return "EPSG:4326"
     return None
+
+
+def as_elevation(value, name: str = "elevation") -> Elevation:
+    """Return ``value``, an :class:`Elevation` or an xarray ``DataArray``,
+    as an :class:`Elevation`."""
+    if isinstance(value, Elevation):
+        return value
+    if all(hasattr(value, a) for a in ("dims", "values", "coords", "attrs")):
+        return from_xarray(value, None, None, None)
+    msg = f"{name} must be an Elevation or an xarray DataArray, not {type(value).__name__}"
+    raise TypeError(msg)
 
 
 def from_xarray(heights, x, y, crs) -> Elevation:
@@ -442,7 +453,9 @@ class Hachure(Settable, Artist):
     unknown height get no lines: set the sea to NaN, or give the land as
     ``clip``.
 
-    :param elevation: heights in metres, as an :class:`Elevation`
+    :param elevation: heights in metres: an :class:`Elevation`, or an
+        xarray ``DataArray``, read as :meth:`Elevation.from_xarray` reads
+        it; ``get_elevation()`` returns it as an :class:`Elevation`
     :param color: colour of the lines
     :param opacity: opacity of the lines
     :param crs: the coordinate reference system of the coordinates
@@ -468,7 +481,9 @@ class Hachure(Settable, Artist):
     :param smoothing: how much to smooth the ground before tracing
     :param min_length: the shortest line to keep
     :param monochrome: draw in the grey of the same lightness
-    :param seed: an R integer seed, or ``None`` for a random one
+    :param seed: an ``int`` that fixes the noise, between -(2**31 - 1) and
+        2**31 - 1: the same seed paints the same layer, as it does in
+        ggwatercolor; or ``None`` for a random one
     :param kwargs: :class:`~matplotlib.artist.Artist` properties, such as
         ``transform``, which places the grid of heights as Matplotlib's
         artists are placed: the axes' data transform by default
@@ -525,10 +540,8 @@ class Hachure(Settable, Artist):
         self._internal_update(kwargs)
 
     def _check(self, args: dict) -> dict:
-        elevation, alpha = args["elevation"], args["opacity"]
-        if not isinstance(elevation, Elevation):
-            msg = f"elevation must be an Elevation, not {type(elevation).__name__}"
-            raise TypeError(msg)
+        args["elevation"] = elevation = as_elevation(args["elevation"])
+        alpha = args["opacity"]
         check_number("opacity", alpha, high=1)
         widths = np.asarray(args["linewidth"], dtype=np.float64)
         if widths.shape != (2,) or not np.isfinite(widths).all() or (widths < 0).any():
@@ -558,7 +571,7 @@ class Hachure(Settable, Artist):
         mask, clip = args["mask"], args["clip"]
         args["mask"] = mask = None if mask is None else as_shapes(mask)
         args["clip"] = clip = None if clip is None else as_shapes(clip)
-        args["seed"] = seed = _seed(args["seed"])
+        args["seed"] = seed = check_seed(args["seed"])
         return {
             "_elevation": elevation,
             "_crs": args["crs"],
@@ -763,13 +776,12 @@ def _polygons(shapes) -> np.ndarray:
     return shapes[keep]
 
 
-def hachure(
-    ax, elevation: Elevation, color="#7A4A2A", opacity: float = 0.85, **kwargs
-) -> Hachure:
+def hachure(ax, elevation, color="#7A4A2A", opacity: float = 0.85, **kwargs) -> Hachure:
     """Draw hachures on ``ax``, and fit the axes' limits to the elevation.
 
     Takes the arguments of :class:`Hachure`.
     """
+    check_axes(ax, "hachure")
     artist = Hachure(elevation, color, opacity, **kwargs)
     ax.add_artist(artist)
     fit_limits(ax, artist)

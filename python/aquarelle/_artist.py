@@ -21,6 +21,7 @@ import numpy as np
 import shapely
 from matplotlib import rcParams
 from matplotlib.artist import Artist, allow_rasterization
+from matplotlib.axes import Axes
 from matplotlib.cm import ScalarMappable
 from matplotlib.colors import Normalize, to_hex
 from matplotlib.container import Container
@@ -36,13 +37,14 @@ from aquarelle._data import _is_missing, column
 from aquarelle._paint import (
     Layer,
     check_number,
+    check_seed,
     clamp,
     multiply_layers,
     paint_alphas,
     paint_units,
 )
 from aquarelle._properties import Settable, arguments, kept
-from aquarelle._r import INTEGER_MAX, random_seed, unit_seed
+from aquarelle._r import unit_seed
 from aquarelle._raster import (
     MAX_CELLS,
     MM_PER_INCH,
@@ -116,7 +118,7 @@ def _page_state(args: dict, shapes, color, alpha, shown=None) -> dict:
         check_number("dpi", dpi, open_low=True)
         dpi = float(dpi)
     check_number("max_cells", args["max_cells"], low=1)
-    args["seed"] = seed = _seed(args["seed"])
+    args["seed"] = seed = check_seed(args["seed"])
     return {
         "_shapes": shapes[keep],
         "_colours": [c for c, k in zip(colours, keep, strict=True) if k],
@@ -128,19 +130,6 @@ def _page_state(args: dict, shapes, color, alpha, shown=None) -> dict:
         "_max_cells": float(args["max_cells"]),
         "_seed": seed,
     }
-
-
-def _seed(seed) -> int:
-    if seed is None:
-        return random_seed()
-    if (
-        isinstance(seed, bool)
-        or not float(seed).is_integer()
-        or abs(seed) > INTEGER_MAX
-    ):
-        msg = f"seed must be a whole number between -{INTEGER_MAX} and {INTEGER_MAX}, not {seed!r}"
-        raise ValueError(msg)
-    return int(seed)
 
 
 @functools.lru_cache(maxsize=256)
@@ -774,7 +763,7 @@ class _Mapped(Settable, ScalarMappable):
 
 #: The arguments of :func:`paint_settings`.
 PAINT_SETTINGS = (
-    "by",
+    "merge",
     "blend",
     "pooling",
     "pooling_size",
@@ -791,14 +780,14 @@ class Paint(_PageArtist, _Mapped):
     """Watercolour fills of polygons, painted when drawn.
 
     Lengths are millimetres on the page. Each shape, or each group of shapes
-    with ``by="fill"``, is painted with its own noise.
+    with ``merge=True``, is painted with its own noise.
 
     :param shapes: polygons in data coordinates, or in those of
         ``transform``: shapely geometries, a GeoSeries or a GeoDataFrame
     :param color: one colour, or one per shape
     :param opacity: typical opacity, one value or one per shape
-    :param by: ``"feature"`` paints each shape on its own; ``"fill"`` paints
-        shapes of the same colour and opacity together
+    :param merge: paint shapes of the same colour and opacity together, as
+        one area; ``False`` paints each shape on its own
     :param blend: ``"over"`` lays paint over earlier paint; ``"multiply"``
         multiplies overlapping paint, like layers of transparent pigment
     :param monochrome: paint in greys of the same lightness
@@ -815,7 +804,9 @@ class Paint(_PageArtist, _Mapped):
         ``savefig()``
     :param max_cells: the most cells in one grid; ``dpi`` is lowered, with a
         warning, to stay within it
-    :param seed: an R integer seed, or ``None`` for a random one
+    :param seed: an ``int`` that fixes the noise, between -(2**31 - 1) and
+        2**31 - 1: the same seed paints the same layer, as it does in
+        ggwatercolor; or ``None`` for a random one
     :param kwargs: :class:`~matplotlib.artist.Artist` properties, such as
         ``zorder``, ``label`` or ``transform``. The transform places the
         shapes, as Matplotlib's artists are placed: the axes' data
@@ -842,7 +833,7 @@ class Paint(_PageArtist, _Mapped):
         color="#B9794F",
         opacity=0.5,
         *,
-        by: str = "feature",
+        merge: bool = False,
         blend: str = "over",
         monochrome: bool = False,
         pooling: float = 0.25,
@@ -875,7 +866,8 @@ class Paint(_PageArtist, _Mapped):
         opacities it paints; return the attributes they set."""
         settings = paint_settings(**{name: args[name] for name in PAINT_SETTINGS})
         return {
-            "_by": args["by"],
+            # The units of paint, as ggwatercolor names them.
+            "_by": "fill" if args["merge"] else "feature",
             "_blend": args["blend"],
             "_settings": settings,
             **_page_state(args, shapes, color, alpha, shown),
@@ -895,7 +887,7 @@ class Paint(_PageArtist, _Mapped):
             square,
             self._colours[0] if color is None else color,
             self._alphas[0] if opacity is None else opacity,
-            by="feature",
+            merge=False,
             blend="over",
             monochrome=self._monochrome,
             dpi=self._dpi,
@@ -921,7 +913,7 @@ class Paint(_PageArtist, _Mapped):
 
 def paint_settings(
     *,
-    by,
+    merge,
     blend,
     pooling,
     pooling_size,
@@ -933,9 +925,9 @@ def paint_settings(
     grain_size,
 ) -> dict:
     """Check the settings of paint, and return those of the noise as a dict."""
-    if by not in ("feature", "fill"):
-        msg = f"by must be 'feature' or 'fill', not {by!r}"
-        raise ValueError(msg)
+    if not isinstance(merge, (bool, np.bool_)):
+        msg = f"merge must be True or False, not {merge!r}"
+        raise TypeError(msg)
     if blend not in ("over", "multiply"):
         msg = f"blend must be 'over' or 'multiply', not {blend!r}"
         raise ValueError(msg)
@@ -1045,7 +1037,9 @@ class Wash(_PageArtist):
         ``savefig()``
     :param max_cells: the most cells in the grid; ``dpi`` is lowered, with a
         warning, to stay within it
-    :param seed: an R integer seed, or ``None`` for a random one
+    :param seed: an ``int`` that fixes the noise, between -(2**31 - 1) and
+        2**31 - 1: the same seed paints the same layer, as it does in
+        ggwatercolor; or ``None`` for a random one
     :param kwargs: :class:`~matplotlib.artist.Artist` properties, such as
         ``zorder``, ``label`` or ``transform``. The transform places the
         shapes, as Matplotlib's artists are placed: the axes' data
@@ -1292,7 +1286,9 @@ class Brush(_PageArtist, _Mapped):
         ``savefig()``
     :param max_cells: the most cells in a grid the size of the axes; ``dpi``
         is lowered, with a warning, to stay within it
-    :param seed: an R integer seed, or ``None`` for a random one
+    :param seed: an ``int`` that fixes the noise, between -(2**31 - 1) and
+        2**31 - 1: the same seed paints the same layer, as it does in
+        ggwatercolor; or ``None`` for a random one
     :param kwargs: :class:`~matplotlib.artist.Artist` properties, such as
         ``zorder``, ``label`` or ``transform``. The transform places the
         lines, as Matplotlib's artists are placed: the axes' data
@@ -1577,6 +1573,7 @@ def relim(ax, visible_only: bool = False) -> None:
 
     :param visible_only: count only visible artists
     """
+    check_axes(ax, "relim")
     ax.relim(visible_only=visible_only)
     for artist in ax.artists:
         if isinstance(artist, _PageArtist):
@@ -1817,6 +1814,16 @@ def _make_room(ax, changed: int) -> None:
         ax.autoscale(enable=None)
 
 
+def check_axes(ax, function: str) -> None:
+    """Refuse ``ax`` if it is not a Matplotlib Axes."""
+    if not isinstance(ax, Axes):
+        msg = (
+            f"{function}() takes the axes first: ax must be a Matplotlib Axes, "
+            f"such as one from plt.subplots(), not {type(ax).__name__}"
+        )
+        raise TypeError(msg)
+
+
 def _add(ax, artist: _Layer, keys: list[Painted] | None = None) -> _Layer:
     """Add ``artist`` to ``ax``, with a legend entry, or the entries ``keys``."""
     ax.add_artist(artist)
@@ -1915,6 +1922,7 @@ def fill(
         and greatest of ``c`` by default
     :param kwargs: the arguments of :class:`Paint`
     """
+    check_axes(ax, "fill")
     props = colour_mapping(c, color, shapes, cmap=cmap, norm=norm, vmin=vmin, vmax=vmax)
     if not props:
         props["color"] = _next_fill_colour(ax, color)
@@ -1932,6 +1940,7 @@ def wash(ax, shapes, color="#4E9DB5", opacity=0.75, **kwargs) -> Wash:
 
     Takes the arguments of :class:`Wash`.
     """
+    check_axes(ax, "wash")
     return _add(ax, Wash(shapes, color, opacity, **kwargs))
 
 
@@ -1964,6 +1973,7 @@ def brush(
     :param vmin, vmax: the values at the ends of the colormap
     :param kwargs: the arguments of :class:`Brush`
     """
+    check_axes(ax, "brush")
     props = colour_mapping(c, color, lines, cmap=cmap, norm=norm, vmin=vmin, vmax=vmax)
     if not props:
         props["color"] = _next_line_colour(ax, color)

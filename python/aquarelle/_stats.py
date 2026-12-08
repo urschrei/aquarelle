@@ -269,7 +269,7 @@ def fit_loess(
     except ImportError as e:
         msg = (
             "method='loess' needs scikit-misc: install aquarelle[smooth], "
-            "or use method='lm'"
+            "or use method='linear'"
         )
         raise ImportError(msg) from e
     x = np.asarray(x, dtype=np.float64)
@@ -303,4 +303,4 @@ def fit_loess(
     return Fit(at, fit, fit - half, fit + half)
 
 
-METHODS = {"lm": fit_lm, "loess": fit_loess}
+METHODS = {"linear": fit_lm, "loess": fit_loess}

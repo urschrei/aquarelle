@@ -10,7 +10,7 @@ Each key is painted with the layer's colour, opacity, settings and seed, as ggwa
 
 * fills, bars, areas and densities: a swatch, inset from the key's edges; each labelled area of a stack has its own
 * points: a disc of the points' size
-* smooths: a stroke across the key, over a swatch of the band if the layer was asked for one (``se=True``)
+* smooths: a stroke across the key, over a swatch of the band if the layer was asked for one (a ``ci``, or ``key_band=True``)
 * brush strokes and lines: a short stroke, with a taper of at most 1 mm
 * washes: a flat rectangle
 
@@ -34,7 +34,7 @@ Hachures have no key.
    aquarelle.wash(ax, [shapely.box(3, 0, 4, 1)], label="wash", seed=1)
    aquarelle.fill(ax, [shapely.box(3, 0, 4, 1)], color="#D9B25A", label="fill", seed=1)
    aquarelle.scatter(ax, x, y, label="points", seed=1)
-   aquarelle.smooth(ax, x, y, method="lm", label="smooth", seed=1)
+   aquarelle.smooth(ax, x, y, method="linear", label="smooth", seed=1)
    aquarelle.brush(ax, np.array([[0, 4], [1.5, 4.5]]), label="brush", seed=1)
    ax.legend(loc="center left", bbox_to_anchor=(1, 0.5))
 

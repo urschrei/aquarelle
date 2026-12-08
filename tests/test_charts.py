@@ -1,5 +1,6 @@
 """Behaviour of the chart functions and legend keys."""
 
+import inspect
 import io
 import pickle
 import sys
@@ -30,6 +31,54 @@ def _close():
 @pytest.fixture
 def ax():
     return plt.subplots(figsize=(3, 2.5), dpi=60)[1]
+
+
+#: The public functions that take the axes first.
+TAKE_AXES = sorted(
+    name
+    for name in aq.__all__
+    if inspect.isfunction(getattr(aq, name))
+    and next(iter(inspect.signature(getattr(aq, name)).parameters)) == "ax"
+)
+
+
+def test_every_function_that_paints_on_axes_takes_them_first():
+    assert TAKE_AXES == sorted(
+        [
+            *("bar", "barh", "brush", "contourf", "density", "fill"),
+            *("fill_between", "fill_betweenx", "hachure", "hist", "line"),
+            *("relim", "scatter", "smooth", "stackplot", "wash"),
+        ]
+    )
+
+
+@pytest.mark.parametrize("name", TAKE_AXES)
+@pytest.mark.parametrize(
+    ("wrong", "kind"),
+    [
+        (None, "NoneType"),
+        (np.array([None, None]), "ndarray"),
+        ([shapely.box(0, 0, 1, 1)], "list"),
+    ],
+)
+def test_a_function_refuses_what_is_not_axes(name, wrong, kind):
+    function = getattr(aq, name)
+    required = [
+        p
+        for p in inspect.signature(function).parameters.values()
+        if p.kind is p.POSITIONAL_OR_KEYWORD and p.default is p.empty
+    ]
+    rest = [None] * (len(required) - 1)
+    with pytest.raises(
+        TypeError, match=rf"^{name}\(\) takes the axes first.*not {kind}$"
+    ):
+        function(wrong, *rest)
+
+
+def test_a_function_takes_any_kind_of_axes():
+    polar = plt.figure().add_subplot(projection="polar")
+    aq.line(polar, [0, 1, 2], [1, 2, 1], seed=1)
+    aq.relim(polar)
 
 
 def render(fig):
@@ -444,10 +493,10 @@ def test_hist_draws_without_warnings(ax):
     assert render(ax.figure)[..., :3].min() < 0.9
 
 
-@pytest.mark.parametrize(("scale", "total"), [("density", 1), ("count", 200)])
-def test_density_areas_integrate_to_their_scale(ax, scale, total):
+@pytest.mark.parametrize(("stat", "total"), [("density", 1), ("count", 200)])
+def test_density_areas_integrate_to_their_stat(ax, stat, total):
     x = np.random.default_rng(0).normal(size=200)
-    area = aq.density(ax, x, scale=scale, gridsize=2048)
+    area = aq.density(ax, x, stat=stat, gridsize=2048)
     # Three bandwidths past the values hold nearly all of the density.
     assert area._shapes[0].area == pytest.approx(total, rel=1e-3)
 
@@ -470,7 +519,7 @@ def test_density_is_scipys_as_seaborn_takes_it(ax):
 
 def test_scaled_density_peaks_at_one(ax):
     x = np.random.default_rng(1).gamma(2, size=100)
-    area = aq.density(ax, x, scale="scaled", orientation="horizontal", cut=0)
+    area = aq.density(ax, x, stat="scaled", orientation="horizontal", cut=0)
     x0, y0, x1, y1 = area._shapes[0].bounds
     assert (x0, x1) == (0, pytest.approx(1))
     assert (y0, y1) == pytest.approx((x.min(), x.max()))
@@ -487,7 +536,7 @@ def test_scaled_density_peaks_at_one(ax):
         ({"x": X, "weights": [1, 1, 1, 1, 1, np.nan]}, ValueError, "finite"),
         ({"x": X, "weights": [1, 1, 1, 1, 1, -1]}, ValueError, "negative"),
         ({"x": X, "weights": np.zeros(6)}, ValueError, "all be zero"),
-        ({"x": X, "scale": "area"}, ValueError, "scale must be"),
+        ({"x": X, "stat": "area"}, ValueError, "stat must be"),
         ({"x": X, "bw_method": "sj"}, ValueError, "bw_method must be"),
         ({"x": X, "bw_adjust": 0}, ValueError, "positive"),
         ({"x": X, "cut": -1}, ValueError, "at least 0"),
@@ -534,10 +583,10 @@ def test_scatter_takes_sizes_and_colours_from_columns(ax):
 
 
 def test_smooth_lm_band_holds_the_line(ax):
-    smooth = aq.smooth(ax, X, Y, method="lm", level=0.9)
+    smooth = aq.smooth(ax, X, Y, method="linear", ci=90)
     band, stroke = smooth._shapes
     assert band.covers(stroke)
-    assert not aq.smooth(ax, X, Y, method="lm", se=False)._has_band
+    assert not aq.smooth(ax, X, Y, method="linear", ci=None)._has_band
 
 
 def test_smooth_is_evaluated_at_n_points_on_any_x(ax):
@@ -555,18 +604,20 @@ def test_smooth_of_one_distinct_x_is_refused(ax):
 
 def test_lm_of_x_that_barely_varies_is_the_mean(ax):
     # R's pivoting drops the slope.
-    smooth = aq.smooth(ax, np.full(6, 3.0) + np.arange(6) * 1e-12, Y, method="lm")
+    smooth = aq.smooth(ax, np.full(6, 3.0) + np.arange(6) * 1e-12, Y, method="linear")
     line = shapely.get_coordinates(smooth._shapes[-1])
     np.testing.assert_allclose(line[:, 1], Y.mean())
 
 
 def test_smooth_key_shows_the_band_it_was_asked_for(ax):
-    # Two points: an lm line with no band, but se = True, so the key has one.
-    smooth = aq.smooth(ax, [1.0, 2.0], [1.0, 2.0], method="lm", label="fit")
+    # Two points: a line with no band, but a ci, so the key has one.
+    smooth = aq.smooth(ax, [1.0, 2.0], [1.0, 2.0], method="linear", label="fit")
     assert not smooth._has_band
     key = smooth._legend_key(10, 5)
     assert key._has_band
-    assert not aq.smooth(ax, X, Y, method="lm", se=False)._legend_key(10, 5)._has_band
+    assert (
+        not aq.smooth(ax, X, Y, method="linear", ci=None)._legend_key(10, 5)._has_band
+    )
 
 
 def test_loess_without_scikit_misc_says_what_to_do(ax, monkeypatch):
@@ -579,15 +630,16 @@ def test_loess_without_scikit_misc_says_what_to_do(ax, monkeypatch):
     ("kwargs", "error", "match"),
     [
         ({"method": "gam"}, ValueError, "method"),
-        ({"level": 1.0}, ValueError, "between 0 and 1"),
-        ({"level": 0}, ValueError, "between 0 and 1"),
+        ({"ci": 100}, ValueError, "between 0 and 100"),
+        ({"ci": 0}, ValueError, "between 0 and 100"),
+        ({"ci": True}, ValueError, "between 0 and 100"),
         ({"n": 0}, ValueError, "at least 1"),
         ({"n": 2.5}, TypeError, "whole number"),
     ],
 )
 def test_smooth_refuses_bad_input(ax, kwargs, error, match):
     with pytest.raises(error, match=match):
-        aq.smooth(ax, X, Y, **{"method": "lm", **kwargs})
+        aq.smooth(ax, X, Y, **{"method": "linear", **kwargs})
 
 
 def test_loess_refuses_a_span_too_small_to_fit(ax):
@@ -608,7 +660,7 @@ def test_loess_warns_and_leaves_out_a_band_it_cannot_estimate(ax):
 def test_legends_find_labelled_paint(ax):
     aq.bar(ax, [1, 2], [1, 2], label="bars", seed=1)
     aq.scatter(ax, X, Y, label="dots", seed=2)
-    aq.smooth(ax, X, Y, method="lm", label="fit", seed=3)
+    aq.smooth(ax, X, Y, method="linear", label="fit", seed=3)
     aq.line(ax, X, Y, label="line", seed=4)
     aq.wash(ax, [shapely.box(0, 0, 1, 1)], label="wash", seed=5)
     aq.fill(ax, [shapely.box(0, 0, 1, 1)], seed=6)
@@ -662,7 +714,7 @@ def test_paint_off_the_scale_is_dropped(ax, scale):
     aq.bar(ax, [1, 2, 3], [0.0, 0.5, 0.9], seed=1)
     aq.fill_between(ax, [0.1, 0.5, 0.9], [0.2, 0.6, 0.8], 0, seed=1)
     aq.scatter(ax, [1, 2], [0, 0.5], seed=1)
-    aq.smooth(ax, X / 10, Y / 10, method="lm", seed=1)
+    aq.smooth(ax, X / 10, Y / 10, method="linear", seed=1)
     ax.set_yscale(**scale)
     render(ax.figure)
 
@@ -711,7 +763,7 @@ def test_strokes_far_off_the_panel_are_cut_away(ax):
 def test_charts_are_placed_by_their_transform(ax):
     double = Affine2D().scale(2) + ax.transData
     dots = aq.scatter(ax, X, Y, seed=1, transform=double)
-    aq.smooth(ax, X, Y, method="lm", seed=1, transform=double)
+    aq.smooth(ax, X, Y, method="linear", seed=1, transform=double)
     assert ax.dataLim.x0 == pytest.approx(2 * X.min())
     assert ax.dataLim.y1 >= 2 * Y.max()
     assert dots.get_datalim(ax.transData).bounds == pytest.approx(

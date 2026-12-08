@@ -37,7 +37,7 @@ Map a column to colours with a dictionary:
    counties.boundary.plot(ax=ax, color="#5E4A36", linewidth=0.3)
    ax.set_axis_off()
 
-Each county is painted on its own, so the paint gathers along every border. ``by="fill"`` paints the counties of each colour as one area: see :doc:`paint-settings`.
+Each county is painted on its own, so the paint gathers along every border. ``merge=True`` paints the counties of each colour as one area: see :doc:`paint-settings`.
 
 Colour shapes by value
 ----------------------
@@ -79,7 +79,7 @@ By default, later shapes are painted over earlier ones. ``blend="multiply"`` mul
 
    fig, axs = plt.subplots(1, 2, figsize=(7, 4.5), layout="compressed")
    for ax, blend in zip(axs, ["over", "multiply"]):
-       aquarelle.fill(ax, counties, color="#D9B25A", opacity=0.3, by="fill", seed=3)
+       aquarelle.fill(ax, counties, color="#D9B25A", opacity=0.3, merge=True, seed=3)
        aquarelle.fill(ax, reach, color="#4E9DB5", opacity=0.5, blend=blend, seed=3)
        counties.boundary.plot(ax=ax, color="#5E4A36", linewidth=0.3)
        ax.set_title(f'blend="{blend}"')

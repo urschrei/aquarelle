@@ -9,11 +9,12 @@ import numpy as np
 from cycler import cycler
 from matplotlib.artist import Artist, allow_rasterization
 from matplotlib.colors import to_hex, to_rgb
+from matplotlib.figure import FigureBase
 from matplotlib.image import BboxImage
 
 from aquarelle._colour import colour_bytes, r_bytes
 from aquarelle._noise import grain_field
-from aquarelle._paint import check_number, clamp, session
+from aquarelle._paint import check_number, check_seed, clamp, session
 from aquarelle._properties import Settable, arguments
 from aquarelle._raster import MAX_CELLS, MM_PER_INCH, capped_dpi
 
@@ -59,11 +60,13 @@ def paper_raster(
 class Paper(Settable, Artist):
     """Textured paper behind a figure, drawn at the figure's size.
 
-    :param colour: a paper name (``"neutral"`` or ``"warm"``) or a colour
+    :param color: a paper name (``"neutral"`` or ``"warm"``) or a colour
     :param texture: strength of the texture, from 0 (flat) to 1
     :param grain_size: feature size of the texture, in mm
     :param dpi: cells per inch of the texture
-    :param seed: an R integer seed
+    :param seed: an ``int`` that fixes the noise, between -(2**31 - 1) and
+        2**31 - 1: the same seed paints the same layer, as it does in
+        ggwatercolor; or ``None`` for a random one
     """
 
     zorder = -1
@@ -72,12 +75,12 @@ class Paper(Settable, Artist):
 
     def __init__(
         self,
-        colour: str = "neutral",
+        color: str = "neutral",
         *,
         texture: float = 0.05,
         grain_size: float = 0.35,
         dpi: float = 200,
-        seed: int = 1,
+        seed: int | None = 1,
         **kwargs,
     ) -> None:
         args = arguments(locals())
@@ -87,30 +90,31 @@ class Paper(Settable, Artist):
         self._internal_update(kwargs)
 
     def _check(self, args: dict) -> dict:
+        args["seed"] = seed = check_seed(args["seed"])
         check_number("texture", args["texture"], high=1)
         check_number("grain_size", args["grain_size"], open_low=True)
         check_number("dpi", args["dpi"], open_low=True)
         return {
-            "_colour": to_hex(to_rgb(paper_colour(args["colour"]))),
+            "_colour": to_hex(to_rgb(paper_colour(args["color"]))),
             "_texture": args["texture"],
             "_grain_size": args["grain_size"],
             "_dpi": args["dpi"],
-            "_seed": args["seed"],
+            "_seed": seed,
         }
 
     def _changed(self, changed: set[str]) -> None:
         self._cache = (None, None)
 
-    def set_color(self, colour) -> None:
-        """Set the paper's colour, the constructor's ``colour``: a paper
-        name (``"neutral"`` or ``"warm"``) or a colour. :func:`add_paper`
-        also gives the figure's background the paper's colour; change that
-        with ``fig.set_facecolor()``."""
-        self._configure({"colour": colour})
+    def set_color(self, color) -> None:
+        """Set the paper's colour: a paper name (``"neutral"`` or
+        ``"warm"``) or a colour. :func:`add_paper` also gives the figure's
+        background the paper's colour; change that with
+        ``fig.set_facecolor()``."""
+        self._configure({"color": color})
 
     def get_color(self) -> str:
-        """Return the paper's colour, the constructor's ``colour``."""
-        return self._args["colour"]
+        """Return the paper's colour, a paper name or a colour."""
+        return self._args["color"]
 
     @allow_rasterization
     def draw(self, renderer) -> None:
@@ -180,9 +184,20 @@ def paper_style(paper: str = "neutral", ink: str = INK, base_size: float = 11) -
     }
 
 
-def add_paper(figure, colour: str = "neutral", **kwargs) -> Paper:
+def check_figure(figure) -> None:
+    """Refuse ``figure`` if it is not a Matplotlib Figure or SubFigure."""
+    if not isinstance(figure, FigureBase):
+        msg = (
+            "add_paper() takes the figure first: figure must be a Matplotlib "
+            f"Figure, such as one from plt.figure(), not {type(figure).__name__}"
+        )
+        raise TypeError(msg)
+
+
+def add_paper(figure, color: str = "neutral", **kwargs) -> Paper:
     """Lay textured paper behind ``figure``. Takes the arguments of :class:`Paper`."""
-    paper = Paper(colour, **kwargs)
+    check_figure(figure)
+    paper = Paper(color, **kwargs)
     figure.add_artist(paper)
     figure.patch.set_facecolor(paper._colour)
     return paper

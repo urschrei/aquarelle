@@ -24,7 +24,7 @@ Here both maps are painted alike, and the second is then changed:
    fig, axs = plt.subplots(1, 2, figsize=(7, 4.5), layout="compressed")
    layers = [aquarelle.fill(ax, counties, color="#D9B25A", seed=1) for ax in axs]
    layers[1].set_color(counties["province"].map(provinces))
-   layers[1].set_by("fill")
+   layers[1].set_merge(True)
    layers[1].set_wobble(0.8)
    for ax, title in zip(axs, ["As painted", "Changed"]):
        ax.set_title(title)

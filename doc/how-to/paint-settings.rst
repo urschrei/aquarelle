@@ -63,11 +63,11 @@ The same settings work on a map:
    }
    fig, axs = plt.subplots(1, 3, figsize=(7, 3.6), layout="compressed")
    for ax, (title, look) in zip(axs, looks.items()):
-       aquarelle.fill(ax, counties, color=colours, by="fill", seed=1, **look)
+       aquarelle.fill(ax, counties, color=colours, merge=True, seed=1, **look)
        ax.set(title=title, aspect="equal")
        ax.set_axis_off()
 
 Paint shapes of a colour together
 ---------------------------------
 
-By default, each shape is painted on its own, with noise of its own, and the paint gathers at every edge. ``by="fill"`` paints the shapes of each colour and opacity as one area, so that, above, each province is one wash of colour across its counties. Use it, too, for thousands of points: one painted area is faster than thousands.
+By default, each shape is painted on its own, with noise of its own, and the paint gathers at every edge. ``merge=True`` paints the shapes of each colour and opacity as one area, so that, above, each province is one wash of colour across its counties. Use it, too, for thousands of points: one painted area is faster than thousands.

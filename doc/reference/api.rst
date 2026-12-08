@@ -16,7 +16,7 @@ Paint and washes
 
 .. autoclass:: aquarelle.Paint
    :members: set_shapes, get_shapes, set_color, get_color, set_array, get_array, set_opacity,
-      get_opacity, set_by, get_by, set_blend, get_blend, set_pooling,
+      get_opacity, set_merge, get_merge, set_blend, get_blend, set_pooling,
       get_pooling, set_pooling_size, get_pooling_size, set_rim, get_rim,
       set_rim_width, get_rim_width, set_wobble, get_wobble, set_wobble_size,
       get_wobble_size, set_granulation, get_granulation, set_grain_size,
@@ -67,7 +67,7 @@ Each chart function takes the axes first, then positions as arrays, Series or co
 
 .. autoclass:: aquarelle.ContourPaint
    :members: levels, extend, cmap, norm, legend_elements, set_color, get_color,
-      set_opacity, get_opacity, set_by, get_by, set_blend, get_blend,
+      set_opacity, get_opacity, set_merge, get_merge, set_blend, get_blend,
       set_pooling, get_pooling, set_pooling_size, get_pooling_size, set_rim,
       get_rim, set_rim_width, get_rim_width, set_wobble, get_wobble,
       set_wobble_size, get_wobble_size, set_granulation, get_granulation,
@@ -86,7 +86,7 @@ Each chart function takes the axes first, then positions as arrays, Series or co
 
 .. autoclass:: aquarelle.Dots
    :members: set_offsets, get_offsets, set_color, get_color, set_array, get_array, set_opacity,
-      get_opacity, set_size, get_size, set_by, get_by, set_blend, get_blend,
+      get_opacity, set_size, get_size, set_merge, get_merge, set_blend, get_blend,
       set_pooling, get_pooling, set_pooling_size, get_pooling_size, set_rim,
       get_rim, set_rim_width, get_rim_width, set_wobble, get_wobble,
       set_wobble_size, get_wobble_size, set_granulation, get_granulation,
@@ -95,8 +95,9 @@ Each chart function takes the axes first, then positions as arrays, Series or co
 
 .. autoclass:: aquarelle.Smooth
    :members: set_line, get_line, set_band, get_band, set_color, get_color,
-      set_opacity, get_opacity, set_stroke_opacity, get_stroke_opacity, set_width,
-      get_width, set_fill, get_fill, set_se, get_se, set_blend, get_blend,
+      set_opacity, get_opacity, set_width, get_width, set_band_color,
+      get_band_color, set_band_opacity, get_band_opacity, set_key_band,
+      get_key_band, set_blend, get_blend,
       set_pooling, get_pooling, set_pooling_size, get_pooling_size, set_rim,
       get_rim, set_rim_width, get_rim_width, set_wobble, get_wobble,
       set_wobble_size, get_wobble_size, set_granulation, get_granulation,

@@ -76,7 +76,7 @@ def test_strokes_match_r(r, meta, opacity_close):
         join_style="round",
     )
     settings = paint_settings(
-        by="feature",
+        merge=False,
         blend="over",
         pooling=0.25,
         pooling_size=12,
@@ -128,7 +128,7 @@ def test_smooth_stroke_matches_r(r, meta, opacity_close):
         np.array(k["paths"][0]) * panel,
         None,
         k["fill"][0],
-        stroke_opacity=k["alpha"][0],
+        k["alpha"][0],
         width=k["width"][0],
         seed=k["seed"],
         dpi=k["dpi"],
@@ -149,7 +149,12 @@ def test_point_key_matches_r(r, meta, opacity_close):
 def test_smooth_key_matches_r(r, meta, opacity_close):
     key_mm = tuple(meta["key_mm"])
     layer = Smooth(
-        [[0, 0], [1, 1]], shapely.box(0, 0, 1, 1), "#4E9DB5", 0.3, seed=7, dpi=300
+        [[0, 0], [1, 1]],
+        shapely.box(0, 0, 1, 1),
+        "#4E9DB5",
+        band_opacity=0.3,
+        seed=7,
+        dpi=300,
     )
     images = painted(layer._legend_key(*key_mm), key_mm)
     assert_images_match(

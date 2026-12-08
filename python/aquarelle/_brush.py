@@ -181,7 +181,9 @@ def brush_alpha(
     :param wobble_size: feature size of the strays
     :param granulation: strength of the grain; 0 is none
     :param grain_size: feature size of the grain
-    :param seed: an R integer seed, or ``None`` for a random one
+    :param seed: an ``int`` that fixes the noise, between -(2**31 - 1) and
+        2**31 - 1: the same seed paints the same layer, as it does in
+        ggwatercolor; or ``None`` for a random one
     :returns: the stroke, or ``None`` if the path has no length
     """
     check_number("width", width, open_low=True)
