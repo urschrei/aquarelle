@@ -273,6 +273,35 @@ def test_shape_wash_respects_its_bounds(pair, seed, direction):
         np.testing.assert_array_equal(a, np.maximum(out, inner))
 
 
+@given(mask_pairs, r_int, st.floats(0.5, 6))
+def test_a_tucked_wash_runs_only_under_its_own_shape(pair, seed, tuck):
+    mask, other = pair
+    other &= ~mask
+    blocked = mask | other
+    kwargs = {"blocked": blocked, "width": 4, "grain_size": 0.5, "seed": seed}
+    a = shape_wash_alpha(mask, tuck=tuck, **kwargs)
+    edge = shape_wash_alpha(mask, **kwargs)
+    # Outside the shapes the wash is unchanged; under the other shape and
+    # deep under its own, there is none.
+    np.testing.assert_array_equal(a[~blocked], edge[~blocked])
+    assert np.all(a[other] == 0)
+    assert np.all(a[mask & (distance_field(~blocked) >= tuck)] == 0)
+    assert np.all((a >= 0) & (a <= 1))
+
+
+def test_a_tucked_wash_fills_the_edge_of_its_shape():
+    mask = np.zeros((12, 12), dtype=bool)
+    mask[3:9, 3:9] = True
+    kwargs = {"width": 4, "roughness": 0, "granulation": 0, "seed": 1}
+    a = shape_wash_alpha(mask, tuck=2.5, **kwargs)
+    # The edge cells and the ones beside them, but not the middle.
+    assert np.all(a[3, 3:9] > 0)
+    assert np.all(a[4, 4:8] > 0)
+    assert np.all(a[5:7, 5:7] == 0)
+    assert a[4, 5] < a[3, 5]
+    np.testing.assert_array_equal(shape_wash_alpha(mask, tuck=0, **kwargs)[mask], 0)
+
+
 @given(
     arrays(
         float,

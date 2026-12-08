@@ -121,7 +121,7 @@ Here is the island of Ireland, from the heights that come with aquarelle, with i
    settings = [{}, {"exaggeration": "auto", "smoothing": 1, "min_slope": 10}]
    fig, axs = plt.subplots(1, 2, figsize=(7, 4.5), layout="compressed")
    for ax, setting in zip(axs, settings):
-       aquarelle.wash(ax, island, width=3, seed=2)
+       aquarelle.wash(ax, island, width=3, tuck=0, seed=2)
        aquarelle.hachure(ax, ireland_elevation(), crs="EPSG:2157", light=315, mask=lakes, seed=2, **setting)
        aquarelle.fill(ax, lakes, color="#4E9DB5", opacity=0.7, seed=2)
        coast.plot(ax=ax, color="#5E4A36", linewidth=0.3)

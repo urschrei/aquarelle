@@ -9,7 +9,7 @@ import numpy as np
 
 from aquarelle._noise import grain_field, reach_field
 from aquarelle._paint import check_mask, check_number, clamp, session
-from aquarelle._raster import Frame, distance_field, rasterise
+from aquarelle._raster import Frame, distance_field, distance_fields, rasterise
 
 DIRECTIONS = ("out", "in", "both")
 
@@ -70,6 +70,7 @@ def shape_wash_alpha(
     blocked: np.ndarray | None = None,
     dry: np.ndarray | None = None,
     direction: str = "out",
+    tuck: float = 0.0,
     **kwargs,
 ) -> np.ndarray:
     """Return the opacity of a wash around a rasterised shape.
@@ -78,24 +79,40 @@ def shape_wash_alpha(
     :param dry: land outside the shape; an inward wash is not painted along
         an edge the shape shares with it
     :param direction: ``"out"`` (outside the shape), ``"in"`` or ``"both"``
+    :param tuck: distance an outward wash runs on under the shape, fading
+        out, from the nearest cell that is not blocked; 0 stops it at the
+        shape's edge, as ggwatercolor does
     :param kwargs: passed to :func:`wash_alpha`
     """
     mask = check_mask(mask)
     if direction not in DIRECTIONS:
         msg = f"direction must be one of {DIRECTIONS}, not {direction!r}"
         raise ValueError(msg)
+    check_number("tuck", tuck)
     blocked = mask if blocked is None else check_mask(blocked)
     land = mask if dry is None else mask | check_mask(dry)
     if direction == "out":
-        return _outer(mask, blocked, **kwargs)
+        return _outer(mask, blocked, tuck, **kwargs)
     if direction == "in":
         return _inner(mask, land, **kwargs)
-    return np.maximum(_outer(mask, blocked, **kwargs), _inner(mask, land, **kwargs))
+    return np.maximum(
+        _outer(mask, blocked, tuck, **kwargs), _inner(mask, land, **kwargs)
+    )
 
 
-def _outer(mask: np.ndarray, blocked: np.ndarray, **kwargs) -> np.ndarray:
-    alpha = wash_alpha(distance_field(mask), **kwargs)
-    alpha[blocked] = 0
+def _outer(mask: np.ndarray, blocked: np.ndarray, tuck: float, **kwargs) -> np.ndarray:
+    if tuck == 0:
+        alpha = wash_alpha(distance_field(mask), **kwargs)
+        alpha[blocked] = 0
+        return alpha
+    # The distance to the shape is 0 under it, so the wash keeps the
+    # strength it has at the edge, and fades out over the tuck. The fade
+    # starts at the open cells, so the wash does not run under the shape
+    # along an edge it shares with other shapes or with the mask.
+    near, open_ = distance_fields([mask, ~blocked])
+    alpha = wash_alpha(near, **kwargs)
+    alpha[blocked & ~mask] = 0
+    alpha[mask] *= np.clip(1 - open_[mask] / tuck, 0, 1)
     return alpha
 
 

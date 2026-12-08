@@ -25,7 +25,7 @@ Maps here turn the axes off with ``ax.set_axis_off()`` and draw the outlines thi
 Wash the sea along a coast
 --------------------------
 
-Draw the wash first, so that the paint of the land sits on top. No wash is painted over its own shapes:
+Draw the wash first, so that the paint of the land sits on top. The wash runs on under its own shapes for ``tuck`` millimetres, 0.3 by default, and fades out there, so that where the paint of the land strays inside the coast, the wash shows and the paper does not:
 
 .. plot::
    :context: close-figs
@@ -87,7 +87,7 @@ An inward wash doesn't run along an edge that a shape shares with the mask.
 Change the wash
 ---------------
 
-``width`` sets how far the wash reaches, ``roughness`` how much that reach varies along the edge, from 0 (an even band) to 1, and ``granulation`` the grain of the pigment. ``fade`` above 1 keeps the pigment near the edge. The panels share their limits, so the island is drawn at one scale in each, and ``fig.subplots_adjust()`` places them, so the room is the reach of the widest wash:
+``width`` sets how far the wash reaches, ``roughness`` how much that reach varies along the edge, from 0 (an even band) to 1, and ``granulation`` the grain of the pigment. ``fade`` above 1 keeps the pigment near the edge. These washes have no paint over the island, so ``tuck=0`` stops them at the coast. The panels share their limits, so the island is drawn at one scale in each, and ``fig.subplots_adjust()`` places them, so the room is the reach of the widest wash:
 
 .. plot::
    :context: close-figs
@@ -104,7 +104,7 @@ Change the wash
    fig, axs = plt.subplots(1, 4, figsize=(7, 2.3), sharex=True, sharey=True)
    fig.subplots_adjust(left=0, right=1, bottom=0, top=0.9, wspace=0)
    for ax, setting in zip(axs, settings):
-       aquarelle.wash(ax, island, seed=4, **setting)
+       aquarelle.wash(ax, island, tuck=0, seed=4, **setting)
        coast.plot(ax=ax, color="#5E4A36", linewidth=0.3)
        ax.set_title(", ".join(f"{k}={v}" for k, v in setting.items()), fontsize=6)
        ax.set_axis_off()

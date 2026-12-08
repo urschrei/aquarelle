@@ -79,6 +79,8 @@ def test_wash_images_match_r(page, r, meta, assert_images_match):
         ["#4E9DB5", "#D9B25A"],
         [0.75, 0.6],
         mask=shapes[2:],
+        # ggwatercolor stops the wash at the shapes' edges.
+        tuck=0,
         **k,
     )
     images = artist._images(panel, shapes[:2], shapes[2:])
