@@ -102,9 +102,6 @@ minversion = "9.0"
 addopts = ["--import-mode=importlib"]
 testpaths = ["tests"]
 
-[tool.ruff]
-extend-exclude = ["docs/_build"]
-
 [tool.ruff.lint]
 select = ["F", "E", "W", "N", "D4", "UP", "PL", "TRY", "PERF", "FURB", "RUF", "S", "NPY"]
 ignore = ["E501", "PLR0913", "PLR0917", "PLR2004", "D400", "D415"]

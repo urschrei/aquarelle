@@ -93,5 +93,38 @@ def lengths(ax, values, starts, converted_starts, axis: str) -> np.ndarray:
     convert = ax.convert_xunits if axis == "x" else ax.convert_yunits
     if not which.have_units():
         which.update_units(values)
-    converted = ax._convert_dx(values, starts, np.asarray(converted_starts), convert)
+    converted = _converted_lengths(
+        values, starts, np.asarray(converted_starts), convert
+    )
     return np.asarray(converted, dtype=np.float64).reshape(-1)
+
+
+def _first_finite(values):
+    """Return the first of ``values`` that is not None, NaN or NaT, or None."""
+    for value in values:
+        if value is None:
+            continue
+        try:
+            if not np.isscalar(value) or np.isfinite(value):
+                return value
+        except TypeError:
+            # Such as a datetime, which has no NaN.
+            return value
+    return None
+
+
+def _converted_lengths(values, starts, converted_starts: np.ndarray, convert):
+    """Return lengths that have units, from starts that have units, in the
+    axis' units, as Matplotlib's ``bar`` converts them: the converted end
+    less the converted start where a length adds to a start, as a
+    timedelta to a date; else the length, converted."""
+    if converted_starts.size == 0:
+        return convert(values)
+    try:
+        start = _first_finite(np.atleast_1d(starts))
+        converted = _first_finite(converted_starts)
+        if np.iterable(values):
+            return [convert(start + v) - converted for v in values]
+        return convert(start + values) - converted
+    except (ValueError, TypeError, AttributeError):
+        return convert(values)

@@ -458,16 +458,36 @@ def _datasets(values, data, name: str) -> list[np.ndarray]:
     column; or a column of ``data``."""
     if isinstance(values, str):
         return [column(values, data, name)]
+    if hasattr(values, "to_numpy"):
+        # A pandas or polars Series or DataFrame.
+        values = values.to_numpy()
     if np.isscalar(values):
         values = [values]
-    return [np.asarray(v) for v in cbook._reshape_2D(values, name)]
+    if isinstance(values, np.ndarray) and values.dtype != object:
+        if values.ndim > 2:
+            msg = f"{name} must have 2 or fewer dimensions"
+            raise ValueError(msg)
+        if values.ndim == 2 and values.size:
+            return [np.asarray(c) for c in values.T]
+        return [values.reshape(-1)]
+    items = list(values)
+    if all(isinstance(v, str) or np.ndim(v) == 0 for v in items):
+        return [np.asarray(items).reshape(-1)]
+    datasets = []
+    for item in items:
+        dataset = np.asarray(item.to_numpy() if hasattr(item, "to_numpy") else item)
+        if dataset.ndim > 1:
+            msg = f"{name} must have 2 or fewer dimensions"
+            raise ValueError(msg)
+        datasets.append(dataset.reshape(-1))
+    return datasets
 
 
 def _hist_colours(ax, color, k: int) -> list:
     """Return a colour for each of ``k`` datasets, as Matplotlib's ``hist``
     takes them: the axes' next colours by default."""
     if color is None:
-        return [ax._get_lines.get_next_color() for _ in range(k)]
+        return [_next_line_colour(ax, None) for _ in range(k)]
     colours = [color] * k if is_color_like(color) else list(color)
     if len(colours) != k:
         msg = f"color must be one colour or one per dataset ({k}), not {len(colours)}"

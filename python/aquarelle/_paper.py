@@ -88,7 +88,7 @@ class Paper(Settable, Artist):
         super().__init__()
         self._cache: tuple[object, np.ndarray | None] = (None, None)
         self._apply(args)
-        self._internal_update(kwargs)
+        self.set(**kwargs)
 
     def _check(self, args: dict) -> dict:
         args["seed"] = seed = check_seed(args["seed"])

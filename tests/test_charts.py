@@ -460,6 +460,33 @@ def test_hist_takes_dates_and_a_dataset_per_column(ax):
 
 
 @pytest.mark.parametrize(
+    "x",
+    [
+        [np.arange(3.0), np.arange(5.0)],
+        [[1, 2], [3, 4, 5]],
+        [1, [2, 3]],
+        np.array([np.arange(2.0), np.arange(3.0)], dtype=object),
+    ],
+    ids=["arrays", "lists", "mixed", "object array"],
+)
+def test_hist_splits_datasets_as_matplotlib(x):
+    n, bins, _ = aq.hist(plt.subplots()[1], x, bins=3)
+    want_n, want_bins, _ = plt.subplots()[1].hist(x, bins=3)
+    np.testing.assert_allclose(n, want_n)
+    np.testing.assert_allclose(bins, want_bins)
+
+
+def test_hist_splits_frames_and_series_as_matplotlib():
+    pd = pytest.importorskip("pandas")
+    for x in (
+        pd.DataFrame({"a": [1.0, 2, 4], "b": [3.0, 4, 6]}),
+        [pd.Series([1.0, 2]), pd.Series([2.0, 3, 5])],
+    ):
+        n, _, _ = aq.hist(plt.subplots()[1], x, bins=3)
+        np.testing.assert_allclose(n, plt.subplots()[1].hist(x, bins=3)[0])
+
+
+@pytest.mark.parametrize(
     ("kwargs", "error", "match"),
     [
         ({"histtype": "line"}, ValueError, "histtype must be"),

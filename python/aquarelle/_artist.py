@@ -512,7 +512,7 @@ class _PageArtist(Settable, Artist):
         # The bounds the axes' limits were fitted to, and along which axes.
         self._fitted: tuple[Bbox, tuple[bool, bool]] | None = None
         self._apply(args)
-        self._internal_update(kwargs)
+        self.set(**kwargs)
 
     def __getstate__(self) -> dict:
         # Painted images are not pickled; they are painted again when drawn.
@@ -734,6 +734,13 @@ class _Mapped(Settable, ScalarMappable):
     def get_array(self) -> np.ma.MaskedArray | None:
         """Return the values the shapes' colours are mapped from, or ``None``."""
         return self._A
+
+    def get_clim(self):
+        """Return the values mapped to the ends of the colormap."""
+        # Matplotlib 3.12.0.dev reads a colorizer property here that only
+        # ColorizingArtist has, so a ScalarMappable cannot. Remove this
+        # when a release corrects it.
+        return self.norm.vmin, self.norm.vmax
 
     def changed(self) -> None:
         """Map the colours again, from a new colormap or norm, and tell the
@@ -1849,6 +1856,9 @@ def _add(ax, artist: _Layer, keys: list[Painted] | None = None) -> _Layer:
     return artist
 
 
+# Matplotlib has no public way to take the next colour of an axes' cycle.
+# Its own fill(), hist() and stackplot() use these two private cycles, as
+# seaborn does: so that aquarelle's layers and Matplotlib's take turns.
 def _next_fill_colour(ax, color):
     """``color``, or the next of the axes' colours, as Matplotlib's fills
     take it."""
