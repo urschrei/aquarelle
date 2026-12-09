@@ -1,12 +1,12 @@
 Paint in other coordinates
 ==========================
 
-Every layer takes Matplotlib's ``transform``, which says what coordinates its shapes are in, as it does for Matplotlib's own artists. By default they are the axes' data coordinates. Lengths on the page, such as ``width`` and ``wobble``, stay in millimetres whatever the transform.
+Every layer takes Matplotlib's ``transform``; by default, shapes are in the axes' data coordinates. Lengths on the page, such as ``width`` and ``wobble``, stay in millimetres whatever the transform.
 
 Paint on a Cartopy map
 ----------------------
 
-On a `Cartopy <https://scitools.org.uk/cartopy/>`_ map, give the coordinate reference system the shapes are in as ``transform``, as for Cartopy's own layers. The counties of Ireland that come with aquarelle are in longitude and latitude, so ``ccrs.PlateCarree()`` places them on a map in any projection:
+On a `Cartopy <https://scitools.org.uk/cartopy/>`_ map, pass the shapes' coordinate reference system as ``transform``. The counties are in longitude and latitude, so ``ccrs.PlateCarree()`` places them on a map in any projection:
 
 .. plot::
    :include-source:
@@ -31,9 +31,9 @@ On a `Cartopy <https://scitools.org.uk/cartopy/>`_ map, give the coordinate refe
    ax.add_geometries(counties.geometry, lonlat, facecolor="none", edgecolor="#5E4A36", linewidth=0.3)
    ax.gridlines(color="#5E4A36", alpha=0.3)
 
-Cartopy reprojects paint as it reprojects its own paths: shapes are cut at the edge of the map, and long edges bend with the projection. Lines given with ``transform=ccrs.Geodetic()`` follow great circles. The axes' limits fit the paint, as they fit Matplotlib's patches.
+Cartopy clips shapes at the map's boundary and bends long edges with the projection. Lines with ``transform=ccrs.Geodetic()`` follow great circles, and the axes' limits fit the painted shapes.
 
-Hachures need no ``transform`` here: on a Cartopy map, ``crs`` is the map's projection by default, and the heights are reprojected from the elevation's own coordinate reference system. Given a coordinate reference system as ``transform``, hachures take that as ``crs`` instead. Either way this needs pyproj, which Cartopy installs.
+Hachures need no ``transform`` here: on a Cartopy map, ``crs`` defaults to the map's projection, and the heights are reprojected from the elevation's coordinate reference system. A coordinate reference system passed as ``transform`` is used as ``crs`` instead.
 
 You can also reproject the shapes yourself, with GeoPandas, and leave the transform alone:
 
@@ -44,9 +44,9 @@ You can also reproject the shapes yourself, with GeoPandas, and leave the transf
 Paint in axes coordinates
 -------------------------
 
-With ``transform=ax.transAxes``, shapes are in fractions of the axes, from (0, 0) at the bottom left to (1, 1) at the top right. Such paint doesn't change the axes' limits, as Matplotlib's patches in axes coordinates don't.
+With ``transform=ax.transAxes``, shapes are in fractions of the axes, from (0, 0) at the bottom left to (1, 1) at the top right. Paint in axes coordinates does not affect the data limits.
 
-``ax.get_xaxis_transform()`` takes x in data coordinates and y in fractions of the axes, as ``ax.axvspan()`` does. Paint a span the height of the axes with it; only x changes the limits. Here is the recession of 2008 behind unemployment in the United States:
+``ax.get_xaxis_transform()`` takes x in data coordinates and y in fractions of the axes. Use it to paint a span the height of the axes; only x changes the limits. Here is the recession of 2008 behind unemployment in the United States:
 
 .. plot::
    :include-source:

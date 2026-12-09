@@ -1,12 +1,12 @@
 Add a legend
 ============
 
-Give a layer a ``label``, and ``ax.legend()`` draws a key for it. Layers without a label, or whose label starts with an underscore, are left out, as in Matplotlib.
+Give a layer a ``label``, and ``ax.legend()`` draws a key for it.
 
 What a key shows
 ----------------
 
-Each key is painted with the layer's colour, opacity, settings and seed, as ggwatercolor's keys are:
+Each key is painted with the layer's colour, opacity, settings and seed:
 
 * fills, bars, areas and densities: a swatch, inset from the key's edges; each labelled area of a stack has its own
 * points: a disc of the points' size
@@ -51,7 +51,7 @@ Pass layers as ``handles`` to choose them, in your own order:
 
 Artists made with the classes, such as :class:`aquarelle.Paint`, and added with ``ax.add_artist()``, aren't found by ``ax.legend()``; pass them as handles.
 
-Keys are the size of the legend's handle box, as Matplotlib's are, so a large disc or a wide stroke can overflow its key. ``handleheight`` and ``handlelength`` make the box larger:
+Large discs or wide strokes can overflow the legend's handle box; increase ``handleheight`` and ``handlelength`` to make room:
 
 .. code-block:: python
 

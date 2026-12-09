@@ -1,12 +1,12 @@
 Paint a distribution
 ====================
 
-:func:`aquarelle.hist` paints a histogram, binned and counted as Matplotlib's ``ax.hist()`` bins and counts it. :func:`aquarelle.density` paints a Gaussian kernel density estimate of a sample as an area. It is computed as seaborn's ``kdeplot()`` computes it, by SciPy's :class:`~scipy.stats.gaussian_kde`, and takes the same arguments. The examples use the ``mpg`` dataset that comes with aquarelle.
+:func:`aquarelle.hist` paints a histogram, and :func:`aquarelle.density` paints a Gaussian kernel density estimate using SciPy's :class:`~scipy.stats.gaussian_kde` with the arguments of seaborn's ``kdeplot()``. The examples use the ``mpg`` dataset that comes with aquarelle.
 
 Paint a histogram
 -----------------
 
-:func:`aquarelle.hist` takes the arguments of Matplotlib's ``ax.hist()`` and means the same by them. ``bins`` is a number of bins, their edges, or one of NumPy's rules, such as ``"auto"``; ``range``, ``weights``, ``density`` and ``cumulative`` count as Matplotlib counts. Matplotlib bins the values and places the bars, so the bars sit on the axis, as its own do:
+:func:`aquarelle.hist` takes the same arguments as Matplotlib's ``ax.hist()``:
 
 .. plot::
    :include-source:
@@ -24,12 +24,12 @@ Paint a histogram
    aquarelle.hist(ax, "hwy", data=cars, bins=16, seed=1)
    ax.set(xlabel="Highway miles per gallon", ylabel="Cars")
 
-It returns the counts, the edges of the bins and the painted layer, as Matplotlib returns the counts, the edges and the patches. ``orientation="horizontal"`` lays the bars along y, and ``log=True`` puts the counts on a log scale.
+It returns the counts, the edges of the bins and the painted layer.
 
 Compare groups in a histogram
 -----------------------------
 
-Give several datasets, in a list, to paint them side by side in each bin, or ``stacked=True`` to stack them, the first at the bottom. Each dataset takes the axes' next colour, and a label each gives it an entry in the legend:
+Pass a list of datasets to paint grouped bars, or add ``stacked=True`` to stack them:
 
 .. plot::
    :include-source:
@@ -50,7 +50,7 @@ Give several datasets, in a list, to paint them side by side in each bin, or ``s
    ax.set(xlabel="Highway miles per gallon", ylabel="Cars")
    ax.legend(title="Drive")
 
-Each dataset is a layer of its own, and one ``seed`` covers them all. ``histtype="stepfilled"`` paints each dataset as one area. ``histtype="step"`` paints its outline with the brush, as :func:`aquarelle.line` paints a line, and takes the arguments of :class:`aquarelle.Brush`.
+Each dataset is a layer of its own, and one ``seed`` covers them all. ``histtype="stepfilled"`` paints each dataset as one area. ``histtype="step"`` outlines it with :class:`aquarelle.Brush` and accepts brush arguments.
 
 Paint a density
 ---------------
@@ -101,17 +101,17 @@ The bandwidth comes from Scott's rule, SciPy's default. ``bw_method`` takes SciP
 
 The estimate runs ``cut`` bandwidths, 3 by default, past the extreme values, and no further than ``clip``; it is evaluated at ``gridsize`` points.
 
-To draw ggplot2's curve, take R's rule and ggplot2's grid: ``bw_method="nrd0"`` (or ``"nrd"``), ``cut=0`` and ``gridsize=512``. R bins the sample before smoothing it, so the two agree to about a thousandth of the peak.
+To match ggplot2's density curve, use ``bw_method="nrd0"`` (or ``"nrd"``), ``cut=0`` and ``gridsize=512``.
 
 Weigh the values
 ----------------
 
-``weights`` gives each value a weight, as a column name or an array, as SciPy takes them. Scott's and Silverman's rules count the weighted sample's effective size; R's rules ignore the weights, as R does.
+``weights`` accepts an array or column name of observation weights. Scott's and Silverman's bandwidth rules use the weighted effective sample size, whereas ``"nrd0"`` and ``"nrd"`` ignore weights.
 
 Paint in grey
 -------------
 
-``monochrome=True`` paints each colour in the grey of the same lightness. Greys have an order, from light to dark, and a reader sees that order in the data, so use them for one colour, or for colours that already run from light to dark, as the number of cylinders does here:
+``monochrome=True`` converts each colour to a grey of the same lightness. Because greys imply an order from light to dark, use ``monochrome`` for a single colour or for ordered groups such as cylinder counts:
 
 .. plot::
    :include-source:
@@ -136,7 +136,7 @@ Paint in grey
 Change the scale
 ----------------
 
-``stat="count"`` multiplies the density by the number of values, so that groups of different sizes compare; ``stat="scaled"`` divides it by its peak. Here far fewer cars have rear-wheel drive than front-wheel drive, and the counts show it:
+``stat="count"`` multiplies the density by the number of values, so areas reflect group sizes; ``stat="scaled"`` divides it by its peak. Here ``stat="count"`` shows how few cars have rear-wheel drive compared with front-wheel drive:
 
 .. plot::
    :include-source:

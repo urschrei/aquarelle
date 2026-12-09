@@ -10,4 +10,4 @@ You'll need R 4.3 or later with the packages ``ambient``, ``cli``, ``jsonlite``,
     Rscript scripts/r-fixtures.R path/to/ggwatercolor tests/fixtures/r
     uv run pytest
 
-The fixtures are gzipped little-endian float64 arrays in row-major order. ``tests/fixtures/r/manifest.json`` records their shapes, the arguments that produced them, and the versions of R and its packages. Update the commit in ``NOTICE.md`` if the port follows a newer ggwatercolor.
+``tests/fixtures/r/manifest.json`` records their shapes, the arguments that produced them, and the versions of R and its packages. Update the commit in ``NOTICE.md`` if the port follows a newer ggwatercolor.

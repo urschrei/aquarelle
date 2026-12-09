@@ -31,12 +31,12 @@ Wrap the heights, in metres, in an :class:`aquarelle.Elevation` with the outer e
    ax.set_aspect("equal")
    ax.set_axis_off()
 
-With no coordinate reference system, the grid's coordinates are taken to be metres in the axes' coordinates.
+Without a ``crs``, the grid's coordinates are treated as metres in data coordinates.
 
 Light the land from one side
 ----------------------------
 
-``light`` is the compass bearing the light comes from. Lines are thinner on slopes that face the light and heavier on slopes that face away. Mapmakers usually light from the north-west. Here is Inis Mór, the largest of the Aran Islands, whose cliffs face the Atlantic, from the heights that come with aquarelle:
+``light`` is the compass bearing the light comes from. Lines are thinner on slopes that face the light and heavier on slopes that face away. Mapmakers usually light from the north-west. Here is Inis Mór, whose cliffs face the Atlantic:
 
 .. plot::
    :include-source:
@@ -62,12 +62,12 @@ Light the land from one side
 Keep lines off some of the land
 -------------------------------
 
-``mask`` takes polygons that get no lines; ``clip`` takes the only polygons that get them. Both are in the axes' data coordinates, or in those of the layer's ``transform``. Use ``clip`` when the sea in your heights has values, not NaN: smoothing spreads the heights of the coast into the sea, and a clip keeps the lines on the land.
+``mask`` excludes lines from the given polygons; ``clip`` restricts lines to them. Both are in the axes' data coordinates, or in those of the layer's ``transform``. Use ``clip`` when the sea in your heights has values, not NaN: smoothing spreads the heights of the coast into the sea, and a clip keeps the lines on the land.
 
 Draw on a map in another coordinate system
 ------------------------------------------
 
-Give the elevation's coordinate reference system as ``crs`` of the :class:`~aquarelle.Elevation`, and the axes' as ``crs`` of :func:`~aquarelle.hachure`. The heights are resampled onto the axes' grid as GDAL's bilinear warper does. This needs pyproj: ``uv add "aquarelle[geo]"`` or ``pip install "aquarelle[geo]"``.
+Pass the grid's coordinate reference system to :class:`~aquarelle.Elevation` and the map's to :func:`~aquarelle.hachure`, both as ``crs``. This needs pyproj: ``uv add "aquarelle[geo]"`` or ``pip install "aquarelle[geo]"``.
 
 .. code-block:: python
 
@@ -79,7 +79,7 @@ On a Cartopy map, ``crs`` is the map's projection by default. See :doc:`other-co
 Read heights with xarray
 ------------------------
 
-:func:`~aquarelle.hachure` takes a ``DataArray`` of heights, as xarray opens them from a NetCDF file, and works out the rest: which dimensions are x and y, the outer bounds of the cells from their centres, which row is the top, and unknown heights. aquarelle doesn't depend on xarray; open the file with xarray and whatever engine you have:
+:func:`~aquarelle.hachure` accepts an xarray ``DataArray`` directly and infers the x and y dimensions, outer cell bounds, row order and missing values:
 
 .. code-block:: python
 
@@ -88,20 +88,20 @@ Read heights with xarray
    ds = xr.open_dataset("heights.nc", decode_coords="all")
    aquarelle.hachure(ax, ds["elevation"], seed=1)
 
-The cells must be evenly spaced; uneven grids are refused, not resampled. Missing values, masked values and the ``_FillValue`` become NaN. Dimensions named ``x`` and ``y``, ``lon`` and ``lat``, ``longitude`` and ``latitude``, or ``easting`` and ``northing`` are found by their names. To name others, or to give the coordinate reference system, make an :class:`~aquarelle.Elevation` with :meth:`Elevation.from_xarray <aquarelle.Elevation.from_xarray>`, which takes ``x=``, ``y=`` and ``crs=``; use one, too, for :func:`~aquarelle.contourf`, which takes a ``DataArray`` as Matplotlib's does, as an array of values:
+The cells must be evenly spaced. Missing values, masked values and the ``_FillValue`` become NaN. Dimensions named ``x`` and ``y``, ``lon`` and ``lat``, ``longitude`` and ``latitude``, or ``easting`` and ``northing`` are detected automatically. For other dimension names or an explicit ``crs``, build an :class:`~aquarelle.Elevation` with :meth:`Elevation.from_xarray <aquarelle.Elevation.from_xarray>`. Use ``from_xarray`` with :func:`~aquarelle.contourf` as well, since ``contourf`` otherwise treats a ``DataArray`` as a plain value array:
 
 .. code-block:: python
 
    elevation = aquarelle.Elevation.from_xarray(ds["elevation"], x="col", y="row", crs="EPSG:2157")
 
-The coordinate reference system comes from the file's CF grid mapping, such as the ``spatial_ref`` that GDAL writes. xarray keeps it with the heights only with ``decode_coords="all"``. Longitude and latitude with no grid mapping are taken to be WGS 84. A ``crs=`` you give to :meth:`~aquarelle.Elevation.from_xarray` wins.
+The coordinate reference system comes from the file's CF grid mapping, such as GDAL's ``spatial_ref``, which xarray keeps only when it opens the file with ``decode_coords="all"``. Longitude and latitude with no grid mapping are taken to be WGS 84. A ``crs`` passed to :meth:`~aquarelle.Elevation.from_xarray` overrides both.
 
 Map a large area
 ----------------
 
 ``min_slope`` and ``steep_slope`` are slopes of the ground, measured at the resolution of the page. On a map of a large area one millimetre covers kilometres, slopes across that distance are gentle, and few lines are drawn. ``exaggeration`` multiplies the heights before the slopes are measured; ``exaggeration="auto"`` brings the steepest ground in view to ``steep_slope``. A large area also wants more ``smoothing``, about 1 mm, to keep the lines long, and a higher ``min_slope``, to keep the lowlands bare.
 
-Here is the island of Ireland, from the heights that come with aquarelle, with its lakes masked:
+Here is Ireland with its lakes masked:
 
 .. plot::
    :include-source:

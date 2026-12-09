@@ -1,7 +1,7 @@
 Paint filled contours
 =====================
 
-:func:`aquarelle.contourf` paints the bands between contour levels, as Matplotlib's ``ax.contourf()`` fills them. It takes Matplotlib's arguments and means the same by them: ``levels``, ``colors``, ``cmap``, ``norm``, ``vmin``, ``vmax`` and ``extend``, among others. Each band is painted in its own colour. Masked values and NaN are left unpainted.
+:func:`aquarelle.contourf` paints the bands between contour levels and takes the same arguments as Matplotlib's ``ax.contourf()``, including ``levels``, ``colors``, ``cmap``, ``norm``, ``vmin``, ``vmax`` and ``extend``. Masked values and NaN are left unpainted.
 
 Paint a density in two dimensions
 ---------------------------------
@@ -34,16 +34,16 @@ Estimate the density on a grid, with SciPy, then paint it. Here are the cars of 
    fig.colorbar(bands, ax=ax, label="Density")
    ax.set(xlabel="Engine displacement (litres)", ylabel="Highway miles per US gallon")
 
-Values below the lowest level are left unpainted. ``extend="max"`` paints those above the highest level as a band of their own, as in Matplotlib, and the colorbar ends in a point. ``vmin=0`` takes the lowest band's colour from further into the colormap, so that it is not as pale as the paper.
+Values below the lowest level are left unpainted. ``vmin=0`` takes the lowest band's colour from further into the colormap, so that it is not as pale as the paper.
 
-The bands are one layer, painted together: one ``seed`` covers them all. Neighbouring bands share their edges: where one strays from a contour, the other follows it, so no paper shows between them and they do not overlap. A lower ``wobble`` keeps the edges closer to the contours.
+All bands form one layer sharing a single ``seed``. Neighbouring bands share their wobbled edges so they neither overlap nor leave gaps of paper. A lower ``wobble`` keeps the edges closer to the contours.
 
 Add a colorbar
 --------------
 
-:func:`~aquarelle.contourf` returns a :class:`~aquarelle.ContourPaint`. Give it to ``fig.colorbar()``, as you would Matplotlib's filled contours: the colorbar shows each band's colour, at its typical opacity, between the levels.
+:func:`~aquarelle.contourf` returns a :class:`~aquarelle.ContourPaint`. Pass it to ``fig.colorbar()`` to show each band's colour at its typical opacity.
 
-Its ``levels`` are the levels Matplotlib chose or you gave. Its ``cmap`` and ``norm`` are the bands' colours as a :class:`~matplotlib.colors.ListedColormap` and the levels as a :class:`~matplotlib.colors.BoundaryNorm`. Pass them to other artists to colour them as the bands are:
+Its ``levels`` attribute holds the contour levels, while ``cmap`` (:class:`~matplotlib.colors.ListedColormap`) and ``norm`` (:class:`~matplotlib.colors.BoundaryNorm`) let you colour other artists to match the bands:
 
 .. code-block:: python
 
@@ -52,18 +52,18 @@ Its ``levels`` are the levels Matplotlib chose or you gave. Its ``cmap`` and ``n
 Label the bands in a legend
 ---------------------------
 
-``legend_elements()`` returns a painted key and a label for each band, as it does for Matplotlib's contours:
+``legend_elements()`` returns a painted key and a label for each band:
 
 .. code-block:: python
 
    ax.legend(*bands.legend_elements(variable_name="h"), title="Height (m)")
 
-A ``label`` gives the layer one entry, as for the other charts.
+Passing ``label`` to :func:`~aquarelle.contourf` gives the whole layer a single legend entry instead.
 
 Tint relief under hachures
 --------------------------
 
-Hypsometric tints colour the land by its height. Give :func:`~aquarelle.contourf` an :class:`~aquarelle.Elevation` in place of ``X``, ``Y`` and ``Z``. Its heights are contoured at the centres of its cells, and the axes' limits fit its bounds, as they fit hachures. ``crs`` means what it means for :func:`~aquarelle.hachure`: the coordinate reference system the axes are drawn in. The bands are reprojected to it from the elevation's, which needs pyproj: ``uv add "aquarelle[geo]"`` or ``pip install "aquarelle[geo]"``. Here is Inis Mór, the largest of the Aran Islands:
+Hypsometric tints colour the land by its height. Give :func:`~aquarelle.contourf` an :class:`~aquarelle.Elevation` in place of ``X``, ``Y`` and ``Z``. Its heights are contoured at the centres of its cells, and the axes' limits fit its bounds. Pass the map's coordinate reference system as ``crs`` to reproject the bands to it, which needs pyproj: ``uv add "aquarelle[geo]"`` or ``pip install "aquarelle[geo]"``. Here is Inis Mór:
 
 .. plot::
    :include-source:
@@ -92,7 +92,7 @@ Hypsometric tints colour the land by its height. Give :func:`~aquarelle.contourf
    ax.set_axis_off()
    fig.colorbar(bands, ax=ax, shrink=0.8, label="Height (m)")
 
-The sea is NaN in these heights, so it stays bare. Thinner, lighter hachures than the default let the tints show through. Hachures are drawn over paint: Matplotlib draws them later, by their ``zorder``. On a Cartopy map, ``crs`` is the map's projection by default, as for hachures; see :doc:`other-coordinates`.
+The sea is NaN in these heights, so it stays bare. Thinner, lighter hachures than the default let the tints show through. Hachures are drawn over paint. On a Cartopy map, ``crs`` defaults to the map's projection; see :doc:`other-coordinates`.
 
 If the elevation has no coordinate reference system, or the axes have none, the bands stay in the elevation's coordinates, and pyproj isn't needed.
 
