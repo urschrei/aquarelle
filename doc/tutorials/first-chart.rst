@@ -6,7 +6,7 @@ In this tutorial you'll paint cars' fuel economy against the size of their engin
 Load the data
 -------------
 
-aquarelle comes with ``mpg``, the fuel economy of 234 cars sold in the US, from the EPA, as the R package ggplot2 has it. Read it with pandas, and set Matplotlib's style to :func:`aquarelle.paper_style`, which gives figures a paper colour, quiet axes and a cycle of watercolour pigments:
+aquarelle comes with ``mpg``, EPA fuel-economy data for 234 cars. Read it with pandas, and set Matplotlib's style to :func:`aquarelle.paper_style`, which gives figures a paper colour, quiet axes and a cycle of watercolour pigments:
 
 .. plot::
    :context: reset
@@ -22,7 +22,7 @@ aquarelle comes with ``mpg``, the fuel economy of 234 cars sold in the US, from 
    cars = pd.read_csv(mpg())
    plt.style.use(aquarelle.paper_style())
 
-aquarelle reads columns from any data frame that `narwhals <https://narwhals-dev.github.io/narwhals/>`_ reads, such as pandas or polars.
+aquarelle accepts any data frame that `narwhals <https://narwhals-dev.github.io/narwhals/>`_ supports, such as pandas or Polars.
 
 Paint the points
 ----------------
@@ -37,12 +37,12 @@ Paint the points
    aquarelle.scatter(ax, "displ", "hwy", data=cars, seed=1)
    ax.set(xlabel="Engine displacement (litres)", ylabel="Highway miles per gallon")
 
-Each disc is 2.6 mm across on the page, whatever the axes' limits. ``size`` sets it, in mm.
+Each disc is 2.6 mm across on the page, whatever the axes' limits. ``size`` sets the diameter in mm.
 
 Colour the groups
 -----------------
 
-Paint each drive train as a layer of its own. Each layer takes the next pigment from the style's cycle, as Matplotlib's ``ax.scatter()`` takes the next colour, and its ``label`` gives it a key in the legend. A lower ``opacity`` lets the overlapping discs show through each other:
+Paint each drive train as a layer of its own. Each layer takes the next pigment from the colour cycle, and ``label`` adds it to the legend. A lower ``opacity`` lets the overlapping discs show through each other:
 
 .. plot::
    :context: close-figs
@@ -59,7 +59,7 @@ Paint each drive train as a layer of its own. Each layer takes the next pigment 
 Add a trend
 -----------
 
-:func:`aquarelle.smooth` fits a straight line by least squares and paints it as a brush stroke over its 95% confidence band. Smooths take their colours from Matplotlib's cycle of lines, which keeps step with the cycle of the points, so each trend matches its group:
+:func:`aquarelle.smooth` fits a straight line by least squares and paints it as a brush stroke over its 95% confidence band. Each trend takes the colour of its group:
 
 .. plot::
    :context: close-figs

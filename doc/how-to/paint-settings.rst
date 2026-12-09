@@ -1,7 +1,7 @@
 Tune the paint
 ==============
 
-Four settings of :class:`aquarelle.Paint` set the look of a fill, on charts and maps alike:
+Four parameters of :class:`aquarelle.Paint` control the look of a fill:
 
 * ``pooling``: how much the opacity varies across the fill, as paint pools; 0 is flat
 * ``rim``: the extra paint that gathers at the edge, as a drying wash leaves it
@@ -70,12 +70,12 @@ The same settings work on a map:
 Paint shapes of a colour together
 ---------------------------------
 
-By default, each shape is painted on its own, and the paint gathers at every edge. ``merge=True`` paints the shapes of each colour and opacity as one area, so that, above, each province is one wash of colour across its counties. Use it, too, for thousands of points: one painted area is faster than thousands.
+By default, each shape is painted on its own, and the paint gathers at every edge. ``merge=True`` combines shapes of the same colour and opacity into one area, painting each province above as a single wash. It also makes thousands of points faster to paint.
 
 Share the edges of neighbouring shapes
 --------------------------------------
 
-The edge of each shape strays from its outline, by up to ``wobble``. Where two shapes share a border, as the counties above do, their edges stray together: where one pulls back from the border, the other follows it, so that no paper shows between them and they do not overlap. Where three or more shapes meet, a little paper can still show, within about ``wobble`` of the point. A shape with no other shape near it strays on its own.
+Each shape's edge strays from its outline by up to ``wobble`` mm. Along shared borders, neighbouring shapes stray together so they neither overlap nor leave gaps of paper, though a speck of paper can still appear within ``wobble`` of a junction where three or more shapes meet.
 
 ``shared_edges=False`` lets every shape's edge stray on its own, as ggwatercolor does, so that a thin line of paper can show along each border:
 
@@ -88,7 +88,7 @@ Shared edges take about a fifth more time to paint. Contour bands from :func:`~a
 Draw paint at a lower resolution
 --------------------------------
 
-Paint is computed at ``dpi`` cells to the inch, 300 by default. Where a figure is drawn with fewer pixels, as on screen or with ``savefig(dpi=100)``, each pixel is the mean of the cells it covers, so the grain looks as it does in a file saved at 300 dpi. ``antialiased=False`` gives the cells to Matplotlib as they are: each pixel takes the cell at its centre, and the grain and edges look rougher, as in aquarelle 0.3. Below, the top left corner of a fill saved at 100 dpi, enlarged:
+Paint is computed at ``dpi`` cells to the inch (300 by default). At lower output resolutions, such as on screen or with ``savefig(dpi=100)``, ``antialiased=True`` averages the cells under each pixel to preserve the 300 dpi grain, whereas ``antialiased=False`` samples without averaging and looks rougher. Here is an enlarged corner of a fill saved at 100 dpi:
 
 .. plot::
    :include-source:
@@ -122,4 +122,4 @@ Paint is computed at ``dpi`` cells to the inch, 300 by default. Where a figure i
        ax.set(title=f"antialiased={antialiased}")
        ax.set_axis_off()
 
-:class:`aquarelle.Paper` takes ``antialiased`` as well, and ``set_antialiased()`` changes it on a layer you have made. See :doc:`../explanation/page` for how the cells are averaged.
+:class:`aquarelle.Paper` also accepts ``antialiased``, and ``set_antialiased()`` updates an existing layer. See :doc:`../explanation/page` for how the cells are averaged.

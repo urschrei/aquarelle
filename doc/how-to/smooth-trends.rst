@@ -6,7 +6,7 @@ Smooth a trend
 Choose a method
 ---------------
 
-``method="linear"``, the default, fits a straight line by least squares, as seaborn's ``regplot()`` does. ``method="loess"`` fits a local regression with R's own Fortran, through `scikit-misc <https://has2k1.github.io/scikit-misc/>`_; install it with ``uv add "aquarelle[smooth]"`` or ``pip install "aquarelle[smooth]"``:
+``method="linear"`` (the default) fits a least-squares line. ``method="loess"`` fits a local regression via `scikit-misc <https://has2k1.github.io/scikit-misc/>`_; install it with ``uv add "aquarelle[smooth]"`` or ``pip install "aquarelle[smooth]"``:
 
 .. plot::
    :include-source:
@@ -30,7 +30,7 @@ Choose a method
 Tune the curve
 --------------
 
-For loess, ``span`` is the share of the points each local fit uses: smaller follows the points more closely. ``ci`` sets the band's confidence level in percent, as seaborn's ``ci`` does, and ``ci=None`` leaves the band out:
+For loess, ``span`` is the share of the points each local fit uses: smaller follows the points more closely. ``ci`` sets the band's confidence level in percent, and ``ci=None`` leaves the band out:
 
 .. plot::
    :include-source:
@@ -51,6 +51,6 @@ For loess, ``span`` is the share of the points each local fit uses: smaller foll
    ax.set(xlabel="Engine displacement (litres)", ylabel="Highway miles per gallon")
    ax.legend()
 
-The line is evaluated at ``n`` points, 100 by default, across the range of x; it needs at least two distinct values of x. ``width`` is the stroke's width in mm, and ``opacity`` its opacity; ``band_opacity`` is the band's, and ``band_color`` its colour, the line's by default.
+The line is evaluated at ``n`` points, 100 by default, across the range of x; it needs at least two distinct values of x. ``width`` (in mm) and ``opacity`` style the stroke, while ``band_opacity`` and ``band_color`` (matching the stroke by default) style the band.
 
-Where R's ``loess()`` warns, on few points or many ties, aquarelle warns too, with :class:`aquarelle.LoessWarning`. The line is R's; if the band cannot be estimated, it is left out.
+With few points or many tied x values, loess emits :class:`aquarelle.LoessWarning`; the fitted line is still drawn, and the confidence band is omitted if it cannot be estimated.

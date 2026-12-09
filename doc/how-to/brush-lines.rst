@@ -1,12 +1,12 @@
 Paint lines with a brush
 ========================
 
-:func:`aquarelle.brush` paints each line as one stroke. Lengths, ``width`` included, are millimetres on the page.
+:func:`aquarelle.brush` paints each line as one stroke. Lengths, including ``width``, are in millimetres on the page.
 
 Paint rivers
 ------------
 
-Pass LineStrings, MultiLineStrings or a GeoSeries of them; each part of a MultiLineString is a stroke of its own. ``color``, ``opacity`` and ``width`` take one value, or one per line. Here are Ireland's larger rivers, the Shannon widest, and its lakes, from the data that comes with aquarelle:
+Pass LineStrings, MultiLineStrings or a GeoSeries of them; each part of a MultiLineString is a stroke of its own. ``color``, ``opacity`` and ``width`` take one value, or one per line. Here are Ireland's lakes and larger rivers, with the Shannon widest:
 
 .. plot::
    :include-source:
@@ -32,7 +32,7 @@ Pass LineStrings, MultiLineStrings or a GeoSeries of them; each part of a MultiL
    gpd.GeoSeries([island]).boundary.plot(ax=ax, color="#5E4A36", linewidth=0.3)
    ax.set_axis_off()
 
-Strokes sit above fills, as Matplotlib's lines do.
+Strokes sit above fills.
 
 Paint lines from data
 ---------------------
@@ -61,7 +61,7 @@ A row with NaN is dropped, and the stroke joins the points either side of it.
 Shape the stroke
 ----------------
 
-``width_variation`` sets how much the width changes along a stroke, and ``variation_size`` how quickly. ``taper`` is the distance from each end over which the stroke narrows. For a line of constant width with square ends, set both to 0:
+``width_variation`` sets how much the width changes along a stroke, and ``variation_size`` how quickly. ``taper`` is the distance from each end over which the stroke narrows. For a constant width and square ends, set ``width_variation=0`` and ``taper=0``:
 
 .. plot::
    :include-source:
@@ -87,7 +87,7 @@ Shape the stroke
 Paint with a dry brush
 ----------------------
 
-``pigment_variation`` lets the paint run thin along the stroke, as a brush does when it runs low. ``dry_brush`` breaks the thin passages into streaks:
+``pigment_variation`` thins the paint unevenly along the stroke, and ``dry_brush`` breaks thin passages into streaks:
 
 .. plot::
    :include-source:
@@ -109,4 +109,4 @@ Paint with a dry brush
        seed=7,
    )
 
-The thin passages fall at random, so on a chart they don't reflect the data. You should use them with care.
+Thin passages fall at random, so on a chart they do not reflect the data.

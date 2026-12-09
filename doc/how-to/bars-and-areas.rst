@@ -6,7 +6,7 @@ Bars, areas and ribbons are painted fills, with the arguments of :class:`aquarel
 Paint bars
 ----------
 
-:func:`aquarelle.bar` and :func:`aquarelle.barh` take the arguments of Matplotlib's ``ax.bar()`` and ``ax.barh()`` and mean the same by them: bars 0.8 wide, centred on their positions unless ``align="edge"``, starting at 0 unless ``bottom`` (or ``left``) says otherwise. Count with pandas or NumPy, then paint the counts:
+:func:`aquarelle.bar` and :func:`aquarelle.barh` take the same arguments as Matplotlib's ``ax.bar()`` and ``ax.barh()``:
 
 .. plot::
    :include-source:
@@ -25,11 +25,11 @@ Paint bars
    aquarelle.barh(ax, counts.index, counts.to_numpy(), seed=1)
    ax.set(xlabel="Cars")
 
-Categories are placed in the order given, as by ``ax.barh()``. Without ``color``, bars take the axes' next colour, as Matplotlib's do. ``width`` is in data units, or a timedelta on an axis of dates.
+``width`` is in data units, or a timedelta on an axis of dates.
 
 To bin numbers and paint the counts in one step, use :func:`aquarelle.hist`: see :doc:`distributions`.
 
-To stack bars, start each layer at the top of the one below, as in Matplotlib:
+Stack bars with ``bottom``, as in Matplotlib:
 
 .. plot::
    :include-source:
@@ -54,7 +54,7 @@ To stack bars, start each layer at the top of the one below, as in Matplotlib:
 Paint an area
 -------------
 
-:func:`aquarelle.fill_between` paints the area between two series, or between a series and a value, as Matplotlib's ``ax.fill_between()`` fills it: in the order given, with a gap at a missing value, and with its ``where``, ``interpolate`` and ``step``:
+:func:`aquarelle.fill_between` paints the area between two series (or a series and a scalar) and takes the same arguments as Matplotlib's ``ax.fill_between()``, including ``where``, ``interpolate`` and ``step``:
 
 .. plot::
    :include-source:
@@ -77,7 +77,7 @@ Paint an area
 Paint a ribbon
 --------------
 
-Give two series to paint the band between them. Here the band is the range of the savings rate over each year, behind its mean, which :func:`aquarelle.line` paints as ``ax.plot()`` draws it, in the order given, as a brush stroke:
+Give two series to paint the band between them. Here the band is the range of the savings rate over each year, behind its mean, which :func:`aquarelle.line` paints as a brush stroke:
 
 .. plot::
    :include-source:
@@ -97,12 +97,12 @@ Give two series to paint the band between them. Here the band is the range of th
    aquarelle.line(ax, us["date"], year.mean(), color="#253171", seed=1)
    ax.set(ylabel="Personal savings rate (%)")
 
-The rolling windows leave the first and last values missing; a missing value leaves a gap in a ribbon, and breaks a line into strokes.
+Missing values leave gaps in a ribbon and split a :func:`~aquarelle.line` into separate strokes.
 
 Stack areas
 -----------
 
-:func:`aquarelle.stackplot` stacks series on each other as Matplotlib's ``ax.stackplot()`` does, the first at the bottom, and takes its ``baseline``: ``"zero"``, ``"sym"``, ``"wiggle"`` or ``"weighted_wiggle"``. Each area takes a colour from the axes' cycle unless ``colors`` says otherwise, and each label gives an area an entry in the legend:
+:func:`aquarelle.stackplot` takes the same arguments as Matplotlib's ``ax.stackplot()``, including ``baseline`` and ``labels``:
 
 .. plot::
    :include-source:
@@ -125,4 +125,4 @@ Stack areas
    ax.set(xlabel="Engine displacement (litres)", ylabel="Cars")
    ax.legend(title="Drive")
 
-The areas are one layer, painted together: one ``seed`` covers them all. Their outlines are Matplotlib's own, so a missing value leaves a gap in its area and in those above it.
+All stacked areas form one layer sharing a single ``seed``. A missing value leaves a gap in its area and in those above it.

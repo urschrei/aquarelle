@@ -40,7 +40,7 @@ Each county is painted on its own, so the paint gathers along every border. ``me
 Colour shapes by value
 ----------------------
 
-Give the numbers as ``c``, with a colormap and a norm, as Matplotlib's ``scatter()`` takes them. ``c`` may also name a column of the GeoDataFrame. ``fig.colorbar()`` takes the layer. Here the counties are coloured by the number of people to a square kilometre, at the census of 2022. Northern Ireland, which that census didn't count, has no value, and takes the colormap's colour for missing values:
+Pass numeric values or a GeoDataFrame column name as ``c``, with ``cmap`` and ``norm`` as in Matplotlib's ``scatter()``, and pass the layer to ``fig.colorbar()``. Here counties are coloured by population density from the 2022 Irish census, which did not cover Northern Ireland:
 
 .. plot::
    :context: close-figs
@@ -78,11 +78,11 @@ Give the numbers as ``c``, with a colormap and a norm, as Matplotlib's ``scatter
 
 ``vmin`` and ``vmax`` fit the colormap to most counties. Dublin, at 1,600 people to a square kilometre, is beyond ``vmax`` and takes the darkest colour, which ``extend="max"`` shows on the colorbar.
 
-The counties are one layer, so the edges of neighbouring counties stray together, and no paper shows between them: see :doc:`paint-settings`.
+Neighbouring counties in one layer stray together along shared borders, leaving no paper between them: see :doc:`paint-settings`.
 
-A shape with a missing value is not painted, unless the colormap has a colour for missing values, as ``with_extremes(bad=...)`` gives it here. ``set_cmap()``, ``set_norm()`` and ``set_clim()`` change the colours afterwards, and the colorbar follows them.
+Shapes with missing values stay unpainted unless the colormap sets a ``bad`` colour with ``with_extremes(bad=...)``. ``set_cmap()``, ``set_norm()`` and ``set_clim()`` update the colours and any attached colorbar.
 
-The colorbar shows the colormap at full strength, while the paint is laid at its typical opacity, and so looks lighter. To show the bar at the paint's opacity, when that is one number, set the alpha of its colours after the last change of colormap, norm or limits, which draws the bar at full strength again:
+The colorbar draws the colormap at full opacity, so it looks darker than the paint. When ``opacity`` is one number, set the bar's alpha to match after the last change of colormap, norm or limits, which resets it:
 
 .. code-block:: python
 
@@ -115,12 +115,12 @@ By default, later shapes are painted over earlier ones. ``blend="multiply"`` mul
        ax.set_title(f'blend="{blend}"')
        ax.set_axis_off()
 
-``blend`` mixes the paint within one layer; separate layers are composited by Matplotlib, as their opacity says.
+``blend`` mixes the paint within one layer; separate layers are laid over one another by their opacity.
 
 Paint in grey
 -------------
 
-``monochrome=True`` swaps each colour for the grey of the same lightness, for print. Greys run from light to dark, and a reader sees that order, so keep them for colours that already have an order, as a sequential colormap does:
+``monochrome=True`` converts each colour to a grey of the same lightness. Because greys imply an order from light to dark, use ``monochrome`` with ordered colours such as a sequential colormap:
 
 .. plot::
    :context: close-figs

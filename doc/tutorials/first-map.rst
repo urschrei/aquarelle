@@ -6,7 +6,7 @@ In this tutorial you'll paint the Aran Islands, wash the sea around them, outlin
 Load the islands
 ----------------
 
-aquarelle comes with a small map of the Aran Islands (Oileáin Árann), at the mouth of Galway Bay, and the coast of County Clare beside them. Read it with geopandas, then project it to Irish Transverse Mercator so that distances are metres. Set Matplotlib's style to :func:`aquarelle.paper_style`, which gives figures a paper colour and quiet axes:
+aquarelle comes with a small map of the Aran Islands (Oileáin Árann), at the mouth of Galway Bay, and the coast of County Clare beside them. Read it with GeoPandas and project it to Irish Transverse Mercator so distances are in metres. Set Matplotlib's style to :func:`aquarelle.paper_style`, which gives figures a paper colour and quiet axes:
 
 .. plot::
    :context: reset
@@ -38,7 +38,7 @@ Paint them
    ax.set_aspect("equal")
    ax.set_axis_off()
 
-The paint pools, strays a little from each coast, and gathers in a rim. Each island is painted with its own noise. Using ``seed`` fixes that noise, allowing it to be reproduced exactly.
+The paint pools, strays a little from each coast, and gathers in a rim. Each island is painted with its own noise. ``seed`` fixes that noise so you can reproduce the map.
 
 Wash the sea
 ------------
@@ -60,7 +60,7 @@ Wash the sea
 Outline the coasts
 ------------------
 
-:func:`aquarelle.brush` paints lines as brush strokes. Each line is a single stroke which swells and narrows along its length and tapers at its ends. Polygons are not lines, so pass the islands' outlines, their ``boundary``:
+:func:`aquarelle.brush` paints lines as brush strokes. Each line is a single stroke that swells and narrows along its length and tapers at its ends. Pass ``islands.boundary`` to outline the polygons:
 
 .. plot::
    :context: close-figs
@@ -72,7 +72,7 @@ Outline the coasts
    ax.set_aspect("equal")
    ax.set_axis_off()
 
-``width`` is in millimetres too. Strokes sit **above** fills, as Matplotlib's lines do.
+``width`` is in millimetres too. Strokes sit **above** fills.
 
 Put it on paper
 ---------------
@@ -98,7 +98,7 @@ Put it on paper
 Show the relief
 ---------------
 
-:func:`aquarelle.datasets.aran_elevation` holds heights of the same land, from the Copernicus DEM. :func:`aquarelle.hachure` draws lines down each slope, heavier where the ground is steeper. The heights are in longitude and latitude, so ``crs`` gives the map's system, and they are resampled onto it. ``light=315`` lights the land from the north-west:
+:func:`aquarelle.datasets.aran_elevation` holds heights of the same land, from the Copernicus DEM. :func:`aquarelle.hachure` draws lines down each slope, heavier where the ground is steeper. Because the heights are in longitude and latitude, pass ``crs="EPSG:2157"`` to resample them onto the map. ``light=315`` lights the land from the north-west:
 
 .. plot::
    :context: close-figs

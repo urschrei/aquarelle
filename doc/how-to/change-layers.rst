@@ -30,7 +30,7 @@ Here both maps are painted alike, and the second is then changed:
        ax.set_title(title)
        ax.set_axis_off()
 
-A value is checked as the constructor checks it, and one it refuses raises the same error and changes nothing. Setting a value the layer already has paints nothing anew.
+A value is checked as the constructor checks it, and one it refuses raises the same error and changes nothing.
 
 Set the paint's opacity
 -----------------------
@@ -41,8 +41,6 @@ Set the paint's opacity
 
    painted.set_opacity(0.8)
    painted.set_alpha(0.5)
-
-Fading the layer only lays the paint over the figure differently, so it is quick.
 
 Tune with set and setp
 ----------------------
