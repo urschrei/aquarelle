@@ -304,10 +304,12 @@ const G2: f64 = (3.0 - SQRT3) / 6.0;
 /// the result does not fit (C leaves that case undefined).
 #[inline]
 fn trunc_int(f: f64) -> i32 {
-    // Exactly the `f` whose truncation fits, NaN excluded; `as` truncates
-    // them, without the call `f.trunc()` costs.
+    // Exactly the `f` whose truncation fits, NaN excluded. Truncation
+    // without the call `f.trunc()` costs, and without the clamp `as` adds.
     if f > -2_147_483_649.0 && f < 2_147_483_648.0 {
-        f as i32
+        // SAFETY: the comparisons admit only finite `f` whose truncation
+        // fits.
+        unsafe { f.to_int_unchecked() }
     } else {
         i32::MIN
     }
@@ -323,5 +325,38 @@ fn fast_floor(f: f64) -> i32 {
         trunc_int(f)
     } else {
         trunc_int(f).wrapping_sub(1)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn trunc_int_is_c_truncation_at_the_edges_of_i32() {
+        let reference = |f: f64| {
+            if f > -2_147_483_649.0 && f < 2_147_483_648.0 {
+                f.trunc() as i32
+            } else {
+                i32::MIN
+            }
+        };
+        let mut edges = vec![
+            0.0,
+            -0.0,
+            f64::MIN_POSITIVE / 2.0,
+            -2_147_483_648.999_9,
+            f64::NAN,
+            f64::INFINITY,
+            f64::NEG_INFINITY,
+        ];
+        for end in [2_147_483_648.0, -2_147_483_648.0, -2_147_483_649.0] {
+            for step in [-1.0, -0.5, 0.0, 0.5, 1.0] {
+                edges.push(end + step);
+            }
+        }
+        for f in edges {
+            assert_eq!(trunc_int(f), reference(f), "{f}");
+        }
     }
 }
