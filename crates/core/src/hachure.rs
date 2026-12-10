@@ -7,83 +7,6 @@
 use std::collections::TryReserveError;
 use std::iter;
 
-/// The slope and downhill direction of each cell; `slope` is NaN off the
-/// surface, on level ground and on ground too flat for lines.
-pub struct Field<'a> {
-    pub slope: &'a [f64],
-    pub dx: &'a [f64],
-    pub dy: &'a [f64],
-    pub rows: usize,
-    pub cols: usize,
-}
-
-impl Field<'_> {
-    /// The cell under `(x, y)`, which must lie on the grid.
-    fn cell(&self, x: f64, y: f64) -> usize {
-        // R: (n_row - floor(y)) + floor(x) * n_row, 1-based and by column.
-        let row = self.rows - 1 - y.floor() as usize;
-        row * self.cols + x.floor() as usize
-    }
-}
-
-/// Blocks of `separation` cells that a line occupies.
-struct Taken {
-    blocks: Vec<bool>,
-    rows: usize,
-    cols: usize,
-    separation: f64,
-}
-
-impl Taken {
-    fn new(field: &Field, separation: f64) -> Result<Self, TryReserveError> {
-        let rows = (field.rows as f64 / separation).ceil() as usize;
-        let cols = (field.cols as f64 / separation).ceil() as usize;
-        // Too many blocks to count is too many to allocate.
-        let n = rows.saturating_mul(cols);
-        let mut blocks = Vec::new();
-        blocks.try_reserve_exact(n)?;
-        blocks.resize(n, false);
-        Ok(Self {
-            blocks,
-            rows,
-            cols,
-            separation,
-        })
-    }
-
-    /// R's `block_index()`, 0-based and by row.
-    fn index(&self, x: f64, y: f64) -> usize {
-        let rows = self.rows as f64;
-        let row = (rows - (y / self.separation).floor()).min(rows).max(1.0);
-        let col = ((x / self.separation).floor() + 1.0).min(self.cols as f64);
-        (row as usize - 1) * self.cols + (col as usize - 1)
-    }
-
-    fn get(&self, x: f64, y: f64) -> bool {
-        self.blocks[self.index(x, y)]
-    }
-}
-
-/// Line segments: `line` is the 1-based index of the seed each starts from.
-#[derive(Debug, Default, Clone, PartialEq)]
-pub struct Segments {
-    pub x: Vec<f64>,
-    pub y: Vec<f64>,
-    pub xend: Vec<f64>,
-    pub yend: Vec<f64>,
-    pub slope: Vec<f64>,
-    pub line: Vec<u64>,
-}
-
-/// Settings of [`hachure_lines`]; lengths are in cells.
-#[derive(Debug, Clone, Copy)]
-pub struct Trace {
-    pub separation: f64,
-    pub step: f64,
-    pub max_steps: usize,
-    pub min_steps: usize,
-}
-
 /// Trace a line from each seed in turn, skipping seeds in taken blocks and
 /// dropping lines of fewer than `min_steps` steps.
 ///
@@ -130,6 +53,83 @@ pub fn hachure_lines(
         out.line.extend(iter::repeat_n(s as u64 + 1, n));
     }
     Ok(out)
+}
+
+/// The slope and downhill direction of each cell; `slope` is NaN off the
+/// surface, on level ground and on ground too flat for lines.
+pub struct Field<'a> {
+    pub slope: &'a [f64],
+    pub dx: &'a [f64],
+    pub dy: &'a [f64],
+    pub rows: usize,
+    pub cols: usize,
+}
+
+impl Field<'_> {
+    /// The cell under `(x, y)`, which must lie on the grid.
+    fn cell(&self, x: f64, y: f64) -> usize {
+        // R: (n_row - floor(y)) + floor(x) * n_row, 1-based and by column.
+        let row = self.rows - 1 - y.floor() as usize;
+        row * self.cols + x.floor() as usize
+    }
+}
+
+/// Line segments: `line` is the 1-based index of the seed each starts from.
+#[derive(Debug, Default, Clone, PartialEq)]
+pub struct Segments {
+    pub x: Vec<f64>,
+    pub y: Vec<f64>,
+    pub xend: Vec<f64>,
+    pub yend: Vec<f64>,
+    pub slope: Vec<f64>,
+    pub line: Vec<u64>,
+}
+
+/// Settings of [`hachure_lines`]; lengths are in cells.
+#[derive(Debug, Clone, Copy)]
+pub struct Trace {
+    pub separation: f64,
+    pub step: f64,
+    pub max_steps: usize,
+    pub min_steps: usize,
+}
+
+/// Blocks of `separation` cells that a line occupies.
+struct Taken {
+    blocks: Vec<bool>,
+    rows: usize,
+    cols: usize,
+    separation: f64,
+}
+
+impl Taken {
+    fn new(field: &Field, separation: f64) -> Result<Self, TryReserveError> {
+        let rows = (field.rows as f64 / separation).ceil() as usize;
+        let cols = (field.cols as f64 / separation).ceil() as usize;
+        // Too many blocks to count is too many to allocate.
+        let n = rows.saturating_mul(cols);
+        let mut blocks = Vec::new();
+        blocks.try_reserve_exact(n)?;
+        blocks.resize(n, false);
+        Ok(Self {
+            blocks,
+            rows,
+            cols,
+            separation,
+        })
+    }
+
+    /// R's `block_index()`, 0-based and by row.
+    fn index(&self, x: f64, y: f64) -> usize {
+        let rows = self.rows as f64;
+        let row = (rows - (y / self.separation).floor()).min(rows).max(1.0);
+        let col = ((x / self.separation).floor() + 1.0).min(self.cols as f64);
+        (row as usize - 1) * self.cols + (col as usize - 1)
+    }
+
+    fn get(&self, x: f64, y: f64) -> bool {
+        self.blocks[self.index(x, y)]
+    }
 }
 
 /// Follow the slope down from `(x, y)`: `xs` and `ys` get the positions,

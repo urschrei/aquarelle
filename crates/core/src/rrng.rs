@@ -73,15 +73,6 @@ impl RRng {
         Self { mt, mti: N }
     }
 
-    fn twist(&mut self) {
-        let mag01 = |y: u32| if y & 1 == 0 { 0 } else { MATRIX_A };
-        for kk in 0..N {
-            let y = (self.mt[kk] & UPPER_MASK) | (self.mt[(kk + 1) % N] & LOWER_MASK);
-            self.mt[kk] = self.mt[(kk + M) % N] ^ (y >> 1) ^ mag01(y);
-        }
-        self.mti = 0;
-    }
-
     /// The next tempered 32-bit output.
     pub fn next_u32(&mut self) -> u32 {
         if self.mti >= N {
@@ -124,18 +115,6 @@ impl RRng {
         min + (max - min) * u
     }
 
-    /// `bits` random bits, drawn 16 at a time as R's `rbits()` does.
-    fn rbits(&mut self, bits: u32) -> f64 {
-        let mut v: i64 = 0;
-        let mut n = 0;
-        while n <= bits {
-            let v1 = (self.unif_rand() * 65536.0).floor() as i64;
-            v = v.wrapping_mul(65536).wrapping_add(v1);
-            n += 16;
-        }
-        (v & ((1i64 << bits) - 1)) as f64
-    }
-
     /// R's `R_unif_index(dn)` with rejection sampling: a whole number in
     /// `[0, dn)`, or 0 when `dn <= 0`.
     pub fn unif_index(&mut self, dn: f64) -> f64 {
@@ -159,5 +138,26 @@ impl RRng {
     pub fn sample_int(&mut self, n: i32) -> i32 {
         assert!(n >= 1, "n must be at least 1");
         self.unif_index(f64::from(n)) as i32 + 1
+    }
+
+    fn twist(&mut self) {
+        let mag01 = |y: u32| if y & 1 == 0 { 0 } else { MATRIX_A };
+        for kk in 0..N {
+            let y = (self.mt[kk] & UPPER_MASK) | (self.mt[(kk + 1) % N] & LOWER_MASK);
+            self.mt[kk] = self.mt[(kk + M) % N] ^ (y >> 1) ^ mag01(y);
+        }
+        self.mti = 0;
+    }
+
+    /// `bits` random bits, drawn 16 at a time as R's `rbits()` does.
+    fn rbits(&mut self, bits: u32) -> f64 {
+        let mut v: i64 = 0;
+        let mut n = 0;
+        while n <= bits {
+            let v1 = (self.unif_rand() * 65536.0).floor() as i64;
+            v = v.wrapping_mul(65536).wrapping_add(v1);
+            n += 16;
+        }
+        (v & ((1i64 << bits) - 1)) as f64
     }
 }

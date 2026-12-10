@@ -30,15 +30,6 @@ impl Mt64 {
         Self { mt, mti: NN }
     }
 
-    fn twist(&mut self) {
-        for i in 0..NN {
-            let x = (self.mt[i] & UM) | (self.mt[(i + 1) % NN] & LM);
-            let mag = if x & 1 == 0 { 0 } else { MATRIX_A };
-            self.mt[i] = self.mt[(i + MM) % NN] ^ (x >> 1) ^ mag;
-        }
-        self.mti = 0;
-    }
-
     /// The next output, as `gen()`.
     pub fn next_u64(&mut self) -> u64 {
         if self.mti >= NN {
@@ -51,5 +42,14 @@ impl Mt64 {
         x ^= (x << 37) & 0xFFF7_EEE0_0000_0000;
         x ^= x >> 43;
         x
+    }
+
+    fn twist(&mut self) {
+        for i in 0..NN {
+            let x = (self.mt[i] & UM) | (self.mt[(i + 1) % NN] & LM);
+            let mag = if x & 1 == 0 { 0 } else { MATRIX_A };
+            self.mt[i] = self.mt[(i + MM) % NN] ^ (x >> 1) ^ mag;
+        }
+        self.mti = 0;
     }
 }
