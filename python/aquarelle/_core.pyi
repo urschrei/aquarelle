@@ -38,7 +38,12 @@ def composite_images(
 def simplex_points(x: _F64, y: _F64, frequency: float, seed: int) -> _F64: ...
 def fmm_spline(x: _F64, y: _F64, xout: _F64) -> _F64: ...
 def bilinear_resample(
-    z: _F64, px: _F64, py_: _F64, scale_x: float, scale_y: float
+    z: _F64,
+    px: _F64,
+    py_: _F64,
+    scale_x: float,
+    scale_y: float,
+    threads: int | None = None,
 ) -> _F64: ...
 def hachure_trace(
     slope: _F64,

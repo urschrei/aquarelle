@@ -1,5 +1,6 @@
 //! The kernels that aquarelle's Python side calls, at the sizes of a
-//! figure about 7 inches wide at 200 dpi, each on one thread.
+//! figure about 7 inches wide at 200 dpi, each on one thread. Resampling
+//! is also measured on the default number of threads.
 
 use std::hint;
 
@@ -10,7 +11,9 @@ use aquarelle_core::distance::Mask;
 use aquarelle_core::hachure;
 use aquarelle_core::hachure::Field;
 use aquarelle_core::hachure::Trace;
+use aquarelle_core::parallel;
 use aquarelle_core::resample;
+use aquarelle_core::resample::Grid;
 use aquarelle_core::simplex;
 use aquarelle_core::simplex::Fbm;
 use aquarelle_core::simplex::Spec;
@@ -111,20 +114,21 @@ fn bench_resample(c: &mut Criterion) {
     let px: Vec<f64> = (0..n).map(|k| (k % out_cols) as f64 * 4.0 + 2.0).collect();
     let py: Vec<f64> = (0..n).map(|k| (k / out_cols) as f64 * 4.0 + 2.0).collect();
     let mut out = vec![0.0; n];
-    c.bench_function("resample/quarter", |b| {
-        b.iter(|| {
-            resample::bilinear(
-                hint::black_box(&z),
-                rows,
-                cols,
-                &px,
-                &py,
-                0.25,
-                0.25,
-                &mut out,
-            );
-        })
-    });
+    for (name, threads) in [
+        ("resample/quarter", 1),
+        ("resample/quarter-threads", parallel::default_threads()),
+    ] {
+        c.bench_function(name, |b| {
+            b.iter(|| {
+                let grid = Grid {
+                    z: hint::black_box(&z),
+                    rows,
+                    cols,
+                };
+                resample::bilinear(grid, &px, &py, 0.25, 0.25, threads, &mut out);
+            })
+        });
+    }
 }
 
 fn bench_hachure(c: &mut Criterion) {
