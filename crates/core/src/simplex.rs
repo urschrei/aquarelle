@@ -10,7 +10,9 @@ use crate::parallel;
 #[derive(Clone, Debug)]
 pub struct Simplex {
     perm: [u8; 512],
-    perm12: [u8; 512],
+    /// The gradient that FastNoise's `perm12` selects for each entry of
+    /// `perm`, so that a lookup needs no second table.
+    gradients: [[f64; 2]; 512],
 }
 
 impl Simplex {
@@ -20,7 +22,7 @@ impl Simplex {
         // C++ converts the int seed to the 64-bit result type with sign extension.
         let mut generator = Mt64::new(i64::from(seed) as u64);
         let mut perm = [0u8; 512];
-        let mut perm12 = [0u8; 512];
+        let mut gradients = [[0.0; 2]; 512];
         for (i, p) in perm.iter_mut().take(256).enumerate() {
             *p = i as u8;
         }
@@ -30,10 +32,10 @@ impl Simplex {
             perm[j] = perm[k];
             perm[j + 256] = perm[k];
             perm[k] = l;
-            perm12[j] = perm[j] % 12;
-            perm12[j + 256] = perm[j] % 12;
+            gradients[j] = GRADIENTS[usize::from(perm[j] % 12)];
+            gradients[j + 256] = gradients[j];
         }
-        Self { perm, perm12 }
+        Self { perm, gradients }
     }
 
     /// The permutation table's first half: a permutation of 0..=255.
@@ -44,7 +46,7 @@ impl Simplex {
 
     /// FastNoise's `SingleSimplex(offset, x, y)`; coordinates already scaled.
     #[must_use]
-    #[inline]
+    #[inline(always)]
     pub fn single(&self, offset: u8, x: f64, y: f64) -> f64 {
         let mut t = (x + y) * F2;
         let i = fast_floor(x + t);
@@ -54,21 +56,22 @@ impl Simplex {
         let x0 = x - (f64::from(i) - t);
         let y0 = y - (f64::from(j) - t);
 
-        let (i1, j1) = if x0 > y0 { (1, 0) } else { (0, 1) };
+        // (1, 0) for the lower triangle, else (0, 1), without a branch.
+        let i1 = i32::from(x0 > y0);
+        let j1 = 1 - i1;
 
         let x1 = x0 - f64::from(i1) + G2;
         let y1 = y0 - f64::from(j1) + G2;
         let x2 = x0 - 1.0 + 2.0 * G2;
         let y2 = y0 - 1.0 + 2.0 * G2;
 
+        // The falloff is computed for every corner and then dropped where
+        // `t < 0`, so that the choice is a select and not a branch.
         let corner = |xd: f64, yd: f64, ci: i32, cj: i32| {
             let t = 0.5 - xd * xd - yd * yd;
-            if t < 0.0 {
-                0.0
-            } else {
-                let t = t * t;
-                t * t * self.grad(offset, ci, cj, xd, yd)
-            }
+            let t2 = t * t;
+            let n = t2 * t2 * self.grad(offset, ci, cj, xd, yd);
+            if t < 0.0 { 0.0 } else { n }
         };
         let n0 = corner(x0, y0, i, j);
         let n1 = corner(x1, y1, i.wrapping_add(i1), j.wrapping_add(j1));
@@ -122,10 +125,13 @@ impl Simplex {
         }
     }
 
+    /// FastNoise's `GradCoord2D`: `(xd, yd)` dotted with the gradient of
+    /// corner `(x, y)`.
     fn grad(&self, offset: u8, x: i32, y: i32, xd: f64, yd: f64) -> f64 {
-        let row = self.perm[((y & 0xff) as usize) + usize::from(offset)];
-        let lut = usize::from(self.perm12[((x & 0xff) as usize) + usize::from(row)]);
-        xd * GRAD_X[lut] + yd * GRAD_Y[lut]
+        // Each index is at most 510.
+        let row = self.perm[(y & 0xff) as usize + usize::from(offset)];
+        let [gx, gy] = self.gradients[(x & 0xff) as usize + usize::from(row)];
+        xd * gx + yd * gy
     }
 }
 
@@ -274,8 +280,21 @@ fn normalise(values: &mut [f64]) {
     }
 }
 
-const GRAD_X: [f64; 12] = [1., -1., 1., -1., 1., -1., 1., -1., 0., 0., 0., 0.];
-const GRAD_Y: [f64; 12] = [1., 1., -1., -1., 0., 0., 0., 0., 1., -1., 1., -1.];
+/// FastNoise's 12 gradients: pairs from its arrays `GRAD_X` and `GRAD_Y`.
+const GRADIENTS: [[f64; 2]; 12] = [
+    [1., 1.],
+    [-1., 1.],
+    [1., -1.],
+    [-1., -1.],
+    [1., 0.],
+    [-1., 0.],
+    [1., 0.],
+    [-1., 0.],
+    [0., 1.],
+    [0., -1.],
+    [0., 1.],
+    [0., -1.],
+];
 
 const SQRT3: f64 = 1.732_050_807_568_877_2;
 const F2: f64 = 0.5 * (SQRT3 - 1.0);
