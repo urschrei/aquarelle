@@ -99,10 +99,10 @@ fn band(images: &[Image], top: usize, cols: usize, block: &mut [u8]) {
             let (src, dst) = (src.as_chunks::<4>().0, dst.as_chunks_mut::<4>().0);
             let cells = src.iter().zip(dst).zip(out.as_chunks_mut::<4>().0);
             for (((s, d), o), (n, x)) in cells.zip(far.iter_mut().zip(&across)) {
-                let a = f64::from(s[3]) / 255.0;
+                let a = BYTE_SHARE[usize::from(s[3])];
                 let keep = 1.0 - a;
                 for c in 0..3 {
-                    d[c] = f64::from(s[c]) / 255.0 * a + d[c] * keep;
+                    d[c] = BYTE_SHARE[usize::from(s[c])] * a + d[c] * keep;
                 }
                 d[3] = a + d[3] * keep;
                 let distance = x + down;
@@ -124,6 +124,18 @@ fn band(images: &[Image], top: usize, cols: usize, block: &mut [u8]) {
         d[3] = byte(a);
     }
 }
+
+/// Each byte as a share of 255: the quotients `f64::from(b) / 255.0`
+/// gives, without a division for each channel of each cell.
+const BYTE_SHARE: [f64; 256] = {
+    let mut share = [0.0; 256];
+    let mut b = 0;
+    while b < 256 {
+        share[b] = b as f64 / 255.0;
+        b += 1;
+    }
+    share
+};
 
 /// How far the middle of cell `k` of `n` lies from the middle of all `n`,
 /// as a share of `n`.
@@ -234,5 +246,15 @@ mod tests {
             over(&images, 300, 210, 1).unwrap(),
             over(&images, 300, 210, 6).unwrap()
         );
+    }
+
+    #[test]
+    fn byte_shares_are_each_byte_over_255() {
+        for b in 0..=255u8 {
+            assert_eq!(
+                BYTE_SHARE[usize::from(b)].to_bits(),
+                (f64::from(b) / 255.0).to_bits()
+            );
+        }
     }
 }
