@@ -1,8 +1,10 @@
 //! 2D simplex noise as FastNoise computes it (Jordan Peck, MIT licence),
 //! in the double-precision build that the R package ambient uses.
 
+use std::collections::TryReserveError;
+
 use crate::mt64::Mt64;
-use crate::parallel::{TASK_CELLS, run, threads_for};
+use crate::parallel;
 
 const GRAD_X: [f64; 12] = [1., -1., 1., -1., 1., -1., 1., -1., 0., 0., 0., 0.];
 const GRAD_Y: [f64; 12] = [1., 1., -1., -1., 0., 0., 0., 0., 1., -1., 1., -1.];
@@ -208,7 +210,7 @@ pub fn grid(
     seed: i32,
     frequency: f64,
     fbm: Option<&Fbm>,
-) -> Result<Vec<f64>, std::collections::TryReserveError> {
+) -> Result<Vec<f64>, TryReserveError> {
     let spec = Spec {
         rows,
         cols,
@@ -245,10 +247,7 @@ pub struct Spec {
 /// # Errors
 ///
 /// Fails when the grids cannot be allocated.
-pub fn grids(
-    specs: &[Spec],
-    threads: usize,
-) -> Result<Vec<Vec<f64>>, std::collections::TryReserveError> {
+pub fn grids(specs: &[Spec], threads: usize) -> Result<Vec<Vec<f64>>, TryReserveError> {
     let mut out = Vec::with_capacity(specs.len());
     for spec in specs {
         let mut values = Vec::new();
@@ -263,15 +262,15 @@ pub fn grids(
         if spec.cols == 0 {
             continue;
         }
-        let rows = (TASK_CELLS / spec.cols).max(1);
+        let rows = (parallel::TASK_CELLS / spec.cols).max(1);
         for (k, block) in values.chunks_mut(rows * spec.cols).enumerate() {
             tasks.push((spec, k * rows, block));
         }
     }
     let cells = specs.iter().map(|s| s.rows * s.cols).sum();
-    run(
+    parallel::run(
         tasks,
-        threads_for(cells, threads),
+        parallel::threads_for(cells, threads),
         |(spec, first, block)| {
             let noise = Simplex::new(spec.seed);
             for (i, row) in block.chunks_exact_mut(spec.cols).enumerate() {
