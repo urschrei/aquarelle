@@ -100,41 +100,59 @@ pub fn distances(masks: &[Mask], threads: usize) -> Result<Vec<Vec<f64>>, TryRes
 /// least `rows + cols` where its column has none.
 fn columns(mask: Mask, first: usize, stripe: &mut [&mut [f64]]) {
     let far = (mask.rows + mask.cols) as f64;
+    // Down: the distance to the nearest cell of the mask above or here.
     for r in 0..stripe.len() {
-        let cells = &mask.cells[r * mask.cols + first..];
-        for c in 0..stripe[r].len() {
-            stripe[r][c] = if cells[c] {
-                0.0
-            } else if r == 0 {
-                far
-            } else {
-                stripe[r - 1][c] + 1.0
-            };
+        let (done, rest) = stripe.split_at_mut(r);
+        let here = &mut *rest[0];
+        let cells = &mask.cells[r * mask.cols + first..][..here.len()];
+        match done.last() {
+            None => {
+                for (v, &m) in here.iter_mut().zip(cells) {
+                    *v = if m { 0.0 } else { far };
+                }
+            }
+            Some(above) => {
+                for ((v, &m), &a) in here.iter_mut().zip(cells).zip(above.iter()) {
+                    *v = if m { 0.0 } else { a + 1.0 };
+                }
+            }
         }
     }
-    for r in (0..stripe.len().saturating_sub(1)).rev() {
-        for c in 0..stripe[r].len() {
-            let below = stripe[r + 1][c];
-            if below < stripe[r][c] {
-                stripe[r][c] = below + 1.0;
-            }
+    // Up: the distance to the nearest cell below, where that is nearer.
+    // The values are whole numbers: where `below < v <= below + 1`, `v`
+    // is already `below + 1`, so the test `below + 1 < v` gives the same
+    // values as `below < v`. The select compiles to MINSD, as `f64::min`
+    // does not.
+    for r in (1..stripe.len()).rev() {
+        let (upper, lower) = stripe.split_at_mut(r);
+        let (here, below) = (&mut *upper[r - 1], &*lower[0]);
+        for (v, &b) in here.iter_mut().zip(below.iter()) {
+            let up = b + 1.0;
+            *v = if up < *v { up } else { *v };
         }
     }
 }
 
 /// The stacks of one row's lower envelope.
 struct Scratch {
-    g: Vec<i64>,
+    /// The squared distance down each column.
+    h: Vec<i64>,
+    /// For each part of the envelope, the column nearest to it.
     s: Vec<usize>,
+    /// For each part of the envelope, its first column.
     t: Vec<usize>,
+    /// For each part of the envelope, the squared distance at its first
+    /// column.
+    start: Vec<i64>,
 }
 
 impl Scratch {
     fn new(cols: usize) -> Self {
         Self {
-            g: vec![0; cols],
+            h: vec![0; cols],
             s: vec![0; cols],
             t: vec![0; cols],
+            start: vec![0; cols],
         }
     }
 
@@ -143,49 +161,63 @@ impl Scratch {
     /// mask, which is nearer than any column of distance `far` or more.
     fn row(&mut self, row: &mut [f64], far: usize) {
         let n = row.len();
+        let h = &mut self.h[..n];
         // Whole numbers below rows + cols, far beyond 2^53.
-        for (g, &v) in self.g.iter_mut().zip(row.iter()) {
-            *g = v as i64;
+        for (h, &v) in h.iter_mut().zip(row.iter()) {
+            let g = v as i64;
+            *h = g * g;
         }
-        let g = &self.g;
-        let (s, t) = (&mut self.s, &mut self.t);
+        let h = &*h;
+        let s = &mut self.s[..n];
+        let t = &mut self.t[..n];
+        let start = &mut self.start[..n];
         // Squared distance from column x to the nearest cell in column i.
         let f = |x: usize, i: usize| {
-            let d = x.abs_diff(i) as i64;
-            d * d + g[i] * g[i]
+            let d = x as i64 - i as i64;
+            d * d + h[i]
         };
-        // The first column from which u is at least as near as i < u.
+        // The first column from which u is nearer than i < u.
         let sep = |i: usize, u: usize| {
             let (a, b) = (i as i64, u as i64);
-            (b * b - a * a + g[u] * g[u] - g[i] * g[i]).div_euclid(2 * (b - a)) + 1
+            (b * b - a * a + h[u] - h[i]).div_euclid(2 * (b - a)) + 1
         };
-        debug_assert!(g.iter().any(|&v| (v as usize) < far));
+        debug_assert!(h.iter().any(|&v| v < (far * far) as i64));
+
         let mut q = 0usize;
         s[0] = 0;
         t[0] = 0;
+        start[0] = h[0];
         for u in 1..n {
             loop {
-                if f(t[q], s[q]) <= f(t[q], u) {
+                let here = f(t[q], u);
+                if start[q] <= here {
                     let w = sep(s[q], u);
                     if w < n as i64 {
                         q += 1;
                         s[q] = u;
                         t[q] = w as usize;
+                        start[q] = f(t[q], u);
                     }
                     break;
                 }
                 if q == 0 {
                     s[0] = u;
+                    start[0] = here;
                     break;
                 }
                 q -= 1;
             }
         }
-        for u in (0..n).rev() {
-            row[u] = (f(u, s[q]) as f64).sqrt();
-            if u == t[q] && q > 0 {
-                q -= 1;
+
+        // Each part of the envelope, from its first column to the next
+        // part's: `t` increases strictly, as `sep` finds where u is nearer.
+        let mut end = n;
+        for k in (0..=q).rev() {
+            let (first, nearest) = (t[k], s[k]);
+            for (u, v) in (first..end).zip(&mut row[first..end]) {
+                *v = (f(u, nearest) as f64).sqrt();
             }
+            end = first;
         }
     }
 }
