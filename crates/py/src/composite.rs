@@ -36,7 +36,11 @@ pub(crate) fn composite_images<'py>(
         if shape[2] != 4 {
             return Err(PyValueError::new_err("images must have 4 channels"));
         }
-        if row + shape[0] > rows || col + shape[1] > cols {
+        // Positions near usize::MAX must not wrap round into the grid.
+        let fits = |start: usize, len: usize, limit: usize| {
+            start.checked_add(len).is_some_and(|end| end <= limit)
+        };
+        if !(fits(*row, shape[0], rows) && fits(*col, shape[1], cols)) {
             return Err(PyValueError::new_err("images must lie within the grid"));
         }
         placed.push(Image {
