@@ -19,21 +19,18 @@ pub fn hachure_lines(
 ) -> Result<Segments, TryReserveError> {
     let mut taken = Taken::new(field, trace.separation)?;
     let mut out = Segments::default();
-    let mut xs = Vec::new();
-    let mut ys = Vec::new();
-    let mut slopes = Vec::new();
+    let mut line = Line::default();
     for (s, (&x, &y)) in seeds_x.iter().zip(seeds_y).enumerate() {
         if taken.get(x, y) {
             continue;
         }
-        trace_line(field, x, y, &taken, trace, &mut xs, &mut ys, &mut slopes)?;
-        let n = slopes.len();
+        line.follow(field, x, y, &taken, trace)?;
+        let n = line.slopes.len();
         if n < trace.min_steps {
             continue;
         }
-        for (&px, &py) in xs.iter().zip(&ys) {
-            let i = taken.index(px, py);
-            taken.blocks[i] = true;
+        for (&px, &py) in line.xs.iter().zip(&line.ys) {
+            taken.set(px, py);
         }
         for v in [
             &mut out.x,
@@ -45,11 +42,11 @@ pub fn hachure_lines(
             v.try_reserve(n)?;
         }
         out.line.try_reserve(n)?;
-        out.x.extend_from_slice(&xs[..n]);
-        out.y.extend_from_slice(&ys[..n]);
-        out.xend.extend_from_slice(&xs[1..]);
-        out.yend.extend_from_slice(&ys[1..]);
-        out.slope.extend_from_slice(&slopes);
+        out.x.extend_from_slice(&line.xs[..n]);
+        out.y.extend_from_slice(&line.ys[..n]);
+        out.xend.extend_from_slice(&line.xs[1..]);
+        out.yend.extend_from_slice(&line.ys[1..]);
+        out.slope.extend_from_slice(&line.slopes);
         out.line.extend(iter::repeat_n(s as u64 + 1, n));
     }
     Ok(out)
@@ -130,52 +127,66 @@ impl Taken {
     fn get(&self, x: f64, y: f64) -> bool {
         self.blocks[self.index(x, y)]
     }
+
+    fn set(&mut self, x: f64, y: f64) {
+        let i = self.index(x, y);
+        self.blocks[i] = true;
+    }
 }
 
-/// Follow the slope down from `(x, y)`: `xs` and `ys` get the positions,
-/// one more than `slopes`, which get the slope at the start of each step.
-#[allow(clippy::too_many_arguments)]
-fn trace_line(
-    field: &Field,
-    mut x: f64,
-    mut y: f64,
-    taken: &Taken,
-    trace: Trace,
-    xs: &mut Vec<f64>,
-    ys: &mut Vec<f64>,
-    slopes: &mut Vec<f64>,
-) -> Result<(), TryReserveError> {
-    xs.clear();
-    ys.clear();
-    slopes.clear();
-    xs.try_reserve(1)?;
-    ys.try_reserve(1)?;
-    xs.push(x);
-    ys.push(y);
-    let (cols, rows) = (field.cols as f64, field.rows as f64);
-    for _ in 0..trace.max_steps {
-        let cell = field.cell(x, y);
-        let slope = field.slope[cell];
-        if slope.is_nan() {
-            break;
+/// One traced line. Its buffers are kept from one seed to the next.
+#[derive(Default)]
+struct Line {
+    /// Positions, one more than `slopes`.
+    xs: Vec<f64>,
+    ys: Vec<f64>,
+    /// The slope at the start of each step.
+    slopes: Vec<f64>,
+}
+
+impl Line {
+    /// Follow the slope down from `(x, y)` until the line leaves the
+    /// surface or the grid, enters a taken block, or has `max_steps` steps.
+    fn follow(
+        &mut self,
+        field: &Field,
+        mut x: f64,
+        mut y: f64,
+        taken: &Taken,
+        trace: Trace,
+    ) -> Result<(), TryReserveError> {
+        self.xs.clear();
+        self.ys.clear();
+        self.slopes.clear();
+        self.xs.try_reserve(1)?;
+        self.ys.try_reserve(1)?;
+        self.xs.push(x);
+        self.ys.push(y);
+        let (cols, rows) = (field.cols as f64, field.rows as f64);
+        for _ in 0..trace.max_steps {
+            let cell = field.cell(x, y);
+            let slope = field.slope[cell];
+            if slope.is_nan() {
+                break;
+            }
+            x += field.dx[cell] * trace.step;
+            y += field.dy[cell] * trace.step;
+            // R stops with an error on a NaN position; here the line ends.
+            if !(x >= 0.0 && x < cols && y >= 0.0 && y < rows) {
+                break;
+            }
+            if taken.get(x, y) {
+                break;
+            }
+            self.xs.try_reserve(1)?;
+            self.ys.try_reserve(1)?;
+            self.slopes.try_reserve(1)?;
+            self.xs.push(x);
+            self.ys.push(y);
+            self.slopes.push(slope);
         }
-        x += field.dx[cell] * trace.step;
-        y += field.dy[cell] * trace.step;
-        // R stops with an error on a NaN position; here the line ends.
-        if !(x >= 0.0 && x < cols && y >= 0.0 && y < rows) {
-            break;
-        }
-        if taken.get(x, y) {
-            break;
-        }
-        xs.try_reserve(1)?;
-        ys.try_reserve(1)?;
-        slopes.try_reserve(1)?;
-        xs.push(x);
-        ys.push(y);
-        slopes.push(slope);
+        Ok(())
     }
-    Ok(())
 }
 
 #[cfg(test)]
