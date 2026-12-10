@@ -6,79 +6,11 @@ use std::collections::TryReserveError;
 use crate::mt64::Mt64;
 use crate::parallel;
 
-const GRAD_X: [f64; 12] = [1., -1., 1., -1., 1., -1., 1., -1., 0., 0., 0., 0.];
-const GRAD_Y: [f64; 12] = [1., 1., -1., -1., 0., 0., 0., 0., 1., -1., 1., -1.];
-
-const SQRT3: f64 = 1.732_050_807_568_877_2;
-const F2: f64 = 0.5 * (SQRT3 - 1.0);
-const G2: f64 = (3.0 - SQRT3) / 6.0;
-
-/// C's `(int)f` as x86-64 computes it: truncation, and `i32::MIN` when
-/// the result does not fit (C leaves that case undefined).
-#[inline]
-fn trunc_int(f: f64) -> i32 {
-    // Exactly the `f` whose truncation fits, NaN excluded; `as` truncates
-    // them, without the call `f.trunc()` costs.
-    if f > -2_147_483_649.0 && f < 2_147_483_648.0 {
-        f as i32
-    } else {
-        i32::MIN
-    }
-}
-
-/// FastNoise's floor: `(int)f` for `f >= 0`, else `(int)f - 1`.
-///
-/// For negative whole numbers this is one less than the true floor;
-/// FastNoise has the same quirk, and reproducing it keeps outputs equal.
-#[inline]
-fn fast_floor(f: f64) -> i32 {
-    if f >= 0.0 {
-        trunc_int(f)
-    } else {
-        trunc_int(f).wrapping_sub(1)
-    }
-}
-
 /// A seeded simplex noise generator.
 #[derive(Clone, Debug)]
 pub struct Simplex {
     perm: [u8; 512],
     perm12: [u8; 512],
-}
-
-/// Settings for fractal Brownian motion (FastNoise's `FBM` type).
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Fbm {
-    /// Number of octaves; at least 1.
-    pub octaves: u32,
-    /// Frequency multiplier between octaves.
-    pub lacunarity: f64,
-    /// Amplitude multiplier between octaves.
-    pub gain: f64,
-}
-
-impl Default for Fbm {
-    fn default() -> Self {
-        Self {
-            octaves: 3,
-            lacunarity: 2.0,
-            gain: 0.5,
-        }
-    }
-}
-
-impl Fbm {
-    /// The factor that scales the sum of octaves back into [-1, 1].
-    #[must_use]
-    pub fn bounding(&self) -> f64 {
-        let mut amp = self.gain;
-        let mut amp_fractal = 1.0;
-        for _ in 1..self.octaves {
-            amp_fractal += amp;
-            amp *= self.gain;
-        }
-        1.0 / amp_fractal
-    }
 }
 
 impl Simplex {
@@ -108,12 +40,6 @@ impl Simplex {
     #[must_use]
     pub fn permutation(&self) -> &[u8] {
         &self.perm[..256]
-    }
-
-    fn grad(&self, offset: u8, x: i32, y: i32, xd: f64, yd: f64) -> f64 {
-        let row = self.perm[((y & 0xff) as usize) + usize::from(offset)];
-        let lut = usize::from(self.perm12[((x & 0xff) as usize) + usize::from(row)]);
-        xd * GRAD_X[lut] + yd * GRAD_Y[lut]
     }
 
     /// FastNoise's `SingleSimplex(offset, x, y)`; coordinates already scaled.
@@ -193,6 +119,47 @@ impl Simplex {
                     *v = self.get(j as f64, y, frequency);
                 }
             }
+        }
+    }
+
+    fn grad(&self, offset: u8, x: i32, y: i32, xd: f64, yd: f64) -> f64 {
+        let row = self.perm[((y & 0xff) as usize) + usize::from(offset)];
+        let lut = usize::from(self.perm12[((x & 0xff) as usize) + usize::from(row)]);
+        xd * GRAD_X[lut] + yd * GRAD_Y[lut]
+    }
+}
+
+/// Settings for fractal Brownian motion (FastNoise's `FBM` type).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Fbm {
+    /// Number of octaves; at least 1.
+    pub octaves: u32,
+    /// Frequency multiplier between octaves.
+    pub lacunarity: f64,
+    /// Amplitude multiplier between octaves.
+    pub gain: f64,
+}
+
+impl Fbm {
+    /// The factor that scales the sum of octaves back into [-1, 1].
+    #[must_use]
+    pub fn bounding(&self) -> f64 {
+        let mut amp = self.gain;
+        let mut amp_fractal = 1.0;
+        for _ in 1..self.octaves {
+            amp_fractal += amp;
+            amp *= self.gain;
+        }
+        1.0 / amp_fractal
+    }
+}
+
+impl Default for Fbm {
+    fn default() -> Self {
+        Self {
+            octaves: 3,
+            lacunarity: 2.0,
+            gain: 0.5,
         }
     }
 }
@@ -304,5 +271,38 @@ fn normalise(values: &mut [f64]) {
         for v in values.iter_mut() {
             *v /= peak;
         }
+    }
+}
+
+const GRAD_X: [f64; 12] = [1., -1., 1., -1., 1., -1., 1., -1., 0., 0., 0., 0.];
+const GRAD_Y: [f64; 12] = [1., 1., -1., -1., 0., 0., 0., 0., 1., -1., 1., -1.];
+
+const SQRT3: f64 = 1.732_050_807_568_877_2;
+const F2: f64 = 0.5 * (SQRT3 - 1.0);
+const G2: f64 = (3.0 - SQRT3) / 6.0;
+
+/// C's `(int)f` as x86-64 computes it: truncation, and `i32::MIN` when
+/// the result does not fit (C leaves that case undefined).
+#[inline]
+fn trunc_int(f: f64) -> i32 {
+    // Exactly the `f` whose truncation fits, NaN excluded; `as` truncates
+    // them, without the call `f.trunc()` costs.
+    if f > -2_147_483_649.0 && f < 2_147_483_648.0 {
+        f as i32
+    } else {
+        i32::MIN
+    }
+}
+
+/// FastNoise's floor: `(int)f` for `f >= 0`, else `(int)f - 1`.
+///
+/// For negative whole numbers this is one less than the true floor;
+/// FastNoise has the same quirk, and reproducing it keeps outputs equal.
+#[inline]
+fn fast_floor(f: f64) -> i32 {
+    if f >= 0.0 {
+        trunc_int(f)
+    } else {
+        trunc_int(f).wrapping_sub(1)
     }
 }
