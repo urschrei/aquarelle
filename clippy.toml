@@ -1,0 +1,7 @@
+[[disallowed-methods]]
+path = "std::iter::Iterator::for_each"
+reason = "use a for loop: a combinator closure must not have side effects"
+
+[[disallowed-methods]]
+path = "std::iter::Iterator::try_for_each"
+reason = "use a for loop: a combinator closure must not have side effects"

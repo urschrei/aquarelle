@@ -12,3 +12,6 @@ crate-type = ["cdylib"]
 aquarelle-core = { path = "../core" }
 numpy = "0.30.0"
 pyo3 = { version = "0.30.1", features = ["abi3-py311"] }
+
+[lints]
+workspace = true

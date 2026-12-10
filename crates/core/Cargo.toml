@@ -9,3 +9,6 @@ publish = false
 
 [dev-dependencies]
 hegeltest = "0.54.3"
+
+[lints]
+workspace = true
