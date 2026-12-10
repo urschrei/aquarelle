@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- Noise, washes and paint layers take less time to compute: the compiled noise takes about 30% less time, the distances that washes use about 25% less, and laying paint layers over one another about 35% less. Figures are unchanged, to the bit
+- Resampling heights for `hachure` uses at most 8 threads, as every other computation does; it used one thread for each core of the machine
+
 ## 0.4.0
 
 - **Breaking:** aquarelle needs Matplotlib 3.11 or later, where it took 3.10
