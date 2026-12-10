@@ -5,28 +5,34 @@
 //! right and `y` down, so that the centre of cell `(r, c)` is at
 //! `(c + 0.5, r + 0.5)`. Grids are row-major.
 
-/// Resample `z` (`rows` by `cols`, NaN where unknown) at points `(px, py)`.
+use crate::parallel;
+
+/// Taps in a task: about a tenth of a millisecond of work, so that the
+/// tasks share out evenly among threads, and the queue costs little.
+const TASK_TAPS: usize = 1 << 16;
+
+/// Resample `grid` at points `(px, py)`.
 ///
 /// The tent kernel is scaled by `scale_x` and `scale_y`, each in `(0, 1]`:
 /// a target cell `1 / scale` source cells wide averages the cells under it.
 /// Unknown cells and cells beyond the edge drop out of the weights. A point
-/// whose own cell is unknown or off the grid is unknown.
+/// whose own cell is unknown or off the grid is unknown. Computed on at
+/// most `threads` threads; the result does not depend on how many.
 ///
 /// # Panics
 ///
-/// If `px`, `py` and `out` differ in length, `z` is not `rows * cols`
-/// long, or a scale is not in `(0, 1]`.
-#[allow(clippy::too_many_arguments)]
+/// If `px`, `py` and `out` differ in length, the grid's cells are not
+/// `rows * cols` long, or a scale is not in `(0, 1]`.
 pub fn bilinear(
-    z: &[f64],
-    rows: usize,
-    cols: usize,
+    grid: Grid,
     px: &[f64],
     py: &[f64],
     scale_x: f64,
     scale_y: f64,
+    threads: usize,
     out: &mut [f64],
 ) {
+    let Grid { z, rows, cols } = grid;
     assert_eq!(z.len(), rows * cols);
     assert!(px.len() == py.len() && px.len() == out.len());
     assert!(scale_x > 0.0 && scale_x <= 1.0 && scale_y > 0.0 && scale_y <= 1.0);
@@ -42,25 +48,28 @@ pub fn bilinear(
         radius_x,
         radius_y,
     };
-    // Points are independent: share them among threads when there are
-    // enough taps to pay for them.
-    let taps = (4 * radius_x * radius_y) as f64 * px.len() as f64;
-    let threads = if taps < 1e6 {
-        1
-    } else {
-        std::thread::available_parallelism().map_or(1, |n| n.get())
-    };
-    let chunk = px.len().div_ceil(threads).max(1);
-    std::thread::scope(|scope| {
-        for ((px, py), out) in px
-            .chunks(chunk)
-            .zip(py.chunks(chunk))
-            .zip(out.chunks_mut(chunk))
-        {
-            let kernel = &kernel;
-            scope.spawn(move || kernel.sample(px, py, out));
-        }
+    // Points are independent: blocks of them are shared among threads.
+    let taps = (4 * radius_x as usize).saturating_mul(radius_y as usize);
+    let chunk = (TASK_TAPS / taps).max(1);
+    let tasks: Vec<_> = px
+        .chunks(chunk)
+        .zip(py.chunks(chunk))
+        .zip(out.chunks_mut(chunk))
+        .collect();
+    parallel::run(tasks, threads, |((px, py), out)| {
+        kernel.sample(px, py, out);
     });
+}
+
+/// Heights to resample.
+#[derive(Clone, Copy, Debug)]
+pub struct Grid<'a> {
+    /// `rows * cols` cells, row-major, NaN where unknown.
+    pub z: &'a [f64],
+    /// Rows of the grid.
+    pub rows: usize,
+    /// Columns of the grid.
+    pub cols: usize,
 }
 
 struct Kernel<'a> {
@@ -136,13 +145,19 @@ mod tests {
         // wide: every cell weighs the same.
         let z = [1.0, 2.0, 3.0, 4.0];
         let mut out = [0.0];
-        bilinear(&z, 2, 2, &[1.0], &[1.0], 0.5, 0.5, &mut out);
+        let grid = Grid {
+            z: &z,
+            rows: 2,
+            cols: 2,
+        };
+        bilinear(grid, &[1.0], &[1.0], 0.5, 0.5, 1, &mut out);
         assert_eq!(out[0], 2.5);
         // An unknown cell drops out; the point's own cell must be known.
         let z = [1.0, f64::NAN, 3.0, 4.0];
-        bilinear(&z, 2, 2, &[0.5], &[0.5], 1.0, 1.0, &mut out);
+        let grid = Grid { z: &z, ..grid };
+        bilinear(grid, &[0.5], &[0.5], 1.0, 1.0, 1, &mut out);
         assert_eq!(out[0], 1.0);
-        bilinear(&z, 2, 2, &[1.5], &[0.5], 1.0, 1.0, &mut out);
+        bilinear(grid, &[1.5], &[0.5], 1.0, 1.0, 1, &mut out);
         assert!(out[0].is_nan());
     }
 
@@ -164,7 +179,8 @@ mod tests {
         let py: Vec<f64> = (0..n).map(|k| (k as f64 * 0.41421) % 302.0 - 1.0).collect();
         let (sx, sy) = (0.3, 0.45);
         let mut threaded = vec![0.0; n];
-        bilinear(&z, rows, cols, &px, &py, sx, sy, &mut threaded);
+        let grid = Grid { z: &z, rows, cols };
+        bilinear(grid, &px, &py, sx, sy, 4, &mut threaded);
         let kernel = Kernel {
             z: &z,
             rows: rows as i64,

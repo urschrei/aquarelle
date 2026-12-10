@@ -20,6 +20,7 @@ from typing import Literal
 from matplotlib.axes import Axes
 from matplotlib.typing import ColorType
 from aquarelle.typing import CRSLike, DataArrayLike, Shapes
+from aquarelle import _r
 from aquarelle._artist import (
     as_shapes,
     check_axes,
@@ -298,6 +299,7 @@ def sample_heights(elevation: Elevation, x: np.ndarray, y: np.ndarray) -> np.nda
         np.ascontiguousarray(py.ravel()),
         _kernel_scale(px),
         _kernel_scale(py),
+        _r.THREADS,
     )
     return out.reshape(px.shape)
 
