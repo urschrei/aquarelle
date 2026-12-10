@@ -4,10 +4,10 @@ use aquarelle_core::hachure;
 use aquarelle_core::hachure::Field;
 use aquarelle_core::hachure::Trace;
 use aquarelle_core::rrng::RRng;
-use aquarelle_core::rstats::Spline;
 use aquarelle_core::simplex;
 use aquarelle_core::simplex::Fbm;
 use aquarelle_core::simplex::Simplex;
+use aquarelle_core::spline::Spline;
 use hegel::TestCase;
 use hegel::generators as gs;
 
