@@ -6,8 +6,8 @@ use aquarelle_core::hachure::{self, Field, Trace};
 use aquarelle_core::parallel::default_threads;
 use aquarelle_core::resample;
 use aquarelle_core::rrng::RRng;
-use aquarelle_core::rstats::Spline;
 use aquarelle_core::simplex::{Fbm, Simplex, Spec, grid, grids};
+use aquarelle_core::spline::Spline;
 use numpy::ndarray::{Array2, Array3};
 use numpy::{
     IntoPyArray, PyArray1, PyArray2, PyArray3, PyReadonlyArray1, PyReadonlyArray2,
