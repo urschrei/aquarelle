@@ -13,7 +13,9 @@
 //! in the image's own height and width. Paint lies inside its image, so
 //! the edge of paint in one colour is clear in that colour.
 
-use crate::parallel::{TASK_CELLS, run, threads_for};
+use std::collections::TryReserveError;
+
+use crate::parallel;
 
 /// An image placed on the output grid.
 #[derive(Clone, Copy, Debug)]
@@ -48,7 +50,7 @@ pub fn over(
     rows: usize,
     cols: usize,
     threads: usize,
-) -> Result<Vec<u8>, std::collections::TryReserveError> {
+) -> Result<Vec<u8>, TryReserveError> {
     for image in images {
         assert_eq!(image.rgba.len(), image.rows * image.cols * 4);
         assert!(image.row + image.rows <= rows && image.col + image.cols <= cols);
@@ -59,11 +61,15 @@ pub fn over(
     if cols == 0 {
         return Ok(out);
     }
-    let height = (TASK_CELLS / cols).max(1);
+    let height = (parallel::TASK_CELLS / cols).max(1);
     let tasks: Vec<_> = out.chunks_mut(height * cols * 4).enumerate().collect();
-    run(tasks, threads_for(rows * cols, threads), |(k, block)| {
-        band(images, k * height, cols, block);
-    });
+    parallel::run(
+        tasks,
+        parallel::threads_for(rows * cols, threads),
+        |(k, block)| {
+            band(images, k * height, cols, block);
+        },
+    );
     Ok(out)
 }
 

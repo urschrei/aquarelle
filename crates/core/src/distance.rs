@@ -10,7 +10,9 @@
 //! Grids are row-major. Columns are scanned on their own, then rows on
 //! their own, so the result does not depend on the number of threads.
 
-use crate::parallel::{TASK_CELLS, run, threads_for};
+use std::collections::TryReserveError;
+
+use crate::parallel;
 
 /// A mask: `rows * cols` cells, row-major.
 #[derive(Clone, Copy, Debug)]
@@ -34,10 +36,7 @@ pub struct Mask<'a> {
 /// # Panics
 ///
 /// If a mask's cells are not `rows * cols` long.
-pub fn distances(
-    masks: &[Mask],
-    threads: usize,
-) -> Result<Vec<Vec<f64>>, std::collections::TryReserveError> {
+pub fn distances(masks: &[Mask], threads: usize) -> Result<Vec<Vec<f64>>, TryReserveError> {
     let mut out = Vec::with_capacity(masks.len());
     for mask in masks {
         assert_eq!(mask.cells.len(), mask.rows * mask.cols);
@@ -47,7 +46,7 @@ pub fn distances(
         out.push(values);
     }
     let cells = masks.iter().map(|m| m.cells.len()).sum();
-    let threads = threads_for(cells, threads);
+    let threads = parallel::threads_for(cells, threads);
     let found: Vec<bool> = masks.iter().map(|m| m.cells.contains(&true)).collect();
 
     // Down each column: the distance, in rows, to the nearest cell of the
@@ -57,7 +56,7 @@ pub fn distances(
         if !found || mask.cols == 0 {
             continue;
         }
-        let width = (TASK_CELLS / mask.rows.max(1)).clamp(1, mask.cols);
+        let width = (parallel::TASK_CELLS / mask.rows.max(1)).clamp(1, mask.cols);
         let bands = mask.cols.div_ceil(width);
         let mut stripes: Vec<Vec<&mut [f64]>> = (0..bands).map(|_| Vec::new()).collect();
         for row in values.chunks_exact_mut(mask.cols) {
@@ -72,7 +71,7 @@ pub fn distances(
             tasks.push((*mask, k * width, stripe));
         }
     }
-    run(tasks, threads, |(mask, first, mut stripe)| {
+    parallel::run(tasks, threads, |(mask, first, mut stripe)| {
         columns(mask, first, &mut stripe);
     });
 
@@ -82,12 +81,12 @@ pub fn distances(
         if !found || mask.cols == 0 {
             continue;
         }
-        let height = (TASK_CELLS / mask.cols).max(1);
+        let height = (parallel::TASK_CELLS / mask.cols).max(1);
         for block in values.chunks_mut(height * mask.cols) {
             tasks.push((mask.rows + mask.cols, mask.cols, block));
         }
     }
-    run(tasks, threads, |(far, cols, block)| {
+    parallel::run(tasks, threads, |(far, cols, block)| {
         let mut scratch = Scratch::new(cols);
         for row in block.chunks_exact_mut(cols) {
             scratch.row(row, far);

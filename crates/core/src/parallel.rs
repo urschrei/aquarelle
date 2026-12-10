@@ -6,7 +6,8 @@
 //! process forked later.
 
 use std::num::NonZero;
-use std::sync::{Mutex, PoisonError};
+use std::sync::Mutex;
+use std::sync::PoisonError;
 use std::thread;
 
 /// The most threads used when no number is given.
@@ -64,7 +65,8 @@ pub fn run<T: Send>(tasks: Vec<T>, threads: usize, work: impl Fn(T) + Sync) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::atomic::AtomicUsize;
+    use std::sync::atomic::Ordering;
 
     #[test]
     fn every_task_runs_once() {

@@ -5,6 +5,7 @@
 //! right and `y` up. Grids are row-major with row 0 at the top.
 
 use std::collections::TryReserveError;
+use std::iter;
 
 /// The slope and downhill direction of each cell; `slope` is NaN off the
 /// surface, on level ground and on ground too flat for lines.
@@ -126,7 +127,7 @@ pub fn hachure_lines(
         out.xend.extend_from_slice(&xs[1..]);
         out.yend.extend_from_slice(&ys[1..]);
         out.slope.extend_from_slice(&slopes);
-        out.line.extend(std::iter::repeat_n(s as u64 + 1, n));
+        out.line.extend(iter::repeat_n(s as u64 + 1, n));
     }
     Ok(out)
 }

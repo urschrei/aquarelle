@@ -1,9 +1,13 @@
 //! Property-based tests (Hegel).
 
-use aquarelle_core::hachure::{Field, Trace, hachure_lines};
+use aquarelle_core::hachure;
+use aquarelle_core::hachure::Field;
+use aquarelle_core::hachure::Trace;
 use aquarelle_core::rrng::RRng;
 use aquarelle_core::rstats::Spline;
-use aquarelle_core::simplex::{Fbm, Simplex, grid};
+use aquarelle_core::simplex;
+use aquarelle_core::simplex::Fbm;
+use aquarelle_core::simplex::Simplex;
 use hegel::TestCase;
 use hegel::generators as gs;
 
@@ -188,7 +192,7 @@ fn grid_samples_columns_as_x(tc: TestCase) {
         lacunarity: 2.0,
         gain: 0.5,
     };
-    let g = grid(rows, cols, seed, f, fractal.then_some(&fbm)).unwrap();
+    let g = simplex::grid(rows, cols, seed, f, fractal.then_some(&fbm)).unwrap();
     assert_eq!(g.len(), rows * cols);
     let s = Simplex::new(seed);
     for i in 0..rows {
@@ -337,7 +341,7 @@ fn hachure_lines_keep_apart(tc: TestCase) {
         sx.push(x);
         sy.push(y);
     }
-    let lines = hachure_lines(&field, &sx, &sy, trace).unwrap();
+    let lines = hachure::hachure_lines(&field, &sx, &sy, trace).unwrap();
     let mut taken = std::collections::HashSet::new();
     let mut i = 0;
     while i < lines.x.len() {
