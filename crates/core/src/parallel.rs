@@ -41,7 +41,9 @@ pub fn threads_for(cells: usize, threads: usize) -> usize {
 pub fn run<T: Send>(tasks: Vec<T>, threads: usize, work: impl Fn(T) + Sync) {
     let threads = threads.min(tasks.len());
     if threads <= 1 {
-        tasks.into_iter().for_each(work);
+        for task in tasks {
+            work(task);
+        }
         return;
     }
     let queue = Mutex::new(tasks.into_iter());
