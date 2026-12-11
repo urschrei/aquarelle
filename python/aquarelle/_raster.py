@@ -15,7 +15,7 @@ import numpy as np
 import shapely
 from scipy import sparse
 
-from aquarelle import _r
+from aquarelle import _threads
 from aquarelle._core import distance_grids
 
 MM_PER_INCH = 25.4
@@ -387,4 +387,4 @@ def distance_fields(masks: list[np.ndarray]) -> list[np.ndarray]:
         if m.ndim != 2:
             msg = "mask must be a 2-D boolean array"
             raise TypeError(msg)
-    return distance_grids(masks, _r.THREADS)
+    return distance_grids(masks, _threads.THREADS)

@@ -88,6 +88,11 @@ Limits
 
 .. autofunction:: aquarelle.relim
 
+Threads
+-------
+
+.. autofunction:: aquarelle.set_threads
+
 Example data
 ------------
 

@@ -762,11 +762,11 @@ def test_antialiased_switched_back_paints_nothing_anew(monkeypatch):
     assert not copy.get_antialiased()
 
 
-def test_threads_do_not_change_paint(monkeypatch):
+def test_threads_do_not_change_paint(threads_restored):
     rng = np.random.default_rng(3)
     images = []
-    for threads in (1, None, 3):
-        monkeypatch.setattr("aquarelle._r.THREADS", threads)
+    for threads in (1, None, 3, 16):
+        aquarelle.set_threads(threads)
         fig, ax = figure((4, 3))
         fill(ax, SHAPES, seed=1, dpi=150)
         wash(ax, SHAPES, seed=2, dpi=150, direction="both")
@@ -774,8 +774,8 @@ def test_threads_do_not_change_paint(monkeypatch):
         aquarelle.scatter(ax, rng.uniform(0, 3, 300), rng.uniform(0, 3, 300), seed=4)
         rng = np.random.default_rng(3)
         images.append(render(fig))
-    np.testing.assert_array_equal(images[0], images[1])
-    np.testing.assert_array_equal(images[0], images[2])
+    for image in images[1:]:
+        np.testing.assert_array_equal(images[0], image)
 
 
 def test_many_layers_are_drawn_as_one_image():
