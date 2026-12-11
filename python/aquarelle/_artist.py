@@ -41,7 +41,7 @@ from aquarelle.typing import (
     Shapes,
     Values,
 )
-from aquarelle import _r
+from aquarelle import _threads
 from aquarelle._brush import brush_alpha
 from aquarelle._colour import colour_bytes, r_bytes, to_grey
 from aquarelle._core import composite_images
@@ -255,7 +255,7 @@ def _flatten(
         ],
         r1 - r0,
         c1 - c0,
-        _r.THREADS,
+        _threads.THREADS,
     )
     frame = Frame(
         cell=grid.cell,

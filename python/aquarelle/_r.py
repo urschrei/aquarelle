@@ -13,15 +13,12 @@ import secrets
 
 import numpy as np
 
+from aquarelle import _threads
 from aquarelle._core import RRandom, simplex_points
 from aquarelle._core import simplex_grids as _simplex_grids
 
 #: R's ``.Machine$integer.max``.
 INTEGER_MAX = 2_147_483_647
-
-#: The most threads noise and distances are computed on; ``None`` for as
-#: many as the machine offers, up to 8. Results do not depend on it.
-THREADS: int | None = None
 
 
 def random_seed() -> int:
@@ -111,8 +108,8 @@ class RSession:
 
 def simplex_grids(specs: list[tuple]) -> list[np.ndarray]:
     """Compute grids of noise from :meth:`RSession.simplex_spec`, together,
-    on up to :data:`THREADS` threads."""
-    return _simplex_grids(specs, THREADS)
+    on up to :data:`aquarelle._threads.THREADS` threads."""
+    return _simplex_grids(specs, _threads.THREADS)
 
 
 def gen_simplex(

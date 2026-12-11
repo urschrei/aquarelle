@@ -26,6 +26,7 @@ from aquarelle._paper import PIGMENTS, Paper, add_paper, paper_style
 from aquarelle._raster import ResolutionWarning
 from aquarelle._relief import Elevation, Hachure, hachure
 from aquarelle._stats import LoessWarning
+from aquarelle._threads import set_threads
 
 # The version is in pyproject.toml alone.
 __version__ = _metadata.version("aquarelle")
@@ -58,6 +59,7 @@ __all__ = [
     "paper_style",
     "relim",
     "scatter",
+    "set_threads",
     "smooth",
     "stackplot",
     "wash",

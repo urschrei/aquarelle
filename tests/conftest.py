@@ -10,6 +10,8 @@ import numpy as np
 import pytest
 from hypothesis import settings
 
+import aquarelle
+
 # Hundreds of cases per property on every run; the nightly workflow searches
 # thousands (HYPOTHESIS_PROFILE=thorough).
 settings.register_profile("default", max_examples=200, deadline=None)
@@ -63,3 +65,12 @@ def assert_opacity_close(got, want, scale: float = 1.0):
 @pytest.fixture
 def opacity_close():
     return assert_opacity_close
+
+
+@pytest.fixture
+def threads_restored():
+    """Restore the thread limit after a test that sets it."""
+    previous = aquarelle.set_threads(None)
+    aquarelle.set_threads(previous)
+    yield
+    aquarelle.set_threads(previous)
