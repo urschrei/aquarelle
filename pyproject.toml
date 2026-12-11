@@ -1,6 +1,6 @@
 [project]
 name = "aquarelle"
-version = "0.4.0"
+version = "0.4.1"
 description = "Watercolour maps and charts for Matplotlib: a port of ggwatercolor"
 readme = "README.md"
 requires-python = ">=3.11"
