@@ -7,6 +7,9 @@
 
 use crate::parallel;
 
+/// The name of the threads that do resampling.
+const THREAD_NAME: &str = "aq-resample";
+
 /// Taps in a task: about a tenth of a millisecond of work, so that the
 /// tasks share out evenly among threads, and the queue costs little.
 const TASK_TAPS: usize = 1 << 16;
@@ -56,7 +59,7 @@ pub fn bilinear(
         .zip(py.chunks(chunk))
         .zip(out.chunks_mut(chunk))
         .collect();
-    parallel::run(tasks, threads, |((px, py), out)| {
+    parallel::run(THREAD_NAME, tasks, threads, |((px, py), out)| {
         kernel.sample(px, py, out);
     });
 }

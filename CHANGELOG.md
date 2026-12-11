@@ -4,6 +4,7 @@
 
 - Noise, washes and paint layers take less time to compute: the compiled noise takes about 30% less time, the distances that washes use about 25% less, and laying paint layers over one another about 35% less. Figures are unchanged, to the bit
 - Resampling heights for `hachure` uses at most 8 threads, as every other computation does; it used one thread for each core of the machine
+- The threads that compute noise, distances, resampling and compositing are named `aq-noise`, `aq-distance`, `aq-resample` and `aq-composite`, so that profilers and debuggers show what each one does. If the system refuses to start a thread, the threads that started do its work; this failed with a panic before
 
 ## 0.4.0
 
