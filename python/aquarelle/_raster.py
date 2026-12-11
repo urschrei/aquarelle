@@ -167,7 +167,9 @@ def downsample(
         )
         for w, n, offset in zip((rows, cols), frame.shape, offsets, strict=True)
     ]
-    out = rgba[np.ix_(*centres)]
+    # One axis at a time: indexing both at once with np.ix_ is several
+    # times slower on large images.
+    out = np.take(np.take(rgba, centres[0], axis=0), centres[1], axis=1)
     out[..., 3] = np.floor(np.clip(opacity, 0, 255) + 0.5)
     painted = out[..., 3] > 0
     for k in range(3):
