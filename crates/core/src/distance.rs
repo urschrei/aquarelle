@@ -14,6 +14,9 @@ use std::collections::TryReserveError;
 
 use crate::parallel;
 
+/// The name of the threads that do distance transforms.
+const THREAD_NAME: &str = "aq-distance";
+
 /// A mask: `rows * cols` cells, row-major.
 #[derive(Clone, Copy, Debug)]
 pub struct Mask<'a> {
@@ -71,7 +74,7 @@ pub fn distances(masks: &[Mask], threads: usize) -> Result<Vec<Vec<f64>>, TryRes
             tasks.push((*mask, k * width, stripe));
         }
     }
-    parallel::run(tasks, threads, |(mask, first, mut stripe)| {
+    parallel::run(THREAD_NAME, tasks, threads, |(mask, first, mut stripe)| {
         columns(mask, first, &mut stripe);
     });
 
@@ -86,7 +89,7 @@ pub fn distances(masks: &[Mask], threads: usize) -> Result<Vec<Vec<f64>>, TryRes
             tasks.push((mask.rows + mask.cols, mask.cols, block));
         }
     }
-    parallel::run(tasks, threads, |(far, cols, block)| {
+    parallel::run(THREAD_NAME, tasks, threads, |(far, cols, block)| {
         let mut scratch = Scratch::new(cols);
         for row in block.chunks_exact_mut(cols) {
             scratch.row(row, far);

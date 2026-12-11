@@ -17,6 +17,9 @@ use std::collections::TryReserveError;
 
 use crate::parallel;
 
+/// The name of the threads that do compositing.
+const THREAD_NAME: &str = "aq-composite";
+
 /// An image placed on the output grid.
 #[derive(Clone, Copy, Debug)]
 pub struct Image<'a> {
@@ -64,6 +67,7 @@ pub fn over(
     let height = (parallel::TASK_CELLS / cols).max(1);
     let tasks: Vec<_> = out.chunks_mut(height * cols * 4).enumerate().collect();
     parallel::run(
+        THREAD_NAME,
         tasks,
         parallel::threads_for(rows * cols, threads),
         |(k, block)| {

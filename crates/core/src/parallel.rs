@@ -33,13 +33,25 @@ pub fn threads_for(cells: usize, threads: usize) -> usize {
     threads.clamp(1, cells.div_ceil(TASK_CELLS).max(1))
 }
 
+/// The longest thread name that Linux keeps: it cuts longer names to 15
+/// bytes.
+pub const MAX_NAME_LEN: usize = 15;
+
 /// Run `work` on every task, on at most `threads` threads, the calling
 /// thread among them. Each thread takes the next task as it comes free.
+///
+/// The threads that this function starts are called `name`, so that
+/// profilers and debuggers show which work they do. If a thread cannot
+/// start, the threads that did start do its tasks.
 ///
 /// # Panics
 ///
 /// If `work` panics on any thread.
-pub fn run<T: Send>(tasks: Vec<T>, threads: usize, work: impl Fn(T) + Sync) {
+pub fn run<T: Send>(name: &'static str, tasks: Vec<T>, threads: usize, work: impl Fn(T) + Sync) {
+    debug_assert!(
+        name.len() <= MAX_NAME_LEN,
+        "thread name {name:?} is too long"
+    );
     let threads = threads.min(tasks.len());
     if threads <= 1 {
         for task in tasks {
@@ -56,7 +68,12 @@ pub fn run<T: Send>(tasks: Vec<T>, threads: usize, work: impl Fn(T) + Sync) {
     };
     thread::scope(|s| {
         for _ in 1..threads {
-            s.spawn(drain);
+            let started = thread::Builder::new()
+                .name(name.to_owned())
+                .spawn_scoped(s, drain);
+            if started.is_err() {
+                break;
+            }
         }
         drain();
     });
@@ -74,13 +91,36 @@ mod tests {
             let mut out = vec![0usize; 100];
             let tasks: Vec<_> = out.iter_mut().enumerate().collect();
             let calls = AtomicUsize::new(0);
-            run(tasks, threads, |(i, v)| {
+            run("aq-test", tasks, threads, |(i, v)| {
                 *v = i + 1;
                 calls.fetch_add(1, Ordering::Relaxed);
             });
             assert_eq!(calls.load(Ordering::Relaxed), 100);
             assert!(out.iter().enumerate().all(|(i, &v)| v == i + 1));
         }
+    }
+
+    #[test]
+    fn started_threads_carry_the_name() {
+        let names = Mutex::new(Vec::new());
+        let tasks: Vec<_> = (0..64).collect();
+        run("aq-test", tasks, 4, |_| {
+            let current = thread::current();
+            names
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .push((current.id(), current.name().map(str::to_owned)));
+            thread::sleep(std::time::Duration::from_millis(1));
+        });
+        let names = names.into_inner().unwrap_or_else(PoisonError::into_inner);
+        let caller = thread::current().id();
+        let started: Vec<_> = names.iter().filter(|(id, _)| *id != caller).collect();
+        assert!(!started.is_empty());
+        assert!(
+            started
+                .iter()
+                .all(|(_, name)| name.as_deref() == Some("aq-test"))
+        );
     }
 
     #[test]

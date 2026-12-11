@@ -6,6 +6,9 @@ use std::collections::TryReserveError;
 use crate::mt64::Mt64;
 use crate::parallel;
 
+/// The name of the threads that do noise.
+const THREAD_NAME: &str = "aq-noise";
+
 /// A seeded simplex noise generator.
 #[derive(Clone, Debug)]
 pub struct Simplex {
@@ -242,6 +245,7 @@ pub fn grids(specs: &[Spec], threads: usize) -> Result<Vec<Vec<f64>>, TryReserve
     }
     let cells = specs.iter().map(|s| s.rows * s.cols).sum();
     parallel::run(
+        THREAD_NAME,
         tasks,
         parallel::threads_for(cells, threads),
         |(spec, first, block)| {
