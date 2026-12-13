@@ -14,6 +14,7 @@ import aquarelle
 from aquarelle import (
     Brush,
     ContourPaint,
+    DensityPaint,
     Dots,
     Elevation,
     Hachure,
@@ -37,6 +38,8 @@ LINES = [
     np.array([[0, 2], [1.5, 2.5], [2.7, 2.7]]),
 ]
 X, Y = np.array([0.2, 1, 1.8, 2.5]), np.array([0.5, 2, 1, 2.6])
+DX = np.array([0.5, 1.0, 1.2, 2.0, 2.5, 1.5])
+DY = np.array([0.5, 1.0, 0.8, 2.0, 2.6, 1.5])
 LINE = np.column_stack([np.linspace(0, 3, 20), 0.5 + 0.6 * np.linspace(0, 3, 20)])
 UP = np.array([0, 0.4])
 BAND = shapely.Polygon(np.r_[LINE + UP, LINE[::-1] - UP])
@@ -81,6 +84,9 @@ MAKERS = {
     ),
     "mesh": lambda **kw: MeshPaint(
         **{"coordinates": grid(), "seed": 1, "dpi": 40, **kw}
+    ),
+    "density": lambda **kw: DensityPaint(
+        **{"x": DX, "y": DY, "seed": 1, "dpi": 40, **kw}
     ),
     "hachure": lambda **kw: Hachure(**{"elevation": HILLS, "seed": 1, **kw}),
     "paper": lambda **kw: Paper(**{"dpi": 40, **kw}),
@@ -187,6 +193,29 @@ CASES = {
         ("wobble", 0.9),
         ("monochrome", True),
         ("seed", 9),
+    ],
+    "density": [
+        ("x", DX + 0.4),
+        ("y", DY[::-1]),
+        ("weights", [1.0, 2.0, 3.0, 1.0, 2.0, 3.0]),
+        ("radius", 3),
+        ("vmax", 0.5),
+        ("opacity", 0.4),
+        ("fade", 0.5),
+        ("edge", 0.2),
+        ("rim", 0.8),
+        ("rim_width", 2),
+        ("pooling", 0.6),
+        ("pooling_size", 4),
+        ("wobble", 1.5),
+        ("wobble_size", 2),
+        ("granulation", 0),
+        ("grain_size", 2),
+        ("monochrome", True),
+        ("dpi", 60),
+        ("max_cells", 2e5),
+        ("seed", 9),
+        ("antialiased", False),
     ],
     "hachure": [
         ("elevation", OTHER_HILLS),
@@ -306,14 +335,17 @@ def test_setting_paints_as_making_with_it(kind, name, value):
 
 #: Settings that change nothing drawn here: shared edges of shapes that are
 #: apart, a mask's tolerance with no mask, a dry brush with no pigment
-#: variation, blending the band and line, which are painted apart, and the
-#: strength of a light that is not set.
+#: variation, blending the band and line, which are painted apart, the
+#: strength of a light that is not set, and the rim of a density with no
+#: edge (test_density.py sets them with one).
 UNSEEN = {
     ("paint", "shared_edges"),
     ("wash", "mask_tolerance"),
     ("brush", "dry_brush"),
     ("smooth", "blend"),
     ("hachure", "light_strength"),
+    ("density", "rim"),
+    ("density", "rim_width"),
 }
 
 #: Settings that change nothing drawn here in any layer: a legend's band, a
@@ -370,6 +402,12 @@ BAD = [
     ("mesh", "coordinates", np.zeros((3, 3))),
     ("mesh", "color", ["red"] * 3),
     ("mesh", "opacity", np.full((3, 2), 0.5)),
+    ("density", "radius", 0),
+    ("density", "edge", 1.5),
+    ("density", "rim_width", 0),
+    ("density", "vmax", "most"),
+    ("density", "weights", [-1.0] * 6),
+    ("density", "x", [1.0, 2.0]),
     ("hachure", "elevation", np.zeros((3, 3))),
     ("hachure", "linewidth", (1, -1)),
     ("hachure", "exaggeration", "high"),
