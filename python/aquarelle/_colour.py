@@ -11,7 +11,7 @@ import math
 from collections.abc import Iterable
 
 import numpy as np
-from matplotlib.colors import to_rgba_array
+from matplotlib.colors import Colormap, ListedColormap, to_rgba_array
 
 # Linear sRGB to XYZ, and its inverse as R's solve() computes it; row-major,
 # so that xyz = rgb @ _M.
@@ -106,3 +106,31 @@ def to_grey(colours: Iterable) -> list[str]:
     """Return opaque greys, as hex strings, with the colours' CIE L* lightness."""
     grey = grey_bytes(colour_bytes(colours))
     return [f"#{r:02X}{g:02X}{b:02X}" for r, g, b in grey]
+
+
+def faded_cmap(
+    cmap: Colormap, opacity: float, *, grey: bool = False, fade: float = 0.0
+) -> Colormap:
+    """Return the colours of ``cmap``, its extremes included, with their
+    opacities multiplied by ``opacity``, in greys of the same lightness if
+    ``grey``.
+
+    :param fade: the share of the colormap, from its start, over which the
+        colours fade in from clear, as painted densities do; 0 for none.
+        The extremes do not fade
+    """
+
+    def faded(colours) -> np.ndarray:
+        rgba = to_rgba_array(colours)
+        if grey:
+            rgba[:, :3] = to_rgba_array(to_grey(rgba[:, :3]))[:, :3]
+        rgba[:, 3] *= opacity
+        return rgba
+
+    under, over, bad = faded([cmap.get_under(), cmap.get_over(), cmap.get_bad()])
+    colours = faded(cmap(np.arange(cmap.N)))
+    if fade > 0:
+        share = np.linspace(0, 1, cmap.N)
+        colours[:, 3] *= np.clip(share / fade, 0, 1)
+    out = ListedColormap(colours, name=cmap.name)
+    return out.with_extremes(under=under, over=over, bad=bad)

@@ -27,7 +27,6 @@ from matplotlib.colors import (
     is_color_like,
     to_hex,
     to_rgba,
-    to_rgba_array,
 )
 from matplotlib.figure import Figure
 from matplotlib.path import Path
@@ -64,7 +63,7 @@ from aquarelle._artist import (
     colour_mapping,
     painted_shapes,
 )
-from aquarelle._colour import to_grey
+from aquarelle._colour import faded_cmap, to_grey
 from aquarelle._data import column, has_column, lengths, positions
 from aquarelle._marks import POINT_SIZE, Dots, Smooth
 from aquarelle._paint import check_seed
@@ -885,23 +884,6 @@ def _per_cell(values, grid: tuple[int, int], name: str):
     return np.ma.ravel(values)
 
 
-def _faded(cmap: Colormap, opacity: float, *, grey: bool = False) -> Colormap:
-    """Return the colours of ``cmap``, its extremes included, with their
-    opacities multiplied by ``opacity``, in greys of the same lightness if
-    ``grey``."""
-
-    def fade(colours) -> np.ndarray:
-        rgba = to_rgba_array(colours)
-        if grey:
-            rgba[:, :3] = to_rgba_array(to_grey(rgba[:, :3]))[:, :3]
-        rgba[:, 3] *= opacity
-        return rgba
-
-    under, over, bad = fade([cmap.get_under(), cmap.get_over(), cmap.get_bad()])
-    faded = ListedColormap(fade(cmap(np.arange(cmap.N))), name=cmap.name)
-    return faded.with_extremes(under=under, over=over, bad=bad)
-
-
 class MeshPaint(Paint):
     """Cells of a grid, painted when drawn, as :func:`pcolormesh` returns
     them. Each cell is painted on its own. Neighbouring cells share their
@@ -976,7 +958,7 @@ class MeshPaint(Paint):
     def cmap(self) -> Colormap:
         """The colormap a colorbar draws: the colours of :meth:`get_cmap`
         at the cells' typical opacity, in greys if ``monochrome``."""
-        return _faded(self.get_cmap(), self._typical, grey=self._monochrome)
+        return faded_cmap(self.get_cmap(), self._typical, grey=self._monochrome)
 
     @cmap.setter
     def cmap(self, cmap) -> None:

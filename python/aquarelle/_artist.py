@@ -505,6 +505,10 @@ class _PageArtist(Settable, Antialiased, Artist):
     #: Attributes the painted images don't depend on.
     _uncached: frozenset[str] = frozenset({"_keys"})
 
+    #: Whether paint can reach past the shapes, now or once the artist is
+    #: changed, so that the axes' limits make room for it: see make_room().
+    _reaches = False
+
     # Set by _check(), through _page_state(), from the arguments.
     _shapes: np.ndarray
     _colours: list[str]
@@ -1197,6 +1201,8 @@ class Wash(_PageArtist):
         "seed",
     )
 
+    _reaches = True
+
     # Set by _check() from the arguments.
     _direction: str
     _mask: np.ndarray | None
@@ -1706,8 +1712,8 @@ def fit_limits(ax, artist: _Bounded, *, autoscale: bool = True) -> None:
         ax.update_datalim(
             np.vstack([points, least]), updatex=update_x, updatey=update_y
         )
-        # A wash may reach past its shapes, now or once it is changed.
-        if isinstance(artist, Wash):
+        # Paint may reach past its shapes, now or once it is changed.
+        if isinstance(artist, _PageArtist) and artist._reaches:
             artist._fitted = (limits.frozen(), (update_x, update_y))
             _watch(ax)
         if autoscale:
