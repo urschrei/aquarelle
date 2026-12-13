@@ -10,7 +10,7 @@ from hypothesis import given
 from hypothesis import strategies as st
 from hypothesis.extra.numpy import arrays
 
-from aquarelle import DensityPaint
+from aquarelle import DensityPaint, point_density
 from aquarelle._artist import Painted
 from aquarelle._density import (
     GAUSS_COEF,
@@ -370,3 +370,39 @@ def test_setting_the_rim_paints_as_making_with_it():
     assert not np.array_equal(before, after)
     want = DensityPaint(PX, PY, radius=4, edge=0.1, rim=0.9, rim_width=2, seed=1)
     np.testing.assert_array_equal(after, render(on_axes(want)[0]))
+
+
+# The function.
+
+
+def test_point_density_adds_a_layer_with_room_for_its_radius():
+    fig, ax = plt.subplots(figsize=(4, 3))
+    layer = point_density(ax, PX, PY, radius=8, seed=1)
+    assert isinstance(layer, DensityPaint)
+    assert layer in ax.artists
+    assert [c.artist for c in ax.containers] == [layer]
+    x0, y0 = ax.get_xlim()[0], ax.get_ylim()[0]
+    # The paint reaches 8 mm and its strays past the points: the limits
+    # leave at least that much room on the page.
+    mm = ax.transData.transform([[x0, y0], [PX.min(), PY.min()]])
+    assert (mm[1] - mm[0]).min() >= (8 + 0.8) / 25.4 * fig.dpi - 1e-6
+    render(fig)
+
+
+def test_point_density_takes_columns_of_data():
+    table = {"lon": PX, "lat": PY, "w": np.arange(6.0)}
+    _, ax = plt.subplots()
+    layer = point_density(ax, "lon", "lat", data=table, weights="w", seed=1)
+    # The point of weight 0 adds nothing, and is left out.
+    np.testing.assert_array_equal(layer._weights, np.arange(1.0, 6.0))
+    assert len(layer._shapes) == 5
+
+
+def test_point_density_passes_on_its_settings():
+    _, ax = plt.subplots()
+    layer = point_density(
+        ax, PX, PY, radius=3, cmap="magma", vmax=0.5, edge=0.2, opacity=0.6, rim=0
+    )
+    assert layer.get_cmap().name == "magma"
+    assert (layer._look["radius"], layer._vmax, layer._edge) == (3, 0.5, 0.2)
+    assert (layer._opacity, layer._look["rim"]) == (0.6, 0)

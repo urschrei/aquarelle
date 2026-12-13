@@ -64,6 +64,7 @@ from aquarelle._artist import (
     painted_shapes,
 )
 from aquarelle._colour import faded_cmap, to_grey
+from aquarelle._density import DensityPaint
 from aquarelle._data import column, has_column, lengths, positions
 from aquarelle._marks import POINT_SIZE, Dots, Smooth
 from aquarelle._paint import check_seed
@@ -1292,6 +1293,56 @@ def pcolormesh(
     painted = MeshPaint(coordinates, opacity=opacity, **kwargs, **props)
     (x0, y0), (x1, y1) = coordinates.min(axis=(0, 1)), coordinates.max(axis=(0, 1))
     return _add_framed(ax, painted, shapely.box(x0, y0, x1, y1))
+
+
+def point_density(
+    ax: Axes,
+    x: Values,
+    y: Values,
+    *,
+    data: Data = None,
+    weights: Values | None = None,
+    radius: float = 6,
+    cmap: Colormapping | None = None,
+    vmax: float | Literal["auto"] = "auto",
+    edge: float | None = None,
+    opacity: float = 0.8,
+    **kwargs,
+) -> DensityPaint:
+    """Paint the density of points, as the heat maps of web maps show it:
+    hot where points cluster, clear where there are none.
+
+    Each point adds its weight times a Gaussian that reaches ``radius`` mm
+    on the page, as a point in MapLibre's heatmap layer reaches its radius
+    in pixels: see :class:`DensityPaint`. For values on a grid, use
+    :func:`pcolormesh`.
+
+    :param x, y: the points, or columns of ``data``. Points with a missing
+        coordinate or weight are left out
+    :param data: anything indexed by name, such as a dict or a data frame
+    :param weights: a weight for each point, 0 or more, or a column of
+        ``data``; 1 each by default
+    :param radius: how far a point's influence reaches, in mm
+    :param cmap: the colormap, or its name; ``rcParams["image.cmap"]`` by
+        default. A colormap whose first colour is clear fades the paint
+        out as MapLibre's do
+    :param vmax: the density at the top of ``cmap``; or ``"auto"`` for the
+        99th percentile of the painted cells
+    :param edge: the share of ``vmax`` at which the paint ends in an edge,
+        as a fill's does; ``None`` for paint that fades in
+    :param opacity: the paint's opacity where the colour is opaque
+    :param kwargs: the arguments of :class:`DensityPaint`
+    """
+    check_axes(ax, "point_density")
+    x, y = _xy(ax, x, y, data)
+    if weights is not None:
+        weights = np.asarray(column(weights, data, "weights"), dtype=np.float64)
+    if cmap is not None:
+        kwargs["cmap"] = cmap
+    painted = DensityPaint(
+        x, y, weights, radius=radius, vmax=vmax, edge=edge, opacity=opacity, **kwargs
+    )
+    return _add(ax, painted)
 
 
 def density(
