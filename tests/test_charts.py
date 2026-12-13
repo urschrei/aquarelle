@@ -47,7 +47,7 @@ def test_every_function_that_paints_on_axes_takes_them_first():
         [
             *("bar", "barh", "brush", "contourf", "density", "fill"),
             *("fill_between", "fill_betweenx", "hachure", "hist", "line"),
-            *("relim", "scatter", "smooth", "stackplot", "wash"),
+            *("pcolormesh", "relim", "scatter", "smooth", "stackplot", "wash"),
         ]
     )
 

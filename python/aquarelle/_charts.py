@@ -18,7 +18,7 @@ from itertools import pairwise
 
 import numpy as np
 import shapely
-from matplotlib import cbook
+from matplotlib import cbook, rcParams
 from matplotlib.cm import ScalarMappable
 from matplotlib.colors import (
     BoundaryNorm,
@@ -33,7 +33,7 @@ from matplotlib.figure import Figure
 from matplotlib.path import Path
 
 from collections.abc import Callable, Sequence
-from typing import Literal, cast
+from typing import Literal, TypeVar, cast
 from matplotlib.axes import Axes
 from matplotlib.ticker import Locator
 from matplotlib.typing import ColorType
@@ -70,6 +70,8 @@ from aquarelle._paint import check_seed
 from aquarelle._properties import kept
 from aquarelle._r import unit_seed
 from aquarelle._relief import Elevation, axes_crs, reprojection
+
+_Framed = TypeVar("_Framed", bound=Paint)
 
 #: Steps along each side of a bar on axes whose straight lines curve, as
 #: Matplotlib's bars have on polar axes.
@@ -1106,6 +1108,22 @@ def _contour_args(ax, args, levels, data, crs, transform):
     return xyz, levels, None, None
 
 
+def _add_framed(ax: Axes, painted: _Framed, frame: shapely.Polygon) -> _Framed:
+    """Add ``painted`` to ``ax``, and fit the axes' limits to ``frame``,
+    with no margin past it, as Matplotlib's filled contours and meshes have."""
+    painted._frame = frame
+    _add(ax, painted)
+    (x0, y0), (x1, y1) = painted.get_datalim(ax.transData).get_points()
+    on_x, on_y = painted.get_transform().contains_branch_separately(ax.transData)
+    if on_x and np.isfinite([x0, x1]).all():
+        painted.sticky_edges.x[:] = [x0, x1]
+    if on_y and np.isfinite([y0, y1]).all():
+        painted.sticky_edges.y[:] = [y0, y1]
+    if painted.sticky_edges.x or painted.sticky_edges.y:
+        ax.autoscale_view()
+    return painted
+
+
 def contourf(
     ax: Axes,
     *args: ArrayLike | str | Elevation,
@@ -1201,18 +1219,91 @@ def contourf(
     )
     if bounds is None:
         bounds = scratch.dataLim.extents
-    painted._frame = shapely.box(*bounds)
-    _add(ax, painted)
-    # No margin past the grid, as Matplotlib's filled contours have.
-    (x0, y0), (x1, y1) = painted.get_datalim(ax.transData).get_points()
-    on_x, on_y = painted.get_transform().contains_branch_separately(ax.transData)
-    if on_x and np.isfinite([x0, x1]).all():
-        painted.sticky_edges.x[:] = [x0, x1]
-    if on_y and np.isfinite([y0, y1]).all():
-        painted.sticky_edges.y[:] = [y0, y1]
-    if painted.sticky_edges.x or painted.sticky_edges.y:
-        ax.autoscale_view()
-    return painted
+    return _add_framed(ax, painted, shapely.box(*bounds))
+
+
+def _mesh_args(ax, args, data) -> list:
+    """Return the positions and values that Matplotlib's ``pcolormesh``
+    takes from :func:`pcolormesh`'s arguments, positions with units, such
+    as categories, converted on ``ax``."""
+    if len(args) not in (1, 3):
+        msg = f"pcolormesh takes C, or X, Y and C; not {len(args)} arguments"
+        raise TypeError(msg)
+    names = ("X", "Y", "C")[-len(args) :]
+    xyc = [_named(v, data, name) for v, name in zip(args, names, strict=True)]
+    if len(xyc) == 3:
+        xyc[:2] = [
+            positions(ax, np.ravel(v), axis).reshape(np.shape(v))
+            for v, axis in zip(xyc[:2], "xy", strict=True)
+        ]
+    return xyc
+
+
+def pcolormesh(
+    ax: Axes,
+    *args: ArrayLike | str,
+    data: Data = None,
+    shading: Literal["flat", "nearest", "auto"] | None = None,
+    cmap: Colormapping | None = None,
+    norm: Norming | None = None,
+    vmin: float | None = None,
+    vmax: float | None = None,
+    opacity: Opacities = 0.5,
+    **kwargs,
+) -> MeshPaint:
+    """Paint a grid of cells, each in the colour of its value, as
+    :meth:`matplotlib.axes.Axes.pcolormesh` colours them: a heat map.
+
+    Call it as Matplotlib's, ``pcolormesh(ax, C)`` or
+    ``pcolormesh(ax, X, Y, C)``. Masked values, and NaN, are left
+    unpainted. Neighbouring cells share their edges: see
+    :class:`MeshPaint`.
+
+    :param args: ``C``, a 2-D array of values, one per cell, the first row
+        lowest; or ``X, Y, C``, where ``X`` and ``Y`` give the cells' corners
+        or centres, as ``shading`` takes them: arrays of the columns' and
+        rows' positions, or 2-D arrays of the positions of each corner or
+        centre. Categories, such as strings, place a row or column at each,
+        as for :func:`bar`.
+    :param data: anything indexed by name, such as a dict, whose items
+        ``X``, ``Y`` and ``C`` may name
+    :param shading: as Matplotlib's: ``"flat"`` if ``X`` and ``Y`` are the
+        corners, one more than ``C`` has columns and rows; ``"nearest"`` if
+        they are the centres, cells reaching halfway to the next; or
+        ``"auto"``, either, from their shapes.
+        ``rcParams["pcolor.shading"]`` by default. Paint is not
+        interpolated across a cell, so ``"gouraud"`` is refused: use
+        :func:`contourf`
+    :param cmap: the colormap, or its name; ``rcParams["image.cmap"]`` by
+        default
+    :param norm: the norm that scales the values to the colormap, or the
+        name of a scale, such as ``"log"``
+    :param vmin, vmax: the values at the ends of the colormap; the least
+        and greatest of ``C`` by default
+    :param opacity: typical opacity: one value, or one per cell, row by row
+        or as an array of the shape of ``C``
+    :param kwargs: the arguments of :class:`MeshPaint`. On polar axes, a
+        grid all round the circle needs an even number of columns: with an
+        odd number, the first and last take the same parity, and paper or
+        an overlap shows along the border between them.
+    """
+    check_axes(ax, "pcolormesh")
+    shading = rcParams["pcolor.shading"] if shading is None else shading
+    if shading == "gouraud":
+        msg = (
+            "pcolormesh paints each cell in one colour, and takes no "
+            "shading='gouraud': use contourf"
+        )
+        raise ValueError(msg)
+    xyc = _mesh_args(ax, args, data)
+    mesh = Figure().add_subplot().pcolormesh(*xyc, shading=shading)
+    coordinates = np.asarray(mesh.get_coordinates(), dtype=np.float64)
+    props = colour_mapping(
+        mesh.get_array(), None, None, cmap=cmap, norm=norm, vmin=vmin, vmax=vmax
+    )
+    painted = MeshPaint(coordinates, opacity=opacity, **kwargs, **props)
+    (x0, y0), (x1, y1) = coordinates.min(axis=(0, 1)), coordinates.max(axis=(0, 1))
+    return _add_framed(ax, painted, shapely.box(x0, y0, x1, y1))
 
 
 def density(
