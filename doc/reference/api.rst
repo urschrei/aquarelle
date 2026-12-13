@@ -49,6 +49,8 @@ Each chart function takes the axes first, then positions as arrays, Series or co
 .. autosettable:: aquarelle.ContourPaint
    :members: levels, extend, cmap, norm, legend_elements, ...
 
+.. autofunction:: aquarelle.pcolormesh
+
 .. autosettable:: aquarelle.MeshPaint
    :members: cmap, ..., set_array, get_array
 

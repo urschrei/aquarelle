@@ -1,6 +1,7 @@
 """Behaviour of painted meshes: grids of cells, as heat maps paint them."""
 
 import io
+import pickle
 
 import matplotlib as mpl
 import numpy as np
@@ -182,3 +183,105 @@ def test_a_colorbar_follows_new_colours_and_opacities():
     rgb = colorbar_colours(cbar)[:, :3]
     np.testing.assert_allclose(rgb, rgb[:, :1].repeat(3, axis=1))
     render(fig)
+
+
+GX = np.array([0.0, 1.0, 2.5, 3.0])
+GY = np.array([0.0, 2.0, 3.0])
+GC = np.array([[1.0, 2.0, 3.0], [4.0, 5.0, 6.0]])
+
+
+@pytest.fixture
+def ax():
+    return plt.subplots(figsize=(3, 2.5), dpi=60)[1]
+
+
+@pytest.mark.parametrize(
+    ("args", "kwargs"),
+    [
+        ((GC,), {}),
+        ((GX, GY, GC), {}),
+        ((GX, GY, GC), {"shading": "flat"}),
+        ((GX[:-1], GY[:-1], GC), {"shading": "nearest"}),
+        ((GX[:-1], GY[:-1], GC), {}),
+        ((*np.meshgrid(GX, GY), GC), {}),
+        ((GC,), {"cmap": "magma", "vmin": 0, "vmax": 10}),
+        ((GC,), {"norm": "log"}),
+    ],
+)
+def test_pcolormesh_is_matplotlibs(ax, args, kwargs):
+    mesh = aq.pcolormesh(ax, *args, seed=1, **kwargs)
+    theirs = plt.subplots()[1].pcolormesh(*args, **kwargs)
+    np.testing.assert_array_equal(mesh._coordinates, theirs.get_coordinates())
+    colours = [mpl.colors.to_hex(c) for c in theirs.to_rgba(theirs.get_array().ravel())]
+    assert mesh._colours == colours
+    assert mesh.norm.vmin == theirs.norm.vmin
+    assert mesh.norm.vmax == theirs.norm.vmax
+
+
+def test_pcolormesh_fits_the_limits_to_the_grid(ax):
+    aq.pcolormesh(ax, GX, GY, GC, seed=1)
+    assert ax.get_xlim() == (0, 3)
+    assert ax.get_ylim() == (0, 3)
+
+
+def test_pcolormesh_leaves_missing_values_unpainted(ax):
+    values = np.ma.masked_array(GC, [[True, False, False], [False, False, False]])
+    values[1, 2] = np.nan
+    mesh = aq.pcolormesh(ax, GX, GY, values, seed=1)
+    assert len(mesh._shapes) == 4
+    # The limits fit every cell, as Matplotlib's do.
+    assert ax.get_xlim() == (0, 3)
+
+
+def test_pcolormesh_takes_categories(ax):
+    months, sites = ["Jan", "Feb", "Mar"], ["Cork", "Sligo"]
+    mesh = aq.pcolormesh(ax, months, sites, GC, seed=1)
+    assert mesh.get_shapes()[0].equals(shapely.box(-0.5, -0.5, 0.5, 0.5))
+    assert ax.get_xlim() == (-0.5, 2.5)
+    assert [t.get_text() for t in ax.xaxis.get_majorticklabels()] == months
+
+
+def test_pcolormesh_takes_items_of_data(ax):
+    mesh = aq.pcolormesh(ax, "x", "y", "c", data={"x": GX, "y": GY, "c": GC}, seed=1)
+    np.testing.assert_array_equal(mesh.get_array(), GC.ravel())
+    with pytest.raises(KeyError, match="no column 'z'"):
+        aq.pcolormesh(ax, "x", "y", "z", data={"x": GX, "y": GY, "c": GC})
+
+
+def test_pcolormesh_paints_on_polar_axes():
+    ax = plt.figure().add_subplot(projection="polar")
+    theta = np.linspace(0, 2 * np.pi, 9)
+    mesh = aq.pcolormesh(ax, theta, [1, 2, 3], np.ones((2, 8)), seed=1, dpi=40)
+    shapes, _ = mesh._placed(mesh._shapes)
+    assert len(shapely.get_coordinates(shapes[0])) == 4 * 16 + 1
+    render(ax.figure)
+
+
+def test_pcolormesh_refuses_gouraud_shading(ax):
+    with pytest.raises(ValueError, match="gouraud"):
+        aq.pcolormesh(ax, GX[:-1], GY[:-1], GC, shading="gouraud")
+    with (
+        mpl.rc_context({"pcolor.shading": "gouraud"}),
+        pytest.raises(ValueError, match="gouraud"),
+    ):
+        aq.pcolormesh(ax, GX[:-1], GY[:-1], GC)
+
+
+@pytest.mark.parametrize("args", [(), (GX, GC), (GX, GY, GC, GC)])
+def test_pcolormesh_takes_one_or_three_arrays(ax, args):
+    with pytest.raises(TypeError, match=f"not {len(args)} arguments"):
+        aq.pcolormesh(ax, *args)
+
+
+def test_pcolormesh_refuses_what_paint_has_no_use_for(ax):
+    with pytest.raises(AttributeError, match="edgecolors"):
+        aq.pcolormesh(ax, GC, edgecolors="black")
+    with pytest.raises(TypeError, match="MeshPaint takes no merge"):
+        aq.pcolormesh(ax, GC, merge=True)
+
+
+def test_figures_with_painted_meshes_pickle(ax):
+    mesh = aq.pcolormesh(ax, GX, GY, GC, seed=1, dpi=40)
+    ax.figure.colorbar(mesh)
+    copy = pickle.loads(pickle.dumps(ax.figure))  # noqa: S301 (our own figure)
+    np.testing.assert_array_equal(render(copy), render(ax.figure))

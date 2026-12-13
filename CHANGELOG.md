@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- `pcolormesh` paints a heat map: a grid of cells, each in the colour of its value, as Matplotlib's `ax.pcolormesh()` colours them. It takes `C`, or `X`, `Y` and `C`, with `shading` (except `"gouraud"`), `cmap`, `norm`, `vmin` and `vmax`, and labels such as strings for the columns and rows. Masked values and NaN are left unpainted. It returns a `MeshPaint`, which paints each cell on its own; neighbouring cells share their edges, so no paper shows between them, at the corners where four cells meet included. `fig.colorbar()` draws its colours at the cells' typical opacity. See the how-to guide "Paint a heat map"
+
 ## 0.4.1
 
 - `set_threads(n)` sets the most threads that aquarelle computes its layers on, and returns the limit before; `None`, the default, uses as many as the process may run, up to 8. In a pool of processes that draw figures, `set_threads(1)` in each process keeps them from competing for cores
