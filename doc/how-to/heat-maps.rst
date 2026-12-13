@@ -1,7 +1,9 @@
-Paint a heat map
-================
+Paint a heat map of a grid
+==========================
 
-:func:`aquarelle.pcolormesh` paints a grid of cells, each in the colour of its value, and takes the same arguments as Matplotlib's ``ax.pcolormesh()``, including ``shading``, ``cmap``, ``norm``, ``vmin`` and ``vmax``. Masked values and NaN are left unpainted.
+In Matplotlib and seaborn, a heat map is a grid of cells, each in the colour of its value. :func:`aquarelle.pcolormesh` paints that kind of heat map. On a web map, "heat map" usually means the density of points, hot where they cluster: for that, see :doc:`point-density`.
+
+:func:`aquarelle.pcolormesh` takes the same arguments as Matplotlib's ``ax.pcolormesh()``, including ``shading``, ``cmap``, ``norm``, ``vmin`` and ``vmax``. Masked values and NaN are left unpainted.
 
 Paint a table of values
 -----------------------

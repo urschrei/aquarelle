@@ -16,13 +16,14 @@ aquarelle draws maps and charts in Matplotlib as if they were painted in waterco
 
    how-to/wash-coastline
    how-to/colour-shapes
+   how-to/point-density
    how-to/brush-lines
    how-to/hachure-relief
    how-to/painted-contours
-   how-to/heat-maps
    how-to/other-coordinates
    how-to/paint-settings
    how-to/bars-and-areas
+   how-to/heat-maps
    how-to/distributions
    how-to/smooth-trends
    how-to/legends

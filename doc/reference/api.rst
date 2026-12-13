@@ -72,6 +72,8 @@ Each chart function takes the axes first, then positions as arrays, Series or co
 Densities of points
 -------------------
 
+.. autofunction:: aquarelle.point_density
+
 .. autosettable:: aquarelle.DensityPaint
    :members: cmap, norm, ...
 
