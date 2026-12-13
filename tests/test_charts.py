@@ -872,6 +872,24 @@ def test_contourf_takes_matplotlibs_colours(ax):
     assert to_hex(ax._get_patches_for_fill.get_next_color()) == to_hex("C0")
 
 
+def test_contourf_fades_bands_by_their_colours_opacity(ax):
+    # A colormap that fades in from clear, as a heat map's does.
+    cmap = mpl.colors.LinearSegmentedColormap.from_list(
+        "fade", [(0, 0, 1, 0), (0, 0, 1, 1)]
+    )
+    cs = aq.contourf(ax, GZ, [-1, -0.5, 0, 0.5, 1], cmap=cmap, opacity=0.8, seed=1)
+    want = to_rgba_array(
+        ax.contourf(GZ, [-1, -0.5, 0, 0.5, 1], cmap=cmap).get_facecolor()
+    )
+    np.testing.assert_allclose(cs.get_opacity(), 0.8 * want[:, 3])
+    np.testing.assert_allclose(
+        to_rgba_array(cs.cmap.colors)[:, 3], 0.8 * want[:, 3], atol=1e-12
+    )
+    # Colours with no opacity of their own leave it as given.
+    cs = aq.contourf(ax, GZ, [-1, 0, 1], cmap="viridis", opacity=[0.3, 0.6], seed=1)
+    assert cs.get_opacity() == [0.3, 0.6]
+
+
 @pytest.mark.parametrize("extend", ["neither", "min", "max", "both"])
 def test_a_colorbar_of_painted_contours_is_matplotlibs(extend):
     fig, (left, right) = plt.subplots(1, 2, figsize=(4, 2), dpi=60)

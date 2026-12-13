@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- `contourf` fades each band by the opacity of its colour, as `scatter`, `fill` and `pcolormesh` fade mapped colours: a colormap that starts clear, as a heat map's ramp does, paints its lowest bands faintly or not at all. It painted them at full opacity before. Colormaps with no opacity of their own paint as before
 - `pcolormesh` paints a heat map: a grid of cells, each in the colour of its value, as Matplotlib's `ax.pcolormesh()` colours them. It takes `C`, or `X`, `Y` and `C`, with `shading` (except `"gouraud"`), `cmap`, `norm`, `vmin` and `vmax`, and labels such as strings for the columns and rows. Masked values and NaN are left unpainted. It returns a `MeshPaint`, which paints each cell on its own; neighbouring cells share their edges, so no paper shows between them, at the corners where four cells meet included. `fig.colorbar()` draws its colours at the cells' typical opacity. See the how-to guide "Paint a heat map"
 
 ## 0.4.1

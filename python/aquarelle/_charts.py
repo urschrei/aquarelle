@@ -58,6 +58,7 @@ from aquarelle._artist import (
     _even_odd,
     _next_fill_colour,
     _next_line_colour,
+    _per_shape,
     as_shapes,
     check_axes,
     colour_mapping,
@@ -1213,7 +1214,12 @@ def contourf(
         paths = _moved(paths, move)
     # Matplotlib's stub leaves out cvalues, which ContourSet documents.
     cvalues = np.asarray(cs.cvalues)  # ty: ignore[missing-attribute]
-    colours = [to_hex(c) for c in cs.to_rgba(cvalues)]
+    rgba = cs.to_rgba(cvalues)
+    colours = [to_hex(c) for c in rgba]
+    if (rgba[:, 3] < 1).any():
+        # A colour's own opacity fades its band, as it does mapped colours.
+        bands = _per_shape(opacity, len(colours), "opacity")
+        opacity = [float(a) * float(c) for a, c in zip(bands, rgba[:, 3], strict=True)]
     painted = ContourPaint(
         _areas(paths), colours, opacity, levels=cs.levels, extend=cs.extend, **kwargs
     )
