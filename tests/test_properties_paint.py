@@ -512,7 +512,12 @@ def _plain_paint(wobble: float) -> dict:
 
 
 def _covered(
-    shapes, panel: tuple[float, float], wobble: float, seed: int, edges: str
+    shapes,
+    panel: tuple[float, float],
+    wobble: float,
+    seed: int,
+    edges: str,
+    parity=None,
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     """Paint ``shapes`` at full opacity with :func:`_plain_paint`, and return
     the sum of their opacities, as bytes, over the frame, with the x and y
@@ -529,6 +534,7 @@ def _covered(
         dpi=150,
         max_cells=1e6,
         edges=edges,
+        parity=parity,
     )
     assert len(images) == len(shapes)
     w = images[0][1]
@@ -551,13 +557,44 @@ def test_contour_bands_meet_without_gaps(seed, wobble):
     # no pooling, rim or grain, their opacities add up to 1 inside them,
     # where their edges stray as they do at the paper.
     bands = shapely.box(np.array([0, 10, 20]), 0, np.array([10, 20, 30]), 20)
-    total, x, y = _covered(bands, (30, 20), wobble, seed, "bands")
+    total, x, y = _covered(bands, (30, 20), wobble, seed, "alternate")
     # Cells far enough from the paper that only the bands' own edges reach them.
     margin = wobble + 2
     inside = np.outer(
         (y > margin) & (y < 20 - margin), (x > margin) & (x < 30 - margin)
     )
     np.testing.assert_allclose(total[inside], 255, atol=1)
+
+
+@given(r_int, st.floats(0.2, 1.5), st.permutations(range(9)))
+def test_checkerboard_cells_meet_without_gaps(seed, wobble, order):
+    # A grid of squares in any order, each with the parity of its square
+    # on a checkerboard: at full opacity, with no pooling, rim or grain, no
+    # paper shows between them, the corners where four meet included, and
+    # their opacities add up to 1 away from the corners. Near a corner, the
+    # two squares of one parity can both stray into a square of the other.
+    size = 8
+    col = np.array([k % 3 for k in order])
+    row = np.array([k // 3 for k in order])
+    left, bottom = size * col.astype(float), size * row.astype(float)
+    squares = shapely.box(left, bottom, left + size, bottom + size)
+    total, x, y = _covered(
+        squares, (3 * size, 3 * size), wobble, seed, "alternate", parity=row + col
+    )
+    margin = wobble + 2
+    inside = np.outer(
+        (y > margin) & (y < 3 * size - margin), (x > margin) & (x < 3 * size - margin)
+    )
+    assert total[inside].min() >= 254
+    # An overlap lies within the strays and the two cells over which an edge
+    # softens of both squares of one parity: so within sqrt(2) times as far
+    # of the corner.
+    reach = np.sqrt(2) * (wobble + 2 * 25.4 / 150)
+    near = np.zeros_like(inside)
+    for cx in (size, 2 * size):
+        for cy in (size, 2 * size):
+            near |= np.hypot(*np.meshgrid(x - cx, y - cy)) < reach
+    np.testing.assert_allclose(total[inside & ~near], 255, atol=1)
 
 
 @given(r_int, st.floats(0.2, 1.5), st.permutations(range(9)))

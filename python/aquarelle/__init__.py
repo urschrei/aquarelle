@@ -9,6 +9,7 @@ from aquarelle import _legend  # noqa: F401 (registers the legend keys)
 from aquarelle._artist import Brush, Paint, Wash, brush, fill, relim, wash
 from aquarelle._charts import (
     ContourPaint,
+    MeshPaint,
     bar,
     barh,
     contourf,
@@ -39,6 +40,7 @@ __all__ = [
     "Elevation",
     "Hachure",
     "LoessWarning",
+    "MeshPaint",
     "Paint",
     "Paper",
     "ResolutionWarning",

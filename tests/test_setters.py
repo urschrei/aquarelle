@@ -17,6 +17,7 @@ from aquarelle import (
     Dots,
     Elevation,
     Hachure,
+    MeshPaint,
     Paint,
     Paper,
     Smooth,
@@ -51,6 +52,13 @@ def hills(n=40, height=300.0):
 
 HILLS, OTHER_HILLS = hills(), hills(height=600)
 
+
+def grid(rows=2, cols=2, size=1.5):
+    """Return the corners of a grid of square cells from the origin."""
+    x, y = np.meshgrid(np.arange(cols + 1) * size, np.arange(rows + 1) * size)
+    return np.dstack([x, y])
+
+
 #: Each artist, made with its defaults but a fixed seed and a coarse grid,
 #: or with the arguments given.
 MAKERS = {
@@ -70,6 +78,9 @@ MAKERS = {
             "dpi": 40,
             **kw,
         }
+    ),
+    "mesh": lambda **kw: MeshPaint(
+        **{"coordinates": grid(), "seed": 1, "dpi": 40, **kw}
     ),
     "hachure": lambda **kw: Hachure(**{"elevation": HILLS, "seed": 1, **kw}),
     "paper": lambda **kw: Paper(**{"dpi": 40, **kw}),
@@ -169,6 +180,14 @@ CASES = {
         ("monochrome", True),
         ("seed", 9),
     ],
+    "mesh": [
+        ("coordinates", grid(1, 3, 1.0)),
+        ("color", ["#253171", "#D9B25A", "#B9794F", "#28706B"]),
+        ("opacity", np.array([[0.9, 0.2], [0.4, 0.6]])),
+        ("wobble", 0.9),
+        ("monochrome", True),
+        ("seed", 9),
+    ],
     "hachure": [
         ("elevation", OTHER_HILLS),
         ("color", "#253171"),
@@ -253,7 +272,7 @@ def test_every_setter_is_tested():
             and not hasattr(mpl.cm.ScalarMappable, f"set_{name}")
         }
         tested = {name for name, _ in cases}
-        if kind == "contours":
+        if kind in ("contours", "mesh"):
             # Paint's own, tested as Paint's.
             assert tested < own
         else:
@@ -348,6 +367,9 @@ BAD = [
     ("smooth", "line", np.zeros((3, 3))),
     ("smooth", "band_opacity", 2),
     ("contours", "color", ["red"] * 3),
+    ("mesh", "coordinates", np.zeros((3, 3))),
+    ("mesh", "color", ["red"] * 3),
+    ("mesh", "opacity", np.full((3, 2), 0.5)),
     ("hachure", "elevation", np.zeros((3, 3))),
     ("hachure", "linewidth", (1, -1)),
     ("hachure", "exaggeration", "high"),
@@ -495,6 +517,9 @@ def test_what_cannot_be_set_is_refused():
         MAKERS["dots"]().set(shapes=SHAPES)
     with pytest.raises(AttributeError, match="shapes"):
         MAKERS["contours"]().set(shapes=SHAPES)
+    for name in ("shapes", "merge", "shared_edges"):
+        with pytest.raises(AttributeError, match=name):
+            MAKERS["mesh"]().set(**{name: False})
     assert "shapes" not in inspect.signature(Dots.set).parameters
     assert "shapes" not in MAKERS["dots"]().properties()
 

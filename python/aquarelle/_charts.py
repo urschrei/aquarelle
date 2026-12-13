@@ -19,12 +19,15 @@ from itertools import pairwise
 import numpy as np
 import shapely
 from matplotlib import cbook
+from matplotlib.cm import ScalarMappable
 from matplotlib.colors import (
     BoundaryNorm,
+    Colormap,
     ListedColormap,
     is_color_like,
     to_hex,
     to_rgba,
+    to_rgba_array,
 )
 from matplotlib.figure import Figure
 from matplotlib.path import Path
@@ -58,11 +61,13 @@ from aquarelle._artist import (
     as_shapes,
     check_axes,
     colour_mapping,
+    painted_shapes,
 )
 from aquarelle._colour import to_grey
 from aquarelle._data import column, has_column, lengths, positions
 from aquarelle._marks import POINT_SIZE, Dots, Smooth
 from aquarelle._paint import check_seed
+from aquarelle._properties import kept
 from aquarelle._r import unit_seed
 from aquarelle._relief import Elevation, axes_crs, reprojection
 
@@ -760,7 +765,7 @@ class ContourPaint(Paint):
         shown = [to_rgba(to_grey([c])[0] if grey else c, a) for c, a in attrs["_keys"]]
         cmap = ListedColormap(shown).with_extremes(under=shown[0], over=shown[-1])
         # Neighbouring bands always share their edges.
-        return {**attrs, "_cmap": cmap, "_edges": "bands"}
+        return {**attrs, "_cmap": cmap, "_edges": "alternate"}
 
     def _changed(self, changed: set[str]) -> None:
         super()._changed(changed)
@@ -813,6 +818,200 @@ class ContourPaint(Paint):
             labels.append(rf"${x} > {levels[-1]}$")
         keys = [Painted(self, shape=i) for i in range(len(self._keys))]
         return keys, labels
+
+
+#: Steps along each side of a cell of a mesh on axes whose straight lines
+#: curve; a cell spans less of them than a bar.
+_CELL_STEPS = 16
+
+
+def _corner_grid(coordinates) -> np.ndarray:
+    """Return the corners of a grid of cells as an ``(M + 1, N + 1, 2)``
+    array of floats, masked corners as NaN."""
+    if isinstance(coordinates, np.ma.MaskedArray):
+        coordinates = coordinates.astype(np.float64).filled(np.nan)
+    corners = np.asarray(coordinates, dtype=np.float64)
+    if (
+        corners.ndim != 3
+        or corners.shape[2] != 2
+        or corners.shape[0] < 2
+        or corners.shape[1] < 2
+    ):
+        msg = (
+            "coordinates must be of shape (M + 1, N + 1, 2), with M and N "
+            f"at least 1, not {corners.shape}"
+        )
+        raise ValueError(msg)
+    return corners
+
+
+def _grid_shape(coordinates) -> tuple[int, int]:
+    """Return the rows and columns of cells that a grid of corners bounds."""
+    rows, cols = np.shape(coordinates)[:2]
+    return rows - 1, cols - 1
+
+
+def _cells(corners: np.ndarray, steps: int = 1) -> np.ndarray:
+    """Return a quadrilateral for each cell of a grid of corners, row by
+    row, with ``steps`` points to a side. A cell with a corner that is not
+    finite, or with no area, is empty."""
+    quads = np.stack(
+        [corners[:-1, :-1], corners[:-1, 1:], corners[1:, 1:], corners[1:, :-1]],
+        axis=2,
+    ).reshape(-1, 4, 2)
+    t = (np.arange(steps) / steps)[None, None, :, None]
+    after = np.roll(quads, -1, axis=1)
+    sides = quads[:, :, None, :] + t * (after - quads)[:, :, None, :]
+    ring = sides.reshape(len(quads), 4 * steps, 2)
+    ring = np.concatenate([ring, ring[:, :1]], axis=1)
+    cells = np.full(len(ring), shapely.Polygon(), dtype=object)
+    good = np.isfinite(ring).all(axis=(1, 2))
+    cells[good] = shapely.polygons(ring[good])
+    cells[shapely.area(cells) == 0] = shapely.Polygon()
+    return cells
+
+
+def _per_cell(values, grid: tuple[int, int], name: str):
+    """Return ``values`` row by row, if given as an ``(M, N)`` array, after
+    checking its shape; any other value as it is."""
+    if isinstance(values, str) or np.ndim(values) != 2:
+        return values
+    if np.shape(values) != grid:
+        msg = f"{name} must have one value per cell, of shape {grid}, not {np.shape(values)}"
+        raise ValueError(msg)
+    return np.ma.ravel(values)
+
+
+def _faded(cmap: Colormap, opacity: float, *, grey: bool = False) -> Colormap:
+    """Return the colours of ``cmap``, its extremes included, with their
+    opacities multiplied by ``opacity``, in greys of the same lightness if
+    ``grey``."""
+
+    def fade(colours) -> np.ndarray:
+        rgba = to_rgba_array(colours)
+        if grey:
+            rgba[:, :3] = to_rgba_array(to_grey(rgba[:, :3]))[:, :3]
+        rgba[:, 3] *= opacity
+        return rgba
+
+    under, over, bad = fade([cmap.get_under(), cmap.get_over(), cmap.get_bad()])
+    faded = ListedColormap(fade(cmap(np.arange(cmap.N))), name=cmap.name)
+    return faded.with_extremes(under=under, over=over, bad=bad)
+
+
+class MeshPaint(Paint):
+    """Cells of a grid, painted when drawn, as :func:`pcolormesh` returns
+    them. Each cell is painted on its own. Neighbouring cells share their
+    edges, as the squares of a checkerboard: no paper shows between them,
+    along their borders or at the corners where four meet. Near a corner,
+    two cells can overlap, within about ``wobble``.
+
+    A colorbar drawn for it, ``fig.colorbar(mesh)``, shows the colours at
+    the cells' typical opacity, as they are painted: the median of
+    ``opacity``. :attr:`cmap` is that colormap; the cells' colours are
+    mapped from the one given, which :meth:`get_cmap` returns.
+
+    :param coordinates: the corners of the cells, of shape
+        ``(M + 1, N + 1, 2)``, as Matplotlib's
+        :class:`~matplotlib.collections.QuadMesh` takes them:
+        ``coordinates[i, j]`` is the ``(x, y)`` of a corner, in data
+        coordinates or in those of ``transform``. A cell with a corner that
+        is not finite is not painted.
+    :param color: one colour, or one per cell, row by row
+    :param opacity: typical opacity: one value, or one per cell, row by row
+        or as an ``(M, N)`` array
+    :param kwargs: the arguments of :class:`Paint`, except ``merge`` and
+        ``shared_edges``. Colours mapped from values take ``array``, one
+        value per cell, row by row or as an ``(M, N)`` array.
+    """
+
+    _settable = ("coordinates",)
+    # The cells follow the coordinates, and each is painted on its own,
+    # sharing its edges with its neighbours.
+    set_shapes = set_merge = set_shared_edges = None
+    _uncached = frozenset({"_keys", "_typical"})
+
+    # Set by _check() from the arguments.
+    _coordinates: np.ndarray
+    _kept: np.ndarray
+    _typical: float
+    # The cells with steps along their sides, and the shapes they bend.
+    _bent: tuple[np.ndarray, np.ndarray] | None = None
+
+    def __init__(
+        self,
+        coordinates: ArrayLike,
+        color: Colors = "#B9794F",
+        opacity: Opacities = 0.5,
+        **kwargs,
+    ) -> None:
+        for name in ("merge", "shared_edges"):
+            if name in kwargs:
+                msg = (
+                    f"MeshPaint takes no {name}: each cell is painted on its "
+                    "own, and shares its edges with its neighbours"
+                )
+                raise TypeError(msg)
+        # _check() makes the shapes from the coordinates.
+        self._args = {"coordinates": kept(coordinates)}
+        super().__init__(None, color, opacity, **kwargs)
+
+    def _check(self, args: dict) -> dict:
+        corners = _corner_grid(args["coordinates"])
+        args["shapes"] = _cells(corners)
+        attrs = super()._check(args)
+        typical = float(np.median(np.ravel(args["opacity"])))
+        return {**attrs, "_coordinates": corners, "_typical": typical}
+
+    def _changed(self, changed: set[str]) -> None:
+        super()._changed(changed)
+        if changed & {"_typical", "_monochrome"}:
+            # A colorbar drawn for the cells takes their new look.
+            self.callbacks.process("changed", self)
+
+    @property
+    def cmap(self) -> Colormap:
+        """The colormap a colorbar draws: the colours of :meth:`get_cmap`
+        at the cells' typical opacity, in greys if ``monochrome``."""
+        return _faded(self.get_cmap(), self._typical, grey=self._monochrome)
+
+    @cmap.setter
+    def cmap(self, cmap) -> None:
+        # Matplotlib's own setter, which ty reads as the colormap it holds.
+        ScalarMappable.cmap.fset(self, cmap)  # ty: ignore[missing-attribute]
+
+    def _mapped(self, args: dict, color, alpha, n: int, each: str) -> tuple:
+        grid = _grid_shape(args["coordinates"])
+        return super()._mapped(
+            args, color, _per_cell(alpha, grid, "opacity"), n, "cell"
+        )
+
+    def _painted(self, args: dict, shapes, color, alpha, shown=None) -> dict:
+        attrs = super()._painted(args, shapes, color, alpha, shown)
+        rows, cols = _grid_shape(args["coordinates"])
+        parity = np.add.outer(np.arange(rows), np.arange(cols)).ravel()
+        kept = painted_shapes(as_shapes(shapes), shown)
+        return {**attrs, "_edges": "alternate", "_parity": parity[kept], "_kept": kept}
+
+    def set_array(self, A) -> None:  # noqa: N803 (Matplotlib's name)
+        """Set the values the cells' colours are mapped from: one per cell,
+        row by row or as an ``(M, N)`` array; or ``None`` to paint them in
+        ``color``."""
+        pending = self._pending or {}
+        coordinates = pending.get("coordinates", self._args["coordinates"])
+        super().set_array(
+            None if A is None else _per_cell(A, _grid_shape(coordinates), "array")
+        )
+
+    def _placed(self, shapes: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+        # Where the transform bends straight lines, as polar axes do, the
+        # cells' sides bend with it, as bars' do.
+        if shapes is self._shapes and not self.get_transform().is_separable:
+            if self._bent is None or self._bent[0] is not self._shapes:
+                bent = _cells(self._coordinates, _CELL_STEPS)[self._kept]
+                self._bent = (self._shapes, bent)
+            shapes = self._bent[1]
+        return super()._placed(shapes)
 
 
 def _named(value, data, name: str):

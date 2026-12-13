@@ -12,7 +12,7 @@ from hypothesis import strategies as st
 from matplotlib.colors import LogNorm, Normalize, to_hex
 
 import aquarelle as aq
-from aquarelle import Brush, ContourPaint, Dots, Paint
+from aquarelle import Brush, ContourPaint, Dots, MeshPaint, Paint
 
 mpl.use("agg")
 import matplotlib.pyplot as plt
@@ -21,11 +21,14 @@ SHAPES = [shapely.box(0, 0, 1, 1), shapely.box(1.5, 0, 2.5, 1), shapely.box(3, 0
 LINES = [np.array([[0, y], [4, y + 0.5]]) for y in (0.0, 1.0, 2.0)]
 X, Y = np.array([0.5, 2.0, 3.5]), np.array([0.5, 1.5, 0.8])
 VALUES = np.array([1.0, 4.0, 10.0])
+# Three cells in a row, as SHAPES lie.
+GRID = np.dstack(np.meshgrid(np.linspace(0, 4, 4), [0.0, 1.0]))
 
 MAKERS = {
     "paint": lambda **kw: Paint(SHAPES, seed=1, dpi=40, **kw),
     "brush": lambda **kw: Brush(LINES, seed=1, dpi=40, **kw),
     "dots": lambda **kw: Dots(X, Y, seed=1, dpi=40, **kw),
+    "mesh": lambda **kw: MeshPaint(GRID, seed=1, dpi=40, **kw),
 }
 
 
