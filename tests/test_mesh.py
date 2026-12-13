@@ -130,26 +130,8 @@ def test_cells_bend_where_straight_lines_do():
     assert all(len(shapely.get_coordinates(s)) == 5 for s in shapes)
 
 
-def colorbar_colours(cbar) -> np.ndarray:
-    """Return the RGBA colours a colorbar draws, from the lowest."""
-    return cbar.cmap(cbar.norm(cbar._values))
-
-
-def test_a_colorbar_shows_the_colours_at_the_typical_opacity():
-    fig, ax = plt.subplots()
-    values = np.arange(6.0).reshape(2, 3)
-    mesh = aq.MeshPaint(corners(2, 3), opacity=0.6, array=values, cmap="viridis")
-    ax.add_artist(mesh)
-    cbar = fig.colorbar(mesh)
-    want = mpl.colormaps["viridis"](cbar.norm(cbar._values))
-    want[:, 3] = 0.6
-    np.testing.assert_allclose(colorbar_colours(cbar), want)
-    # The cells' colours are mapped from the colormap given.
-    assert mesh.get_cmap().name == mesh.cmap.name == "viridis"
-    assert mesh._colours == [mpl.colors.to_hex(c) for c in mesh.to_rgba(values.ravel())]
-
-
-def test_the_typical_opacity_is_the_median():
+def test_the_typical_opacity_is_the_median_of_a_grid():
+    # The colorbar tests of every mapped layer are in test_mapping.py.
     opacity = [0.1, 0.2, 0.9, 0.3, 0.4, 0.5]
     mesh = aq.MeshPaint(corners(2, 3), opacity=opacity)
     assert mesh._typical == pytest.approx(0.35)
@@ -157,32 +139,6 @@ def test_the_typical_opacity_is_the_median():
     assert mesh._typical == pytest.approx(0.35)
     mesh.set_opacity(0.7)
     assert mesh._typical == 0.7
-
-
-def test_the_colormaps_extremes_and_own_opacity_are_faded():
-    cmap = mpl.colormaps["viridis"].with_extremes(
-        under=(1, 0, 0, 1), over=(0, 0, 1, 0.5), bad=(0, 1, 0, 1)
-    )
-    mesh = aq.MeshPaint(corners(1, 2), opacity=0.4, array=[0, 1], cmap=cmap)
-    faded = mesh.cmap
-    np.testing.assert_allclose(faded.get_under(), (1, 0, 0, 0.4))
-    np.testing.assert_allclose(faded.get_over(), (0, 0, 1, 0.2))
-    np.testing.assert_allclose(faded.get_bad(), (0, 1, 0, 0.4))
-
-
-def test_a_colorbar_follows_new_colours_and_opacities():
-    fig, ax = plt.subplots()
-    mesh = aq.MeshPaint(corners(1, 3), opacity=0.5, array=[0, 1, 2])
-    ax.add_artist(mesh)
-    cbar = fig.colorbar(mesh)
-    mesh.set_cmap("magma")
-    assert cbar.cmap.name == "magma"
-    mesh.set_opacity(0.8)
-    np.testing.assert_allclose(colorbar_colours(cbar)[:, 3], 0.8)
-    mesh.set_monochrome(True)
-    rgb = colorbar_colours(cbar)[:, :3]
-    np.testing.assert_allclose(rgb, rgb[:, :1].repeat(3, axis=1))
-    render(fig)
 
 
 GX = np.array([0.0, 1.0, 2.5, 3.0])

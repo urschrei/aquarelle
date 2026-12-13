@@ -82,14 +82,7 @@ Neighbouring counties in one layer stray together along shared borders, leaving 
 
 Shapes with missing values stay unpainted unless the colormap sets a ``bad`` colour with ``with_extremes(bad=...)``. ``set_cmap()``, ``set_norm()`` and ``set_clim()`` update the colours and any attached colorbar.
 
-The colorbar draws the colormap at full opacity, so it looks darker than the paint. When ``opacity`` is one number, set the bar's alpha to match after the last change of colormap, norm or limits, which resets it:
-
-.. code-block:: python
-
-   bar = fig.colorbar(painted, ax=ax)
-   bar.solids.set_alpha(painted.get_opacity())
-
-The colorbar of :func:`~aquarelle.contourf` shows each band at its typical opacity already: see :doc:`painted-contours`.
+The colorbar shows the colours as they are painted, at the shapes' typical opacity: the median of ``opacity``, here 0.8. The shapes' colours are mapped from the colormap given, which ``get_cmap()`` returns; the ``cmap`` attribute is the colormap that the colorbar draws.
 
 Blend overlapping paint
 -----------------------

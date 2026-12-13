@@ -5,7 +5,7 @@ Every length, such as ``width``, ``size``, ``wobble`` or ``grain_size``, is in m
 
 Each layer's ``set_`` methods change the arguments it was made with, and its ``get_`` methods read them back: see :doc:`../how-to/change-layers`.
 
-Fills, brush strokes and dots are also Matplotlib's :class:`~matplotlib.cm.ScalarMappable`: with an ``array`` of values, they take their colours from its ``cmap``, ``norm`` and ``clim``, and ``fig.colorbar()`` takes them.
+Fills, brush strokes and dots are also Matplotlib's :class:`~matplotlib.cm.ScalarMappable`: with an ``array`` of values, they take their colours from the colormap given, which ``get_cmap()`` returns, and from ``norm`` and ``clim``. ``fig.colorbar()`` takes them, and shows the colours at the layer's typical opacity, the median of ``opacity``: the ``cmap`` attribute is that colormap.
 
 Painted layers and :class:`~aquarelle.Paper` take ``antialiased``, ``True`` by default, with ``set_antialiased()`` and ``get_antialiased()``: drawn at a lower resolution than their ``dpi``, as on screen, each pixel is the mean of the cells it covers. ``antialiased=False`` gives the cells to Matplotlib as they are. See :doc:`../how-to/paint-settings` for an example, and :doc:`../explanation/page`.
 
@@ -17,7 +17,7 @@ Paint and washes
 .. autofunction:: aquarelle.wash
 
 .. autosettable:: aquarelle.Paint
-   :members: ..., set_array, get_array
+   :members: cmap, ..., set_array, get_array
 
 .. autosettable:: aquarelle.Wash
 
@@ -27,7 +27,7 @@ Brush strokes
 .. autofunction:: aquarelle.brush
 
 .. autosettable:: aquarelle.Brush
-   :members: ..., set_array, get_array
+   :members: cmap, ..., set_array, get_array
 
 Charts
 ------
@@ -65,7 +65,7 @@ Each chart function takes the axes first, then positions as arrays, Series or co
 .. autofunction:: aquarelle.smooth
 
 .. autosettable:: aquarelle.Dots
-   :members: set_offsets, get_offsets, ..., set_array, get_array
+   :members: cmap, set_offsets, get_offsets, ..., set_array, get_array
 
 .. autosettable:: aquarelle.Smooth
 

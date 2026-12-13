@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- **Breaking:** the colorbar of a layer coloured by values, from `fill`, `scatter` or `brush` with `c`, shows the colours at the layer's typical opacity, the median of `opacity`, as they are painted, and in greys with `monochrome`; it showed the colormap at full strength, darker than the paint. The layer's `cmap` attribute is that colormap; the colours are mapped from the colormap given, which `get_cmap()` returns. `contourf` and `pcolormesh` already did this. The workaround of setting the colorbar's alpha is no longer needed
+
 ## 0.5.0
 
 - `contourf` fades each band by the opacity of its colour, as `scatter`, `fill` and `pcolormesh` fade mapped colours: a colormap that starts clear, as a heat map's ramp does, paints its lowest bands faintly or not at all. It painted them at full opacity before. Colormaps with no opacity of their own paint as before

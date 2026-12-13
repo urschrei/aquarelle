@@ -130,7 +130,7 @@ class Dots(Paint):
         if shown is not None:
             keep &= shown
         return {
-            "_A": values,
+            **self._mapped_state(values, args["opacity"]),
             "_radii": sizes[keep] / 2,
             **self._painted(
                 args,

@@ -144,6 +144,55 @@ def test_a_colorbar_follows_the_layer(kind):
     render(fig)
 
 
+def colorbar_colours(bar) -> np.ndarray:
+    """Return the RGBA colours a colorbar draws, from the lowest."""
+    return bar.cmap(bar.norm(bar._values))
+
+
+@pytest.mark.parametrize("kind", MAKERS)
+def test_a_colorbar_shows_the_colours_at_the_typical_opacity(kind):
+    fig = on_axes(artist := MAKERS[kind](array=VALUES, opacity=0.6, cmap="viridis"))
+    bar = fig.colorbar(artist)
+    want = mpl.colormaps["viridis"](bar.norm(bar._values))
+    want[:, 3] = 0.6
+    np.testing.assert_allclose(colorbar_colours(bar), want)
+    # The shapes' colours are mapped from the colormap given.
+    assert artist.get_cmap().name == artist.cmap.name == "viridis"
+    assert artist._colours == mapped(VALUES)
+    render(fig)
+
+
+@pytest.mark.parametrize("kind", MAKERS)
+def test_the_typical_opacity_is_the_median(kind):
+    artist = MAKERS[kind](array=VALUES, opacity=[0.1, 0.9, 0.3])
+    assert artist._typical == pytest.approx(0.3)
+    artist.set_opacity(0.7)
+    assert artist._typical == 0.7
+
+
+@pytest.mark.parametrize("kind", MAKERS)
+def test_the_colormaps_extremes_and_own_opacity_are_faded(kind):
+    cmap = mpl.colormaps["viridis"].with_extremes(
+        under=(1, 0, 0, 1), over=(0, 0, 1, 0.5), bad=(0, 1, 0, 1)
+    )
+    faded = MAKERS[kind](array=VALUES, opacity=0.4, cmap=cmap).cmap
+    np.testing.assert_allclose(faded.get_under(), (1, 0, 0, 0.4))
+    np.testing.assert_allclose(faded.get_over(), (0, 0, 1, 0.2))
+    np.testing.assert_allclose(faded.get_bad(), (0, 1, 0, 0.4))
+
+
+@pytest.mark.parametrize("kind", MAKERS)
+def test_a_colorbar_follows_new_opacities_and_greys(kind):
+    fig = on_axes(artist := MAKERS[kind](array=VALUES, opacity=0.5))
+    bar = fig.colorbar(artist)
+    artist.set_opacity(0.8)
+    np.testing.assert_allclose(colorbar_colours(bar)[:, 3], 0.8)
+    artist.set_monochrome(True)
+    rgb = colorbar_colours(bar)[:, :3]
+    np.testing.assert_allclose(rgb, rgb[:, :1].repeat(3, axis=1))
+    render(fig)
+
+
 @pytest.mark.parametrize("kind", MAKERS)
 def test_a_mapped_layer_pickles(kind):
     artist = MAKERS[kind](array=VALUES, cmap="magma")

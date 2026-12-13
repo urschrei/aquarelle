@@ -24,7 +24,7 @@ from matplotlib import rcParams
 from matplotlib.artist import Artist, allow_rasterization
 from matplotlib.axes import Axes
 from matplotlib.cm import ScalarMappable
-from matplotlib.colors import Normalize, to_hex
+from matplotlib.colors import Colormap, Normalize, to_hex
 from matplotlib.container import Container
 from matplotlib.image import BboxImage
 from matplotlib.path import Path
@@ -44,7 +44,7 @@ from aquarelle.typing import (
 )
 from aquarelle import _threads
 from aquarelle._brush import brush_alpha
-from aquarelle._colour import colour_bytes, r_bytes, to_grey
+from aquarelle._colour import colour_bytes, faded_cmap, r_bytes, to_grey
 from aquarelle._core import composite_images
 from aquarelle._data import _is_missing, column
 from aquarelle._paint import (
@@ -503,7 +503,7 @@ class _PageArtist(Settable, Antialiased, Artist):
     _frame = None
 
     #: Attributes the painted images don't depend on.
-    _uncached: frozenset[str] = frozenset({"_keys"})
+    _uncached: frozenset[str] = frozenset({"_keys", "_typical"})
 
     #: Whether paint can reach past the shapes, now or once the artist is
     #: changed, so that the axes' limits make room for it: see make_room().
@@ -544,6 +544,7 @@ class _PageArtist(Settable, Antialiased, Artist):
         return state
 
     def _changed(self, changed: set[str]) -> None:
+        super()._changed(changed)
         if changed - self._uncached:
             self._cache = self._spare = (None, [])
         if "_shapes" in changed:
@@ -747,7 +748,8 @@ class _Mapped(Settable, ScalarMappable):
     from ``cmap`` and ``norm`` in place of ``color``, and ``fig.colorbar()``
     draws a colorbar for the layer. The colour's own opacity multiplies the
     paint's, and a shape whose colour is clear, as a missing value's is by
-    default, is not painted.
+    default, is not painted. The colorbar shows the colours as they are
+    painted, at the shapes' typical opacity: see :attr:`cmap`.
     """
 
     #: Whether the colours are being mapped now, when a change of the norm
@@ -755,6 +757,38 @@ class _Mapped(Settable, ScalarMappable):
     _mapping = False
     #: The values mapped, as Matplotlib's ScalarMappable keeps them.
     _A: np.ma.MaskedArray | None
+    #: The shapes' typical opacity, the median of ``opacity``, at which a
+    #: colorbar shows the colours; set by _check().
+    _typical: float = 1.0
+    _monochrome: bool
+
+    @staticmethod
+    def _mapped_state(values, opacity) -> dict:
+        """Return the attributes the mapping sets: the values mapped, or
+        ``None``, and the typical opacity, the median of ``opacity``, one
+        value or one per shape (1 for none)."""
+        alphas = np.ravel(np.asarray(opacity, dtype=np.float64))
+        typical = float(np.median(alphas)) if alphas.size else 1.0
+        return {"_A": values, "_typical": typical}
+
+    def _changed(self, changed: set[str]) -> None:
+        super()._changed(changed)
+        if changed & {"_typical", "_monochrome"}:
+            # A colorbar drawn for the layer takes its new look.
+            self.callbacks.process("changed", self)
+
+    @property
+    def cmap(self) -> Colormap:
+        """The colormap a colorbar draws: the colours of :meth:`get_cmap`
+        at the shapes' typical opacity, the median of ``opacity``, in greys
+        if ``monochrome``. The shapes' colours are mapped from the colormap
+        given, which :meth:`get_cmap` returns."""
+        return faded_cmap(self.get_cmap(), self._typical, grey=self._monochrome)
+
+    @cmap.setter
+    def cmap(self, cmap) -> None:
+        # Matplotlib's own setter, which ty reads as the colormap it holds.
+        ScalarMappable.cmap.fset(self, cmap)  # ty: ignore[missing-attribute]
 
     def set_array(self, A) -> None:  # noqa: N803 (Matplotlib's name)
         """Set the values the shapes' colours are mapped from, one per
@@ -932,7 +966,7 @@ class Paint(_PageArtist, _Mapped):
             msg = f"shared_edges must be True or False, not {shared!r}"
             raise TypeError(msg)
         return {
-            "_A": values,
+            **self._mapped_state(values, args["opacity"]),
             "_edges": "shared" if shared else "own",
             **self._painted(args, shapes, colours, alphas, shown),
         }
@@ -1542,7 +1576,7 @@ class Brush(_PageArtist, _Mapped):
         for w in widths:
             check_number("width", w, open_low=True)
         return {
-            "_A": values,
+            **self._mapped_state(values, args["opacity"]),
             "_settings": settings,
             "_widths": [float(w) for w in widths],
             **_page_state(args, paths, colours, alphas),
@@ -2085,8 +2119,10 @@ def fill(
         number per shape, or the name of a column of ``shapes``. ``cmap``
         and ``norm`` map them to colours, as for
         :meth:`matplotlib.axes.Axes.scatter`, and ``fig.colorbar()`` takes
-        the layer. Shapes with a missing value are not painted, unless the
-        colormap has a colour for them (``cmap.with_extremes(bad=...)``)
+        the layer and shows the colours at the shapes' typical opacity, the
+        median of ``opacity``. Shapes with a missing value are not painted,
+        unless the colormap has a colour for them
+        (``cmap.with_extremes(bad=...)``)
     :param cmap: the colormap, or its name; ``rcParams["image.cmap"]`` by
         default
     :param norm: the norm that scales the values to the colormap, or the

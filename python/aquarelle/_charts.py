@@ -19,10 +19,8 @@ from itertools import pairwise
 import numpy as np
 import shapely
 from matplotlib import cbook, rcParams
-from matplotlib.cm import ScalarMappable
 from matplotlib.colors import (
     BoundaryNorm,
-    Colormap,
     ListedColormap,
     is_color_like,
     to_hex,
@@ -63,7 +61,7 @@ from aquarelle._artist import (
     colour_mapping,
     painted_shapes,
 )
-from aquarelle._colour import faded_cmap, to_grey
+from aquarelle._colour import to_grey
 from aquarelle._density import DensityPaint
 from aquarelle._data import column, has_column, lengths, positions
 from aquarelle._marks import POINT_SIZE, Dots, Smooth
@@ -895,7 +893,8 @@ class MeshPaint(Paint):
     A colorbar drawn for it, ``fig.colorbar(mesh)``, shows the colours at
     the cells' typical opacity, as they are painted: the median of
     ``opacity``. :attr:`cmap` is that colormap; the cells' colours are
-    mapped from the one given, which :meth:`get_cmap` returns.
+    mapped from the one given, which :meth:`get_cmap` returns, as for every
+    mapped layer.
 
     :param coordinates: the corners of the cells, of shape
         ``(M + 1, N + 1, 2)``, as Matplotlib's
@@ -915,12 +914,10 @@ class MeshPaint(Paint):
     # The cells follow the coordinates, and each is painted on its own,
     # sharing its edges with its neighbours.
     set_shapes = set_merge = set_shared_edges = None
-    _uncached = frozenset({"_keys", "_typical"})
 
     # Set by _check() from the arguments.
     _coordinates: np.ndarray
     _kept: np.ndarray
-    _typical: float
     # The cells with steps along their sides, and the shapes they bend.
     _bent: tuple[np.ndarray, np.ndarray] | None = None
 
@@ -945,26 +942,7 @@ class MeshPaint(Paint):
     def _check(self, args: dict) -> dict:
         corners = _corner_grid(args["coordinates"])
         args["shapes"] = _cells(corners)
-        attrs = super()._check(args)
-        typical = float(np.median(np.ravel(args["opacity"])))
-        return {**attrs, "_coordinates": corners, "_typical": typical}
-
-    def _changed(self, changed: set[str]) -> None:
-        super()._changed(changed)
-        if changed & {"_typical", "_monochrome"}:
-            # A colorbar drawn for the cells takes their new look.
-            self.callbacks.process("changed", self)
-
-    @property
-    def cmap(self) -> Colormap:
-        """The colormap a colorbar draws: the colours of :meth:`get_cmap`
-        at the cells' typical opacity, in greys if ``monochrome``."""
-        return faded_cmap(self.get_cmap(), self._typical, grey=self._monochrome)
-
-    @cmap.setter
-    def cmap(self, cmap) -> None:
-        # Matplotlib's own setter, which ty reads as the colormap it holds.
-        ScalarMappable.cmap.fset(self, cmap)  # ty: ignore[missing-attribute]
+        return {**super()._check(args), "_coordinates": corners}
 
     def _mapped(self, args: dict, color, alpha, n: int, each: str) -> tuple:
         grid = _grid_shape(args["coordinates"])
@@ -1477,9 +1455,10 @@ def scatter(
     :param c: values to colour the points by, in place of ``color``: one
         number per point, or a column of ``data``. ``cmap`` and ``norm``
         map them to colours, as :meth:`matplotlib.axes.Axes.scatter` maps
-        its ``c``, and ``fig.colorbar()`` takes the layer. Points with a
-        missing value are not painted, unless the colormap has a colour for
-        them (``cmap.with_extremes(bad=...)``)
+        its ``c``, and ``fig.colorbar()`` takes the layer and shows the
+        colours at the points' typical opacity, the median of ``opacity``.
+        Points with a missing value are not painted, unless the colormap
+        has a colour for them (``cmap.with_extremes(bad=...)``)
     :param color: one colour, or one per point, or a column of ``data``
         holding colours; the axes' next colour by default, as
         :meth:`matplotlib.axes.Axes.scatter`
