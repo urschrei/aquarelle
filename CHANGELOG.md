@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.5.0
 
 - `contourf` fades each band by the opacity of its colour, as `scatter`, `fill` and `pcolormesh` fade mapped colours: a colormap that starts clear, as a heat map's ramp does, paints its lowest bands faintly or not at all. It painted them at full opacity before. Colormaps with no opacity of their own paint as before
 - `aquarelle.datasets.ireland_population()` is the population of the island of Ireland in 22,699 small census areas, each a point with its usual residents: the Republic's Small Areas at the census of 2022, and Northern Ireland's Data Zones at the census of 2021
