@@ -69,6 +69,12 @@ Each chart function takes the axes first, then positions as arrays, Series or co
 
 .. autosettable:: aquarelle.Smooth
 
+Densities of points
+-------------------
+
+.. autosettable:: aquarelle.DensityPaint
+   :members: cmap, norm, ...
+
 Hachures
 --------
 

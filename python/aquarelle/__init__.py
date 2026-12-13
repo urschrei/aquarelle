@@ -23,6 +23,7 @@ from aquarelle._charts import (
     smooth,
     stackplot,
 )
+from aquarelle._density import DensityPaint
 from aquarelle._marks import Dots, Smooth
 from aquarelle._paper import PIGMENTS, Paper, add_paper, paper_style
 from aquarelle._raster import ResolutionWarning
@@ -37,6 +38,7 @@ __all__ = [
     "PIGMENTS",
     "Brush",
     "ContourPaint",
+    "DensityPaint",
     "Dots",
     "Elevation",
     "Hachure",

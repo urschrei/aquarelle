@@ -109,7 +109,12 @@ def to_grey(colours: Iterable) -> list[str]:
 
 
 def faded_cmap(
-    cmap: Colormap, opacity: float, *, grey: bool = False, fade: float = 0.0
+    cmap: Colormap,
+    opacity: float,
+    *,
+    grey: bool = False,
+    fade: float = 0.0,
+    clear_below: float | None = None,
 ) -> Colormap:
     """Return the colours of ``cmap``, its extremes included, with their
     opacities multiplied by ``opacity``, in greys of the same lightness if
@@ -118,6 +123,8 @@ def faded_cmap(
     :param fade: the share of the colormap, from its start, over which the
         colours fade in from clear, as painted densities do; 0 for none.
         The extremes do not fade
+    :param clear_below: the share of the colormap below which the colours
+        are clear, as painted densities with an edge are; ``None`` for none
     """
 
     def faded(colours) -> np.ndarray:
@@ -132,5 +139,7 @@ def faded_cmap(
     if fade > 0:
         share = np.linspace(0, 1, cmap.N)
         colours[:, 3] *= np.clip(share / fade, 0, 1)
+    if clear_below is not None:
+        colours[np.linspace(0, 1, cmap.N) <= clear_below, 3] = 0
     out = ListedColormap(colours, name=cmap.name)
     return out.with_extremes(under=under, over=over, bad=bad)
