@@ -203,18 +203,21 @@ def paint_alphas(
     yield from _paint_batch(batch, look)
 
 
-def band_edges(
-    windows: Sequence[Frame], firsts: Sequence[int], seed: int, size: float
+def alternate_edges(
+    windows: Sequence[Frame], parities: Sequence[int], seed: int, size: float
 ) -> Iterator[np.ndarray]:
-    """Yield the edge noise of contour bands, one field per window.
+    """Yield the edge noise of shapes whose neighbours have the opposite
+    parity, one field per window.
 
-    All bands take one field, cut to each window. Its sign alternates with
-    the index of the band (``firsts``): neighbouring bands, which meet at
-    one level, move the contour between them together, and no paper shows
-    between them, nor do they overlap.
+    All shapes take one field, cut to each window: an even shape takes the
+    field, an odd shape its negative. Where an even and an odd shape meet,
+    both sides of the border move together, and no paper shows between
+    them, nor do they overlap. Contour bands, numbered from the lowest, and
+    the cells of a grid, coloured as a checkerboard, are such shapes; in a
+    grid, the four cells at a corner also meet with no paper between them.
 
-    :param windows: the windows of the bands, cut from one frame
-    :param firsts: the index of each band, or of the first band of a unit
+    :param windows: the windows of the shapes, cut from one frame
+    :param parities: an integer for each shape, whose parity gives its sign
     :param seed: the layer's seed; the field takes the seed before its first
         unit's
     :param size: feature size of the strays
@@ -223,8 +226,8 @@ def band_edges(
         return
     span = _Span.of(windows)
     (field,) = fields([reach_spec(session(unit_seed(seed, 0)), span.shape, size)])
-    for w, first in zip(windows, firsts, strict=True):
-        yield (-1.0 if first % 2 else 1.0) * field[span.cut(w)]
+    for w, parity in zip(windows, parities, strict=True):
+        yield (-1.0 if parity % 2 else 1.0) * field[span.cut(w)]
 
 
 def shared_edges(

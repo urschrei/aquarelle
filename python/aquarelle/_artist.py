@@ -14,6 +14,7 @@ from __future__ import annotations
 import functools
 import warnings
 import weakref
+from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Literal, Protocol, TypeVar, cast, runtime_checkable
 
@@ -48,7 +49,7 @@ from aquarelle._core import composite_images
 from aquarelle._data import _is_missing, column
 from aquarelle._paint import (
     Layer,
-    band_edges,
+    alternate_edges,
     check_number,
     check_seed,
     clamp,
@@ -109,15 +110,22 @@ def _colours(colour, n: int) -> list[str]:
     return [to_hex(c) for c in colours]
 
 
+def painted_shapes(shapes: np.ndarray, shown=None) -> np.ndarray:
+    """Return which of ``shapes`` are painted: those that are not missing
+    or empty, and are ``shown`` (all if ``None``)."""
+    keep = ~(shapely.is_missing(shapes) | shapely.is_empty(shapes))
+    if shown is not None:
+        keep &= shown
+    return keep
+
+
 def _page_state(args: dict, shapes, color, alpha, shown=None) -> dict:
     """Check the shapes an artist paints, their colours and opacities, and
     the arguments every painted artist takes; return the attributes they
     set. Shapes not ``shown`` are not painted, but keep their legend keys.
     The seed drawn for ``seed=None`` is put in ``args``."""
     shapes = as_shapes(shapes)
-    keep = ~(shapely.is_missing(shapes) | shapely.is_empty(shapes))
-    if shown is not None:
-        keep &= shown
+    keep = painted_shapes(shapes, shown)
     n = len(shapes)
     colours = _colours(color, n)
     alphas = _per_shape(alpha, n, "opacity")
@@ -877,6 +885,9 @@ class Paint(_PageArtist, _Mapped):
     # _check() from the arguments; artists made from paint that do not
     # take shared_edges keep their own.
     _edges = "own"
+    # With _edges == "alternate", an integer for each shape, as
+    # paint_images() takes it: None numbers the shapes in order.
+    _parity: Sequence[int] | None = None
 
     # Set by _check() from the arguments.
     _by: str
@@ -970,6 +981,7 @@ class Paint(_PageArtist, _Mapped):
             dpi=self._grid_dpi() if dpi is None else dpi,
             max_cells=self._max_cells,
             edges=self._edges,
+            parity=self._parity,
         )
 
 
@@ -1013,7 +1025,7 @@ def paint_settings(
 
 
 #: How the edges of units of paint stray: see :func:`paint_images`.
-EDGES = ("own", "bands", "shared")
+EDGES = ("own", "alternate", "shared")
 
 
 def paint_images(
@@ -1029,15 +1041,20 @@ def paint_images(
     dpi,
     max_cells,
     edges="own",
+    parity=None,
 ) -> list[tuple[np.ndarray, Frame]]:
     """Paint shapes in mm on a grid covering the panel: one image per unit of
     paint, or one blended image with ``blend="multiply"``.
 
     :param edges: how the units' edges stray: ``"own"``, each with its own
-        noise, as ggwatercolor's; ``"bands"``, for contour bands from the
-        lowest, whose neighbours' edges move together (:func:`band_edges`);
-        or ``"shared"``, for shapes that share borders, whose edges move
-        together along each border (:func:`shared_edges`)
+        noise, as ggwatercolor's; ``"alternate"``, for shapes whose
+        neighbours have the opposite ``parity``, whose edges move together
+        (:func:`alternate_edges`); or ``"shared"``, for shapes that share
+        borders, whose edges move together along each border
+        (:func:`shared_edges`)
+    :param parity: with ``edges="alternate"``, an integer for each shape;
+        the index of each shape if ``None``, as for contour bands from the
+        lowest. A unit takes the parity of its first shape
     """
     if edges not in EDGES:
         msg = f"edges must be one of {EDGES}, not {edges!r}"
@@ -1066,9 +1083,13 @@ def paint_images(
         units.append((i, members[0], window, cover(polygons, window)))
     windows = [window for _, _, window, _ in units]
     fields = None
-    if edges == "bands":
-        fields = band_edges(
-            windows, [first for _, first, _, _ in units], seed, s["wobble_size"] / cell
+    if edges == "alternate":
+        firsts = [first for _, first, _, _ in units]
+        fields = alternate_edges(
+            windows,
+            firsts if parity is None else [parity[first] for first in firsts],
+            seed,
+            s["wobble_size"] / cell,
         )
     elif edges == "shared":
         fields = shared_edges(
