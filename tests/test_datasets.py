@@ -57,6 +57,29 @@ def test_ireland_elevation_loads():
     assert -10 <= np.nanmin(z) and 700 < np.nanmax(z) < 1039
 
 
+def test_ireland_population_counts_everyone_on_the_island():
+    people = pd.read_csv(aquarelle.datasets.ireland_population(), dtype={"code": str})
+    assert people.columns.tolist() == [
+        "jurisdiction",
+        "code",
+        "lon",
+        "lat",
+        "population",
+    ]
+    assert people.code.is_unique
+    totals = people.groupby("jurisdiction").population.agg(["size", "sum"])
+    # The censuses of 2022 and 2021 counted these people in these areas.
+    assert totals.loc["Ireland"].tolist() == [18_919, 5_149_139]
+    assert totals.loc["Northern Ireland"].tolist() == [3_780, 1_903_168]
+    land = gpd.read_file(aquarelle.datasets.ireland()).to_crs(2157).union_all()
+    points = gpd.GeoSeries(gpd.points_from_xy(people.lon, people.lat), crs=4326)
+    points = points.to_crs(2157)
+    # Nearly all the areas lie on the simplified land. Those that don't are
+    # on the coast, or on islands it leaves out, such as the Aran Islands.
+    assert points.intersects(land).mean() > 0.97
+    assert points.distance(land).max() < 15_000
+
+
 def test_mpg_loads():
     mpg = pd.read_csv(aquarelle.datasets.mpg())
     assert mpg.shape == (234, 11)

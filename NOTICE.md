@@ -69,6 +69,24 @@ Census of Population 2022, table FY003A, licensed under
 [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/); the
 populations of local authorities are summed by county.
 
+`python/aquarelle/data/ireland-population.csv.gz` is made by
+`scripts/ireland-population.py` from:
+
+- the Central Statistics Office, Census of Population 2022, Small Area
+  Population Statistics, licensed under
+  [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/);
+- Tailte Éireann, CSO Small Areas - National Statistical Boundaries - 2022 -
+  Generalised 20m, licensed under
+  [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/), from which the
+  Small Areas' centroids are computed;
+- the Northern Ireland Statistics and Research Agency, Census 2021, usual
+  resident population (MS-A01) and the population-weighted centroids of
+  Data Zones. Contains public sector information licensed under the
+  [Open Government Licence v3.0](https://www.nationalarchives.gov.uk/doc/open-government-licence/version/3/).
+
+The populations are as published; the centroids are converted to
+longitude and latitude and rounded to 4 decimal places.
+
 `python/aquarelle/data/aran-elevation.i16.gz` and
 `ireland-elevation.i16.gz` are produced using Copernicus WorldDEM™-90 ©
 DLR e.V. 2010-2014 and © Airbus Defence and Space GmbH 2014-2018 provided

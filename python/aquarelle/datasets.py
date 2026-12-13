@@ -10,6 +10,11 @@ Maps:
   from Natural Earth, in the public domain, simplified to about 500 m.
   Populations from the Central Statistics Office, Census of Population 2022,
   table FY003A, licensed under CC BY 4.0.
+* The population of the island of Ireland in small census areas: from the
+  Central Statistics Office's Census of Population 2022 and Tailte
+  Éireann's CSO Small Areas 2022 boundaries, licensed under CC BY 4.0, and
+  from NISRA's Census 2021, which contains public sector information
+  licensed under the Open Government Licence v3.0.
 
 Charts: two datasets from the R package ggplot2, © 2025 ggplot2 core
 developer team, under the MIT licence; see NOTICE.md. Their values are US
@@ -107,6 +112,30 @@ def ireland_elevation() -> Elevation:
     NOTICE.md.
     """
     return _elevation("ireland-elevation")
+
+
+def ireland_population() -> str:
+    """Return the path of a CSV file of the people of Ireland, in small
+    census areas.
+
+    One row for each of the Republic's 18,919 Small Areas at the census of
+    2022, and each of Northern Ireland's 3,780 Data Zones at the census of
+    2021: 22,699 areas, of about 80 to 120 dwellings each in the Republic
+    and 300 to 600 people in Northern Ireland. Its columns are
+    ``jurisdiction`` (``"Ireland"`` or ``"Northern Ireland"``), ``code``
+    (the area's code in its census), ``lon`` and ``lat`` (WGS 84) and
+    ``population`` (usual residents). A Small Area is at its centroid, or at
+    a point inside it where the centroid falls outside; a Data Zone is at
+    its population-weighted centroid. Read it with
+    ``pandas.read_csv(path, dtype={"code": str})``.
+
+    From the Central Statistics Office, Census of Population 2022, Small
+    Area Population Statistics, and Tailte Éireann, CSO Small Areas 2022,
+    licensed under CC BY 4.0; and from the Northern Ireland Statistics and
+    Research Agency, Census 2021, licensed under the Open Government
+    Licence v3.0. See NOTICE.md.
+    """
+    return str(_data("ireland-population.csv.gz"))
 
 
 def mpg() -> str:
