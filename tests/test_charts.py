@@ -47,7 +47,7 @@ def test_every_function_that_paints_on_axes_takes_them_first():
         [
             *("bar", "barh", "brush", "contourf", "density", "fill"),
             *("fill_between", "fill_betweenx", "hachure", "hist", "line"),
-            *("pcolormesh", "point_density", "relim", "scatter", "smooth"),
+            *("pcolormesh", "pie", "point_density", "relim", "scatter", "smooth"),
             *("stackplot", "text", "wash"),
         ]
     )
@@ -1005,3 +1005,139 @@ def test_contours_are_placed_by_their_transform(ax):
     aq.contourf(other, GZ, extent=(0, 1, 0, 1), transform=other.transAxes)
     assert not np.isfinite(other.dataLim.bounds).any()
     assert render(other.figure)[..., :3].min() < 0.9
+
+
+def wedge_angles(shapes) -> np.ndarray:
+    """Return the angle of each shape's centroid from the origin, in degrees
+    from 0 to 360."""
+    c = shapely.centroid(np.asarray(shapes, dtype=object))
+    return np.degrees(np.arctan2(shapely.get_y(c), shapely.get_x(c))) % 360
+
+
+def test_pie_wedges_take_their_share_of_the_circle(ax):
+    painted = aq.pie(ax, [1, 2, 3, 6], seed=1)
+    areas = shapely.area(painted._shapes)
+    # Matplotlib draws the arcs as curves, which become lines.
+    np.testing.assert_allclose(
+        areas / areas.sum(), [1 / 12, 2 / 12, 3 / 12, 6 / 12], rtol=1e-3
+    )
+    assert areas.sum() == pytest.approx(np.pi, rel=1e-3)
+    np.testing.assert_allclose(wedge_angles(painted._shapes), [15, 60, 135, 270])
+
+
+@pytest.mark.parametrize(
+    ("kwargs", "angles"),
+    [
+        ({"startangle": 90}, [105, 150, 225, 0]),
+        ({"counterclock": False}, [345, 300, 225, 90]),
+        ({"counterclock": False, "startangle": 90}, [75, 30, 315, 180]),
+    ],
+)
+def test_pie_wedges_go_round_as_matplotlibs(ax, kwargs, angles):
+    painted = aq.pie(ax, [1, 2, 3, 6], seed=1, **kwargs)
+    turn = (wedge_angles(painted._shapes) - angles + 180) % 360 - 180
+    np.testing.assert_allclose(turn, 0, atol=1e-6)
+
+
+def test_a_pie_with_a_width_is_a_ring(ax):
+    painted = aq.pie(ax, [1, 1], width=0.25, radius=2, center=(3, 4), seed=1)
+    area = np.pi * (2**2 - 1.75**2)
+    assert shapely.area(painted._shapes).sum() == pytest.approx(area, rel=1e-3)
+    ring = shapely.union_all(painted._shapes)
+    assert not ring.contains(shapely.Point(3, 4))
+    assert ring.contains(shapely.Point(3, 4 + 1.9))
+
+
+def test_exploded_wedges_move_out(ax):
+    painted = aq.pie(ax, [1, 1, 1, 1], explode=[0, 0.5, 0, 0], seed=1)
+    distance = shapely.distance(shapely.centroid(painted._shapes), shapely.Point(0, 0))
+    assert distance[1] == pytest.approx(distance[0] + 0.5)
+
+
+def test_an_unnormalised_pie_leaves_a_gap(ax):
+    painted = aq.pie(ax, [0.25, 0.25], normalize=False, seed=1)
+    assert shapely.area(painted._shapes).sum() == pytest.approx(np.pi / 2, rel=1e-3)
+
+
+def test_a_pie_sets_the_axes_as_matplotlibs(ax):
+    _, theirs = plt.subplots()
+    theirs.pie([1, 2, 3], center=(1, 2))
+    aq.pie(ax, [1, 2, 3], center=(1, 2), seed=1)
+    assert ax.get_xlim() == theirs.get_xlim()
+    assert ax.get_ylim() == theirs.get_ylim()
+    assert ax.get_aspect() == theirs.get_aspect() == 1
+    assert not ax.get_frame_on()
+    assert list(ax.get_xticks()) == list(ax.get_yticks()) == []
+
+
+def test_a_pie_in_a_frame_fits_the_limits(ax):
+    aq.pie(ax, [1, 2, 3], radius=3, frame=True, seed=1)
+    assert ax.get_frame_on()
+    x0, x1 = ax.get_xlim()
+    assert x0 <= -3 and x1 >= 3
+
+
+def test_pie_wedges_take_the_axes_next_colours_as_matplotlib(ax):
+    _, theirs = plt.subplots()
+    wedges = theirs.pie([1, 2, 3]).wedges
+    painted = aq.pie(ax, [1, 2, 3], seed=1)
+    assert painted._colours == [to_hex(w.get_facecolor()) for w in wedges]
+
+
+@pytest.mark.parametrize(
+    ("colors", "want"),
+    [
+        ("red", ["#ff0000"] * 3),
+        ((0, 0, 1), ["#0000ff"] * 3),
+        (["red", "blue"], ["#ff0000", "#0000ff", "#ff0000"]),
+    ],
+)
+def test_pie_wedges_take_the_colours_in_turn(ax, colors, want):
+    assert aq.pie(ax, [1, 2, 3], colors=colors, seed=1)._colours == want
+
+
+def test_pie_edges_stray_a_quarter_as_far_as_a_fills(ax):
+    painted = aq.pie(ax, [1, 2], seed=1)
+    assert painted._settings["wobble"] == 0.1
+    assert painted._settings["wobble_size"] == 0.625
+    given = aq.pie(ax, [1, 2], wobble=0.3, wobble_size=2, seed=1)
+    assert given._settings["wobble"] == 0.3
+    assert given._settings["wobble_size"] == 2
+
+
+def test_pie_labels_name_the_wedges_in_a_legend(ax):
+    aq.pie(ax, [1, 2, 3], labels=["a", "b", "c"], colors=["red", "green", "blue"])
+    handles, labels = ax.get_legend_handles_labels()
+    assert labels == ["a", "b", "c"]
+    assert [h._shape for h in handles] == [0, 1, 2]
+    with pytest.raises(ValueError, match="4 labels for 3 wedges"):
+        aq.pie(ax, [1, 2, 3], labels=["a", "b", "c", "d"])
+
+
+def test_pie_takes_columns_of_data(ax):
+    frame = {"share": [1, 3], "out": [0, 0.2]}
+    painted = aq.pie(ax, "share", explode="out", data=frame, seed=1)
+    areas = shapely.area(painted._shapes)
+    assert areas[1] == pytest.approx(3 * areas[0], rel=1e-3)
+
+
+def test_a_gap_parts_neighbouring_wedges(ax):
+    painted = aq.pie(ax, [1, 2, 3, 6], width=0.4, gap=0.05, seed=1)
+    shapes = painted._shapes
+    neighbours = shapely.distance(shapes, np.roll(shapes, -1))
+    np.testing.assert_allclose(neighbours, 0.05, rtol=1e-6)
+    # Each of the four borders takes a strip as wide as the gap across the ring.
+    ring = np.pi * (1 - 0.6**2)
+    assert shapely.area(shapes).sum() == pytest.approx(ring - 4 * 0.05 * 0.4, rel=1e-3)
+
+
+def test_a_gap_parts_exploded_wedges_too(ax):
+    painted = aq.pie(ax, [1, 1, 1], explode=[0.2, 0, 0], gap=0.05, seed=1)
+    shapes = painted._shapes
+    assert shapely.distance(shapes[1], shapes[2]) == pytest.approx(0.05)
+    assert shapely.distance(shapes[0], shapes[1]) > 0.05
+
+
+def test_a_negative_gap_is_refused(ax):
+    with pytest.raises(ValueError, match="gap"):
+        aq.pie(ax, [1, 2], gap=-0.1)

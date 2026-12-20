@@ -65,10 +65,11 @@ from aquarelle._colour import to_grey
 from aquarelle._density import DensityPaint
 from aquarelle._data import column, has_column, lengths, positions
 from aquarelle._marks import POINT_SIZE, Dots, Smooth
-from aquarelle._paint import check_seed
+from aquarelle._paint import check_number, check_seed
 from aquarelle._properties import kept
 from aquarelle._r import unit_seed
 from aquarelle._relief import Elevation, axes_crs, reprojection
+from aquarelle._shapes import shape_from_path
 
 _Framed = TypeVar("_Framed", bound=Paint)
 
@@ -452,6 +453,142 @@ def stackplot(
     painted = Paint(shapes, colors, alphas, **kwargs)
     keys = [Painted(painted, label=label, shape=i) for i, label in enumerate(labels)]
     return _on(ax, painted, "y", [0] if baseline == "zero" else [], keys)
+
+
+def _wedge_colours(ax, colors, k: int) -> list:
+    """Return a colour per wedge: the axes' next colours, one colour, or
+    the colours given in turn, as Matplotlib's pie takes them."""
+    if colors is None:
+        return [_next_fill_colour(ax, None) for _ in range(k)]
+    if is_color_like(colors):
+        return [colors] * k
+    colors = list(colors)
+    if not colors:
+        msg = "colors must be a colour or a sequence of them, not an empty sequence"
+        raise ValueError(msg)
+    return [colors[i % len(colors)] for i in range(k)]
+
+
+def _gapped(wedge, gap: float) -> shapely.MultiPolygon:
+    """Return a Matplotlib wedge as polygons, less ``gap / 2`` along each of
+    its straight sides."""
+    shape = shape_from_path(
+        wedge.get_patch_transform().transform_path(wedge.get_path())
+    )
+    if gap == 0:
+        return shape
+    centre = np.asarray(wedge.center, dtype=np.float64)
+    angles = np.radians([wedge.theta1, wedge.theta2])
+    # Rays from the centre past the edge of the wedge.
+    ends = centre + 2 * wedge.r * np.column_stack([np.cos(angles), np.sin(angles)])
+    sides = [shapely.LineString([centre, end]) for end in ends]
+    strips = shapely.buffer(sides, gap / 2, cap_style="flat")
+    cut = shapely.difference(shape, shapely.union_all(strips))
+    return shapely.MultiPolygon(_polygons(cut))
+
+
+def pie(
+    ax: Axes,
+    x: Values,
+    explode: Values | None = None,
+    labels: Sequence[str] = (),
+    colors: Colors | None = None,
+    *,
+    startangle: float = 0,
+    radius: float = 1,
+    counterclock: bool = True,
+    width: float | None = None,
+    gap: float = 0,
+    center: tuple[float, float] = (0, 0),
+    frame: bool = False,
+    normalize: bool = True,
+    data: Data = None,
+    opacity: Opacities = 0.5,
+    wobble: float = 0.1,
+    wobble_size: float = 0.625,
+    **kwargs,
+) -> Paint:
+    """Paint a pie chart on ``ax``, as :meth:`matplotlib.axes.Axes.pie`:
+    each wedge takes ``x / sum(x)`` of the circle, anticlockwise from the
+    x-axis by default.
+
+    :param x: the wedges' sizes, or a column of ``data``
+    :param explode: for each wedge, the share of the radius to move it out
+        from the centre by, or a column of ``data``
+    :param labels: a legend label per wedge, from the first
+    :param colors: one colour, or colours the wedges take in turn; the
+        axes' next colours by default
+    :param startangle: where the first wedge starts, in degrees
+        anticlockwise from the x-axis
+    :param radius: the radius of the pie, in data units
+    :param counterclock: ``False`` to lay the wedges clockwise
+    :param width: how far each wedge reaches in from the edge, in data
+        units, for a ring, as Matplotlib's ``wedgeprops={"width": width}``;
+        ``None`` for wedges that reach the centre
+    :param gap: the width of the paper between neighbouring wedges, in
+        data units; Matplotlib's pie has none
+    :param center: the centre of the pie, in data coordinates
+    :param frame: ``False`` hides the axes' frame and ticks and sets the
+        limits 1.25 either side of the centre, as Matplotlib does; ``True``
+        keeps them, and fits the limits to the pie
+    :param normalize: ``True`` fills the circle; ``False`` takes ``x`` as
+        shares of the circle, which may not add up to more than 1
+    :param data: a data frame whose columns ``x`` and ``explode`` may name
+    :param opacity: typical opacity, one value or one per wedge
+    :param wobble: how far the wedges' edges stray from their outlines, in
+        mm: a quarter of a fill's, so that wedges and thin rings keep clean
+        shapes
+    :param wobble_size: feature size of the strays, in mm: a quarter of a
+        fill's
+    :param kwargs: the arguments of :class:`~aquarelle.Paint`.
+        Neighbouring wedges share their edges, so that no paper shows
+        between them. The axes' aspect is set equal, as Matplotlib's pie
+        sets it.
+    """
+    check_axes(ax, "pie")
+    check_number("gap", gap)
+    x = column(x, data, "x")
+    if explode is not None:
+        explode = column(explode, data, "explode")
+    wedges = (
+        Figure()
+        .add_subplot()
+        .pie(
+            x,
+            explode=explode,
+            startangle=startangle,
+            radius=radius,
+            counterclock=counterclock,
+            wedgeprops=None if width is None else {"width": width},
+            center=center,
+            normalize=normalize,
+            labeldistance=None,
+        )
+        .wedges
+    )
+    shapes = [_gapped(w, gap) for w in wedges]
+    k = len(shapes)
+    labels = [labels] if isinstance(labels, str) else list(labels)
+    if len(labels) > k:
+        msg = f"labels has {len(labels)} labels for {k} wedges"
+        raise ValueError(msg)
+    colours = _wedge_colours(ax, colors, k)
+    alphas = _one_or_each(opacity, k, "opacity", "wedge")
+    painted = Paint(
+        shapes, colours, alphas, wobble=wobble, wobble_size=wobble_size, **kwargs
+    )
+    keys = [Painted(painted, label=label, shape=i) for i, label in enumerate(labels)]
+    _add(ax, painted, keys)
+    ax.set_aspect("equal")
+    if not frame:
+        ax.set(
+            frame_on=False,
+            xticks=[],
+            yticks=[],
+            xlim=(center[0] - 1.25, center[0] + 1.25),
+            ylim=(center[1] - 1.25, center[1] + 1.25),
+        )
+    return painted
 
 
 #: Matplotlib's kinds of histogram.
