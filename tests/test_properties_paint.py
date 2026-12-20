@@ -903,10 +903,21 @@ def test_downsampling_by_whole_cells_takes_block_means(case, k):
     alpha = rgba[..., 3].astype(float)
     weight = blocks(alpha)
     assert np.abs(out[..., 3] - weight / k**2).max() <= 0.5 + 1e-3
-    painted = weight > 0
+    # A block whose mean opacity rounds to 0 is clear, and takes the colour
+    # under its centre, not the mean.
+    painted = out[..., 3] > 0
     for c in range(3):
         colour = blocks(rgba[..., c] * alpha)[painted] / weight[painted]
         assert np.abs(out[..., c][painted] - colour).max(initial=0) <= 0.5 + 1e-3
+
+
+def test_a_block_too_faint_to_round_to_paint_is_clear():
+    # One cell of opacity 1 in a block of four has a mean of 0.25.
+    rgba = np.zeros((2, 2, 4), dtype=np.uint8)
+    rgba[0, 1] = (1, 0, 0, 1)
+    frame = Frame(cell=1.0, rows=2, cols=2, xmin=0.0, xmax=2.0, ymin=0.0, ymax=2.0)
+    out, _ = downsample(rgba, frame, 2.0)
+    np.testing.assert_array_equal(out, rgba[1:, 1:])
 
 
 @given(framed_images(), st.booleans())
