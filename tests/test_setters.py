@@ -9,6 +9,7 @@ import numpy as np
 import pytest
 import shapely
 from matplotlib.animation import AbstractMovieWriter, FuncAnimation
+from matplotlib.font_manager import FontProperties
 
 import aquarelle
 from aquarelle import (
@@ -18,6 +19,7 @@ from aquarelle import (
     Dots,
     Elevation,
     Hachure,
+    Lettering,
     MeshPaint,
     Paint,
     Paper,
@@ -69,6 +71,18 @@ MAKERS = {
     "wash": lambda **kw: Wash(**{"shapes": SHAPES, "seed": 1, "dpi": 40, **kw}),
     "brush": lambda **kw: Brush(**{"lines": LINES, "seed": 1, "dpi": 40, **kw}),
     "dots": lambda **kw: Dots(**{"x": X, "y": Y, "seed": 1, "dpi": 40, **kw}),
+    "lettering": lambda **kw: Lettering(
+        **{
+            "x": X,
+            "y": Y,
+            "text": ["Ab", "cd", "Ef", "gh"],
+            "fontsize": 24,
+            "rotation": 30,
+            "seed": 1,
+            "dpi": 40,
+            **kw,
+        }
+    ),
     "smooth": lambda **kw: Smooth(
         **{"line": LINE, "band": BAND, "seed": 1, "dpi": 40, **kw}
     ),
@@ -166,6 +180,21 @@ CASES = {
         ("color", ["red", "blue", "#253171", "#28706B"]),
         ("opacity", 0.9),
         ("size", [1, 2, 3, 4]),
+        *PAINT_CASES[4:],
+    ],
+    "lettering": [
+        ("text", ["Xy", "Zw", "Q", "R"]),
+        ("color", ["red", "blue", "#253171", "#28706B"]),
+        ("opacity", 0.4),
+        ("fontsize", [12, 16, 20, 30]),
+        ("fontfamily", "serif"),
+        ("fontweight", "bold"),
+        ("fontstyle", "italic"),
+        ("fontproperties", FontProperties(family="serif", weight="bold")),
+        ("ha", "right"),
+        ("va", "top"),
+        ("rotation", [0, 45, 90, 180]),
+        ("rotation_mode", "anchor"),
         *PAINT_CASES[4:],
     ],
     "smooth": [

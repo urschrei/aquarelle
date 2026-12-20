@@ -12,7 +12,7 @@ from hypothesis import strategies as st
 from matplotlib.colors import LogNorm, Normalize, to_hex
 
 import aquarelle as aq
-from aquarelle import Brush, ContourPaint, Dots, MeshPaint, Paint
+from aquarelle import Brush, ContourPaint, Dots, Lettering, MeshPaint, Paint
 
 mpl.use("agg")
 import matplotlib.pyplot as plt
@@ -28,6 +28,7 @@ MAKERS = {
     "paint": lambda **kw: Paint(SHAPES, seed=1, dpi=40, **kw),
     "brush": lambda **kw: Brush(LINES, seed=1, dpi=40, **kw),
     "dots": lambda **kw: Dots(X, Y, seed=1, dpi=40, **kw),
+    "lettering": lambda **kw: Lettering(X, Y, "Ab", fontsize=24, seed=1, dpi=40, **kw),
     "mesh": lambda **kw: MeshPaint(GRID, seed=1, dpi=40, **kw),
 }
 
