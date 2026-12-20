@@ -54,6 +54,8 @@ Each chart function takes the axes first, then positions as arrays, Series or co
 
 .. autofunction:: aquarelle.stackplot
 
+.. autofunction:: aquarelle.pie
+
 .. autofunction:: aquarelle.contourf
 
 .. autosettable:: aquarelle.ContourPaint
