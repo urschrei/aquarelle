@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.6.0
 
 - `pie` paints a pie chart, as Matplotlib's `ax.pie()` draws one, with its `explode`, `labels`, `colors`, `startangle`, `radius`, `counterclock`, `center`, `frame` and `normalize`; `width` paints a ring, as Matplotlib's `wedgeprops={"width": ...}` does. Neighbouring wedges share their edges, so that no paper shows between them; `gap` leaves a strip of paper of that width between them. Its edges stray a quarter as far as a fill's by default, so that wedges and thin rings keep clean shapes. See the how-to guide "Paint pies and rings"
 - `text` paints text on axes, as Matplotlib's `ax.text()` sets it, in `rcParams["text.color"]` by default, and returns a `Lettering`. `Lettering` paints one line per label, set at `fontsize` points about an anchor in data coordinates, and aligned and rotated as Matplotlib's `ax.text()` aligns and rotates text, with `ha`, `va`, `rotation` and `rotation_mode`. It takes Matplotlib's font arguments, mathtext between `$` signs, and one string, colour, size, alignment and rotation per label, so that one layer paints many labels. Labels leave the axes' limits alone, as Matplotlib's text does. Its `wobble` and `wobble_size` are `"auto"` by default: 0.1 mm and 0.625 mm, a quarter of a fill's, at 36 points and above, and less in proportion for smaller text, so that letters keep clean shapes. `Dots` and `Lettering` take their positions from `set_offsets()`. See the how-to guide "Paint text"
