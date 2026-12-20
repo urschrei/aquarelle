@@ -16,6 +16,8 @@ Paint and washes
 
 .. autofunction:: aquarelle.wash
 
+.. autofunction:: aquarelle.shape_from_path
+
 .. autosettable:: aquarelle.Paint
    :members: cmap, ..., set_array, get_array
 

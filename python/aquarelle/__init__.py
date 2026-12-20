@@ -29,6 +29,7 @@ from aquarelle._marks import Dots, Smooth
 from aquarelle._paper import PIGMENTS, Paper, add_paper, paper_style
 from aquarelle._raster import ResolutionWarning
 from aquarelle._relief import Elevation, Hachure, hachure
+from aquarelle._shapes import shape_from_path
 from aquarelle._stats import LoessWarning
 from aquarelle._threads import set_threads
 
@@ -68,6 +69,7 @@ __all__ = [
     "relim",
     "scatter",
     "set_threads",
+    "shape_from_path",
     "smooth",
     "stackplot",
     "wash",
