@@ -31,6 +31,14 @@ Brush strokes
 .. autosettable:: aquarelle.Brush
    :members: cmap, ..., set_array, get_array
 
+Text
+----
+
+.. autofunction:: aquarelle.text
+
+.. autosettable:: aquarelle.Lettering
+   :members: cmap, set_offsets, get_offsets, ..., set_array, get_array
+
 Charts
 ------
 

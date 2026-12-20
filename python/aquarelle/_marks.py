@@ -26,7 +26,7 @@ from aquarelle._artist import (
     paint_settings,
 )
 from aquarelle._paint import check_number
-from aquarelle._properties import arguments
+from aquarelle._properties import Settable, arguments
 from aquarelle._r import unit_seed
 from aquarelle._raster import MAX_CELLS
 
@@ -59,7 +59,30 @@ def _finite_or_empty(shapes: np.ndarray) -> np.ndarray:
     return out
 
 
-class Dots(Paint):
+class Anchored(Settable):
+    """Paint at points given as ``x`` and ``y``, which ``set_offsets()``
+    changes, as Matplotlib's scatter plots take them."""
+
+    def set_offsets(self, offsets) -> None:
+        """Set the points' positions: an ``(n, 2)`` array of x and y, as
+        :meth:`matplotlib.collections.Collection.set_offsets` takes them.
+        With a value per point, such as a colour, a different number of
+        points needs as many values: set them together, as
+        ``layer.set(offsets=xy, color=colours)``."""
+        xy = np.asanyarray(offsets, dtype=np.float64)
+        if xy.shape == (2,):
+            xy = xy[None, :]
+        if xy.ndim != 2 or xy.shape[1] != 2:
+            msg = f"offsets must be an array of shape (n, 2), not {xy.shape}"
+            raise ValueError(msg)
+        self._configure({"x": xy[:, 0], "y": xy[:, 1]})
+
+    def get_offsets(self) -> np.ndarray:
+        """Return the points' positions, as an ``(n, 2)`` array."""
+        return np.column_stack([self._args["x"], self._args["y"]])
+
+
+class Dots(Anchored, Paint):
     """Points painted as discs, when drawn.
 
     Each disc is ``size`` mm across on the page, wherever the axes' limits
@@ -139,24 +162,6 @@ class Dots(Paint):
                 [a for a, k in zip(alphas, keep, strict=True) if k],
             ),
         }
-
-    def set_offsets(self, offsets) -> None:
-        """Set the points' positions: an ``(n, 2)`` array of x and y, as
-        :meth:`matplotlib.collections.Collection.set_offsets` takes them.
-        With one colour, opacity or size per point, a different number of
-        points needs them too: set them together, as
-        ``dots.set(offsets=xy, color=colours)``."""
-        xy = np.asanyarray(offsets, dtype=np.float64)
-        if xy.shape == (2,):
-            xy = xy[None, :]
-        if xy.ndim != 2 or xy.shape[1] != 2:
-            msg = f"offsets must be an array of shape (n, 2), not {xy.shape}"
-            raise ValueError(msg)
-        self._configure({"x": xy[:, 0], "y": xy[:, 1]})
-
-    def get_offsets(self) -> np.ndarray:
-        """Return the points' positions, as an ``(n, 2)`` array."""
-        return np.column_stack([self._args["x"], self._args["y"]])
 
     def _to_mm(self, shapes, panel_mm):
         centres = super()._to_mm(shapes, panel_mm)

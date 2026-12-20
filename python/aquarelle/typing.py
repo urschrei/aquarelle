@@ -23,12 +23,15 @@ __all__ = [
     "DataArrayLike",
     "Dpi",
     "Geometries",
+    "HorizontalAlignment",
     "Lines",
     "Norming",
     "Opacities",
     "Orientation",
+    "RotationMode",
     "Shapes",
     "Values",
+    "VerticalAlignment",
 ]
 
 
@@ -96,3 +99,15 @@ Dpi: TypeAlias = float | Literal["figure"]
 
 #: The direction of bars or areas.
 Orientation: TypeAlias = Literal["vertical", "horizontal"]
+
+#: Which side of the text its anchor is on, as Matplotlib's ``ha``.
+HorizontalAlignment: TypeAlias = Literal["left", "center", "right"]
+
+#: Which line of the text its anchor is on, as Matplotlib's ``va``.
+VerticalAlignment: TypeAlias = Literal[
+    "bottom", "baseline", "center", "center_baseline", "top"
+]
+
+#: Whether text is aligned before it is rotated, as Matplotlib's
+#: ``rotation_mode``.
+RotationMode: TypeAlias = Literal["default", "anchor"]

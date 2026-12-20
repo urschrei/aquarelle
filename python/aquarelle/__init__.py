@@ -30,6 +30,7 @@ from aquarelle._paper import PIGMENTS, Paper, add_paper, paper_style
 from aquarelle._raster import ResolutionWarning
 from aquarelle._relief import Elevation, Hachure, hachure
 from aquarelle._shapes import shape_from_path
+from aquarelle._text import Lettering, text
 from aquarelle._stats import LoessWarning
 from aquarelle._threads import set_threads
 
@@ -44,6 +45,7 @@ __all__ = [
     "Dots",
     "Elevation",
     "Hachure",
+    "Lettering",
     "LoessWarning",
     "MeshPaint",
     "Paint",
@@ -72,6 +74,7 @@ __all__ = [
     "shape_from_path",
     "smooth",
     "stackplot",
+    "text",
     "wash",
 ]
 
