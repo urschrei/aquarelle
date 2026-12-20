@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- `shape_from_path` turns a Matplotlib `Path`, such as a `TextPath`, a marker's path or a patch's, into polygons that `fill` paints. Curves become lines, and a point is inside where the path's outlines wind round it a number of times other than zero, as Matplotlib fills paths. See the how-to guide "Paint Matplotlib paths"
 - **Breaking:** the colorbar of a layer coloured by values, from `fill`, `scatter` or `brush` with `c`, shows the colours at the layer's typical opacity, the median of `opacity`, as they are painted, and in greys with `monochrome`; it showed the colormap at full strength, darker than the paint. The layer's `cmap` attribute is that colormap; the colours are mapped from the colormap given, which `get_cmap()` returns. `contourf` and `pcolormesh` already did this. The workaround of setting the colorbar's alpha is no longer needed
 
 ## 0.5.0
